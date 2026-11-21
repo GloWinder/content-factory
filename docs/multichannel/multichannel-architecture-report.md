@@ -1,0 +1,159 @@
+# Multichannel Architecture Report
+
+Дата: 2026-11-21
+Ветка: `feature/multichannel-architecture`
+Статус: architecture proposal for review.
+Migration applied: **no**.
+Real platform integrations: **not connected**.
+Real publications: **not performed**.
+
+## 1. Итог
+
+Подготовлена мультиканальная архитектура без второго publication-контура и без production implementation.
+
+Целевая цепочка:
+
+```text
+ArticleVersion
+→ ChannelContentVariant
+→ Publication
+→ DeliveryAdapter
+→ RemotePublication
+```
+
+WordPress остаётся одним из DeliveryAdapter. `Publication` сохраняется как центральная сущность факта доставки.
+
+## 2. Переиспользуемые компоненты
+
+| Компонент | Решение |
+|---|---|
+| Project/environment | без изменений; TEST/STAGING/PRODUCTION policy |
+| Channel | расширяется platform/policy/transport |
+| Article | canonical content без platform-полей |
+| ArticleVersion | immutable source для adaptation |
+| Publication | центральный delivery lifecycle |
+| ImageAsset | asset registry + ImageRightsManifest |
+| Job/JobLog | новые channel job types и delivery snapshot |
+| AuditLog/StatusHistory | все mutations и delivery events |
+| TestRun | новые таблицы участвуют в cleanup |
+| expectedStatus/version | stale guards |
+| readiness framework | расширяется variant readiness |
+| Model Routing | `CHANNEL_CONTENT_ADAPTATION` → WRITER_MODEL |
+| Preference Learning | новые event types и scope |
+| Token Efficiency | traces/context/budgets для adaptation |
+| Operator Inbox | waiting-user items для variants/rights/publish |
+| Mock WordPress | основа общего mock adapter contract |
+
+## 3. Необходимые изменения
+
+1. Additive Prisma schema: ChannelDeliveryPolicy, ChannelContentVariant, PlatformCapability, ImageRightsManifest, RemotePublication, Publication links, Job snapshot.
+2. DeliveryAdapter interface с explicit capabilities.
+3. WordPress adapter wrapper; mock adapters для VK/DZEN/OK.
+4. Adaptation taskType и Job `CHANNEL_ADAPTATION`.
+5. Validation profiles LIGHT/STANDARD/STRICT.
+6. Channel Variant Readiness и OUTDATED propagation.
+7. Image rights review и clipboard flow.
+8. Web UX: channels, variants, preview, rights, schedule, publish, auto-publish.
+9. Preference events и platform/format scope.
+10. Test plan и TestRun cleanup extensions.
+11. Per-channel delivery policy вместо глобального auto-publish.
+12. Environment policy: TEST MOCK, STAGING MOCK/EXPORT, PRODUCTION MANUAL.
+
+## 4. Новые сущности
+
+| Сущность | Роль |
+|---|---|
+| ChannelContentVariant | platform/format adaptation |
+| ChannelDeliveryPolicy | per-channel transport/mode/autopublish |
+| PlatformCapability | versioned limits/recommendations/unknown |
+| ImageRightsManifest | rights source of truth |
+| RemotePublication | remote identity/status snapshot |
+| DeliveryAdapter | code-level transport contract |
+
+## 5. Риски
+
+| Риск | Митигация |
+|---|---|
+| Второй publication contour | один Publication + relation, запрет новых publication tables |
+| Дублирование readiness | расширение существующего readiness framework |
+| Фейковые platform limits | UNKNOWN/null без sourceUrl/verifiedAt |
+| Фиктивный DZEN API | только EXPORT/BROWSER_ASSISTED/MOCK |
+| Смешение canonical и variant | immutable ArticleVersion + separate variant |
+| Auto-publish обходит approval | per-channel policy + readiness + confirmation + audit |
+| Утечка секретов | adapters не читают .env напрямую; secrets resolution central |
+| Test data leak | testRunId на новых таблицах + cleanup |
+| Stale variant публикуется | OUTDATED propagation + expectedVersion |
+| Duplicate remote publish | idempotencyKey + RemotePublication unique |
+| Слишком широкий publisher | SYSTEM_SERVICE без browser/shell/CMS API |
+| Потеря фактов при адаптации | fact-check + validation profiles + STRICT |
+
+## 6. Platform unknowns
+
+Не подтверждены официальными источниками:
+
+- numeric limits WordPress/DZEN/VK/OK;
+- VK API scope и поддержка ARTICLE/LINK_POST;
+- OK official widget/API для MEDIATOPIC;
+- DZEN export/browser-assisted формат;
+- правила атрибуции изображений;
+- допустимость auto-publish по каналам;
+- remote status semantics и rate limits.
+
+Все неизвестные значения должны храниться как `value = null`, `kind = UNKNOWN`. Числа из эксперимента Qwen не используются.
+
+## 7. Security
+
+- real accounts/API/MCP/secrets не подключались;
+- TEST — только MOCK;
+- STAGING — MOCK/EXPORT, без реальной публикации;
+- PRODUCTION — MANUAL, AUTOMATIC off;
+- publisher не получает browser/shell/CMS API;
+- rights `UNKNOWN`/`REJECTED` блокируют auto-publish;
+- unsupported adapter action возвращает ошибку;
+- все mutations — expectedStatus/version + AuditLog;
+- mock adapters не делают network calls;
+- TestRun cleanup удаляет test rows;
+- platform capability без sourceUrl/verifiedAt не может быть HARD_LIMIT.
+
+## 8. Этапы реализации
+
+1. Architecture freeze и подтверждение platform unknowns.
+2. Additive Prisma schema + dry-run backfill WordPress.
+3. DeliveryAdapter abstraction + WordPress wrapper + mock adapters.
+4. ChannelContentVariant + adaptation job/taskType.
+5. Validation profiles + variant readiness + OUTDATED.
+6. ImageRightsManifest + clipboard + rights review.
+7. Web UX channels/variants/preview/publish.
+8. Preference events + Token Efficiency + Audit/TestRun integration.
+9. STAGING/PRODUCTION policy + confirmations.
+10. Security tests и WordPress regression.
+
+## 9. Проверки
+
+| Проверка | Результат |
+|---|---|
+| `npm run typecheck` | exit 0 |
+| `npm run lint` | exit 0 |
+| `npm test` | 32 файла, 246 тестов passed |
+| `npm run build` | exit 0 |
+
+Проверки выполнены на docs-only изменении; код приложения, Prisma schema и миграции не изменялись.
+
+## 10. Вопросы, требующие решения пользователя
+
+1. Официальные источники platform limits: какие документы считать authority для WordPress/DZEN/VK/OK?
+2. VK: нужен ли API transport в первом implementation или достаточно EXPORT/MOCK?
+3. OK: есть ли подтверждённый official widget/API для MEDIATOPIC?
+4. DZEN: export-only или browser-assisted с human login?
+5. Какие каналы могут иметь AUTOMATIC publish после review?
+6. Кто утверждает variant: один reviewer или role-based approval?
+7. Нужен ли отдельный `RemotePublication` сразу или transitional externalId достаточно?
+8. Какие image licenses допустимы по умолчанию?
+9. Нужен ли `PLATFORM_TREND_RESEARCH` в следующем этапе или позже?
+10. Какой retention для remote responses и rights manifests?
+
+## 11. Статус
+
+```text
+waitingFor = MULTICHANNEL_ARCHITECTURE_REVIEW
+```

@@ -1,0 +1,228 @@
+// PROPOSAL ONLY — NOT APPLIED
+// Multichannel publishing schema proposal.
+// Do not run `prisma migrate` against this file.
+// Existing models Project, Channel, Article, ArticleVersion, Publication,
+// ImageAsset, Job, TestRun are omitted except for proposed patch comments.
+
+model ChannelDeliveryPolicy {
+  id                    String   @id @default(cuid())
+  projectId             String
+  channelId             String
+  environment           String   @default("TEST")
+  platform              String
+  allowedFormats        String   @default("[]")
+  allowedTransports     String   @default("[]")
+  deliveryMode          String   @default("MANUAL") // MANUAL | ASSISTED | AUTOMATIC
+  autopublishEnabled    Boolean  @default(false)
+  requiredProfile       String   @default("STANDARD") // LIGHT | STANDARD | STRICT
+  scheduleWindowJson    String?
+  retryPolicyJson       String?
+  confirmationPolicyJson String?
+  settingsJson          String?
+  status                String   @default("ACTIVE")
+  version               Int      @default(1)
+  testRunId             String?
+  createdBy             String   @default("local-user")
+  updatedBy             String   @default("local-user")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([channelId, environment])
+  @@index([projectId, platform, environment])
+  @@index([testRunId])
+}
+
+model ChannelContentVariant {
+  id                  String    @id @default(cuid())
+  projectId           String
+  articleId           String
+  articleVersionId    String
+  channelId           String
+  platform            String // WORDPRESS | DZEN | VK | OK
+  format              String // ARTICLE | POST | LINK_POST | MEDIATOPIC
+  title               String
+  body                String    @default("")
+  excerpt             String?
+  cta                 String?
+  hashtagsJson        String    @default("[]")
+  mediaManifestJson   String    @default("[]")
+  inputFingerprint    String
+  adaptationVersion   Int       @default(1)
+  status              String    @default("NOT_ADAPTED")
+  approvedAt          DateTime?
+  approvedBy          String?
+  scheduledAt         DateTime?
+  publishedAt         DateTime?
+  remoteId            String?
+  remoteUrl           String?
+  failureCode         String?
+  failureMessage      String?
+  testRunId           String?
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  publications        Publication[]
+  remotePublications  RemotePublication[]
+  rightsManifests     ImageRightsManifest[]
+
+  @@unique([articleVersionId, channelId, platform, format])
+  @@index([projectId, status])
+  @@index([channelId, status])
+  @@index([articleId])
+  @@index([testRunId])
+}
+
+model PlatformCapability {
+  id          String    @id @default(cuid())
+  platform    String
+  format      String
+  capability  String
+  value       String?
+  valueType   String    @default("NULL") // NUMBER | STRING | BOOLEAN | JSON | NULL
+  kind        String    @default("UNKNOWN") // HARD_LIMIT | RECOMMENDED_RANGE | INTERNAL_POLICY | UNKNOWN
+  sourceUrl   String?
+  verifiedAt  DateTime?
+  confidence  String    @default("UNKNOWN") // HIGH | MEDIUM | LOW | UNKNOWN
+  notes       String?
+  version     Int       @default(1)
+  testRunId   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([platform, format, capability, version])
+  @@index([platform, format, kind])
+  @@index([testRunId])
+}
+
+model ImageRightsManifest {
+  id                    String    @id @default(cuid())
+  projectId             String
+  imageAssetId          String
+  variantId             String?
+  sourceUrl             String?
+  originalSourceUrl     String?
+  sourceType            String    @default("UNKNOWN") // GENERATED | UPLOADED | STOCK | SCREENSHOT | TEST_PLACEHOLDER | CLIPBOARD
+  author                String?
+  license               String?
+  licenseUrl            String?
+  commercialUseAllowed  Boolean?
+  derivativesAllowed    Boolean?
+  attributionRequired   Boolean   @default(false)
+  attributionText       String?
+  watermarkDetected     Boolean?
+  logoDetected          Boolean?
+  personalDataRisk      Boolean?
+  rightsStatus          String    @default("UNKNOWN") // ALLOWED | ATTRIBUTION_REQUIRED | REVIEW_REQUIRED | REJECTED | UNKNOWN
+  checkedAt             DateTime?
+  checkedBy             String?
+  notes                 String?
+  version               Int       @default(1)
+  testRunId             String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  variant ChannelContentVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([imageAssetId, version])
+  @@index([projectId, rightsStatus])
+  @@index([variantId])
+  @@index([testRunId])
+}
+
+model RemotePublication {
+  id              String    @id @default(cuid())
+  projectId       String
+  publicationId   String    @unique
+  variantId       String?
+  platform        String
+  remoteId        String
+  remoteUrl       String?
+  remoteStatus    String?
+  remoteVersion   String?
+  lastSyncedAt    DateTime?
+  responseJson    String?
+  rawStatusJson   String?
+  deletedAt       DateTime?
+  testRunId       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  variant ChannelContentVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, platform, remoteId])
+  @@index([projectId, remoteStatus])
+  @@index([variantId])
+  @@index([testRunId])
+}
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Publication
+// Add:
+//   channelId              String?
+//   channelContentVariantId String?
+//   articleVersionId      String?
+//   platform              String?
+//   format                String?
+//   transport             String?
+//   deliveryAdapter       String?
+//   deliveryAdapterVersion String?
+//   deliveryMode          String @default("MANUAL")
+//   idempotencyKey        String?
+//   failureCode           String?
+//   failureMessage        String?
+//   attempt               Int @default(0)
+//   maxAttempts           Int @default(3)
+//   remotePublicationId   String? @unique
+// Relations:
+//   channel, channelContentVariant, articleVersion, remotePublication
+// Indexes:
+//   @@index([channelId, status])
+//   @@index([channelContentVariantId])
+//   @@index([projectId, idempotencyKey])
+// Keep for compatibility:
+//   provider, channel, externalId, externalUrl, remoteStatus, responseJson
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Channel
+// Add:
+//   platformKey           String?
+//   defaultFormatsJson    String @default("[]")
+//   status                String @default("planned") // already exists
+// Relations:
+//   deliveryPolicies      ChannelDeliveryPolicy[]
+//   variants              ChannelContentVariant[]
+//   publications          Publication[]
+// Keep:
+//   platform String? as legacy/base value
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing ImageAsset
+// Add relation:
+//   rightsManifests ImageRightsManifest[]
+// Keep:
+//   sourceType, sourceUrl, license, status, productionReady
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Job
+// Add:
+//   deliverySnapshotJson String?
+//   variantId            String?
+//   channelId            String?
+// Indexes:
+//   @@index([variantId])
+//   @@index([channelId, status])
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: TestRun cleanup
+// Add deleteMany by testRunId for:
+//   ChannelContentVariant
+//   ImageRightsManifest
+//   RemotePublication
+//   ChannelDeliveryPolicy (test-scoped rows only)
+// Do not delete global PlatformCapability rows without testRunId.
+// ---------------------------------------------------------------------------
