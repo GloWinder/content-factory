@@ -1,0 +1,63 @@
+# Public read-only mirror of the source tree, built for analysis by external
+# web tools. Rebuilds `public-repo/` on every push to `main` and publishes it
+# via GitHub Pages at:
+#   https://glowinder.github.io/content-factory/
+#
+# The build step (.github/scripts/build-mirror.mjs) also acts as a secret gate:
+# if any potential secret is detected in tracked text files, it exits non-zero
+# and nothing is uploaded or published.
+#
+# NOTE (one-time setup): enable GitHub Pages once —
+#   repo Settings -> Pages -> Source: "GitHub Actions"
+# The repository is public, so Pages is available on the free plan.
+
+name: copilot-mirror
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: copilot-mirror-pages
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Build and publish mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + all branches for commits.txt / branches.txt
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Generates public-repo/{index.html, repository-tree.txt, repository.txt,
+      # commits.txt, branches.txt, metadata.json}. Exits non-zero on secret
+      # detection, which fails the job before the upload/publish steps.
+      - name: Build mirror (with secret gate)
+        run: node .github/scripts/build-mirror.mjs
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./public-repo
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
