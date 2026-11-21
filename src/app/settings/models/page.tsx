@@ -13,9 +13,11 @@ import {
   MODEL_ROLES,
   MAIN_MODEL_ROLES,
   SERVICE_MODEL_ROLES,
+  TECHNICAL_MODEL_ROLES,
   TASK_TYPES_BY_ROLE,
   TASK_TYPE_LABELS,
   isServiceModelRole,
+  isTechnicalModelRole,
   type ModelRole,
 } from "@/lib/model-routing-types";
 import {
@@ -240,7 +242,10 @@ export default async function ModelRoutingSettingsPage({
         })
       : null;
   const configuredRoles = roles.filter(
-    (role) => !isServiceModelRole(role.role) && role.status === "CONFIGURED",
+    (role) =>
+      !isServiceModelRole(role.role) &&
+      !isTechnicalModelRole(role.role) &&
+      role.status === "CONFIGURED",
   ).length;
   const evidenceRules = rules.map((rule) => ({ rule, parsed: parseRoutingEvidence(rule) }));
   const historyById = new Map(history.map((row) => [row.id, row]));
@@ -255,7 +260,7 @@ export default async function ModelRoutingSettingsPage({
       <PageHeader
         eyebrow="Settings / Models"
         title="Модели и маршрутизация"
-        description="Семь основных модельных ролей и три служебные, наследование агентами, override, fallback, reviewer separation, диагностика и история. Это расширение существующих ModelConfiguration и ModelRoutingRule, а не вторая система моделей."
+        description="Семь основных, две служебные модельные и одна техническая роль; наследование агентами, override, fallback, reviewer separation, диагностика и история. Это расширение существующих ModelConfiguration и ModelRoutingRule, а не вторая система моделей."
         actions={
           <>
             <Link href={tabHref("roles")} className="btn !px-2 !py-1 !text-[11px]">Роли</Link>
@@ -266,10 +271,11 @@ export default async function ModelRoutingSettingsPage({
       />
 
       <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Роли" value={`${MAIN_MODEL_ROLES.length} + ${SERVICE_MODEL_ROLES.length}`} hint="7 основных + 3 служебные" />
+        <StatCard label="Роли" value={`${MAIN_MODEL_ROLES.length} + ${SERVICE_MODEL_ROLES.length} + ${TECHNICAL_MODEL_ROLES.length}`} hint="7 основных + 2 служебные + 1 техническая" />
         <StatCard label="Environment" value={environment} accent="cyan" hint="TEST / STAGING / PRODUCTION раздельны" />
-        <StatCard label="CONFIGURED" value={`${configuredRoles} / 7`} accent="violet" hint="основные роли; служебные отдельно" />
-        <StatCard label="Служебные роли" value={SERVICE_MODEL_ROLES.length} accent="amber" hint="PREFERENCE_MODEL · TOKEN_OPTIMIZER_MODEL · SYSTEM_SERVICE" />
+        <StatCard label="CONFIGURED" value={`${configuredRoles} / 7`} accent="violet" hint="только основные модельные роли" />
+        <StatCard label="Служебные модельные роли" value={SERVICE_MODEL_ROLES.length} accent="amber" hint="PREFERENCE_MODEL · TOKEN_OPTIMIZER_MODEL" />
+        <StatCard label="Технические роли" value={TECHNICAL_MODEL_ROLES.length} accent="cyan" hint="SYSTEM_SERVICE · modelRequired=false" />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -321,12 +327,23 @@ export default async function ModelRoutingSettingsPage({
                 {role.role === SERVICE_MODEL_ROLES[0] && (
                   <div className="rounded-xl border border-amber/25 bg-amber/[0.06] p-3 xl:col-span-2">
                     <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-amber">
-                      Служебные роли: {SERVICE_MODEL_ROLES.length}
+                      Служебные модельные роли: {SERVICE_MODEL_ROLES.length}
                     </div>
                     <div className="mt-1 text-[11px] text-fog-2">
-                      PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL и SYSTEM_SERVICE не заменяют семь рабочих ролей.
-                      PREFERENCE_MODEL и TOKEN_OPTIMIZER_MODEL требуют human approval; SYSTEM_SERVICE работает
-                      без обязательной модели и выполняет CMS-мутации кодом.
+                      PREFERENCE_MODEL и TOKEN_OPTIMIZER_MODEL не заменяют семь основных ролей.
+                      Обе роли требуют human approval и собственную ModelConfiguration.
+                    </div>
+                  </div>
+                )}
+                {role.role === TECHNICAL_MODEL_ROLES[0] && (
+                  <div className="rounded-xl border border-cyan/25 bg-cyan/[0.06] p-3 xl:col-span-2">
+                    <div className="font-mono text-[9px] uppercase tracking-[0.18em] text-cyan">
+                      Технические роли: {TECHNICAL_MODEL_ROLES.length}
+                    </div>
+                    <div className="mt-1 text-[11px] text-fog-2">
+                      SYSTEM_SERVICE не является служебной модельной ролью, не требует ModelConfiguration
+                      и не получает primary/fallback. CMS-мутации выполняет код; LLM — только через
+                      отдельный taskType PUBLICATION_METADATA_PREPARATION.
                     </div>
                   </div>
                 )}
@@ -336,6 +353,7 @@ export default async function ModelRoutingSettingsPage({
                   action={
                     <div className="flex flex-wrap items-center gap-1">
                       {isServiceModelRole(role.role) && <Badge status="SERVICE_ONLY">SERVICE</Badge>}
+                      {isTechnicalModelRole(role.role) && <Badge status="SERVICE_ONLY">TECHNICAL</Badge>}
                       {!MODEL_ROLE_MODEL_REQUIRED[role.role] && <Badge status="SERVICE_ONLY">NO MODEL REQUIRED</Badge>}
                       <Badge status={role.status}>{role.status}</Badge>
                     </div>

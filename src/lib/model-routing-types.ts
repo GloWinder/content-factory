@@ -1,19 +1,4 @@
-export const MODEL_ROLES = [
-  "RESEARCH_MODEL",
-  "STRATEGY_MODEL",
-  "WRITER_MODEL",
-  "CRITIC_MODEL",
-  "EDITOR_MODEL",
-  "VISUAL_MODEL",
-  "CODING_MODEL",
-  "PREFERENCE_MODEL",
-  "TOKEN_OPTIMIZER_MODEL",
-  "SYSTEM_SERVICE",
-] as const;
-
-export type ModelRole = (typeof MODEL_ROLES)[number];
-
-/** Семь рабочих ролей; PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL и SYSTEM_SERVICE — служебные. */
+/** Семь основных модельных ролей. */
 export const MAIN_MODEL_ROLES = [
   "RESEARCH_MODEL",
   "STRATEGY_MODEL",
@@ -24,14 +9,29 @@ export const MAIN_MODEL_ROLES = [
   "CODING_MODEL",
 ] as const;
 
+/** Две служебные модельные роли: требуют ModelConfiguration. */
 export const SERVICE_MODEL_ROLES = [
   "PREFERENCE_MODEL",
   "TOKEN_OPTIMIZER_MODEL",
-  "SYSTEM_SERVICE",
 ] as const;
+
+/** Техническая роль: не требует ModelConfiguration. */
+export const TECHNICAL_MODEL_ROLES = ["SYSTEM_SERVICE"] as const;
+
+export const MODEL_ROLES = [
+  ...MAIN_MODEL_ROLES,
+  ...SERVICE_MODEL_ROLES,
+  ...TECHNICAL_MODEL_ROLES,
+] as const;
+
+export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export function isServiceModelRole(role: string | null | undefined): boolean {
   return SERVICE_MODEL_ROLES.includes(role as (typeof SERVICE_MODEL_ROLES)[number]);
+}
+
+export function isTechnicalModelRole(role: string | null | undefined): boolean {
+  return TECHNICAL_MODEL_ROLES.includes(role as (typeof TECHNICAL_MODEL_ROLES)[number]);
 }
 
 export const MODEL_ENVIRONMENTS = ["TEST", "STAGING", "PRODUCTION"] as const;

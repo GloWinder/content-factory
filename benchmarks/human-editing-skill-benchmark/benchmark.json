@@ -1,0 +1,123 @@
+{
+  "id": "HUMAN_EDITING_SKILL_BENCHMARK",
+  "status": "STATIC_READY_AWAITING_APPROVAL",
+  "waitingFor": "HUMAN_EDITING_BENCHMARK_REVIEW",
+  "language": "ru",
+  "purpose": "Сравнить наш human-editing skill, внешний copy-editing skill и baseline без skill на одинаковых фактах, модели и параметрах.",
+  "modelConfiguration": {
+    "slot": "writer-gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "sameForAllModes": true,
+    "resolution": "resolve the frozen ModelConfiguration by slot from the local database; do not change Model Routing",
+    "note": "If the slot is missing or disabled, stop before making calls. Do not substitute another model silently."
+  },
+  "generation": {
+    "maxOutputTokens": 1200,
+    "reasoningMode": "STANDARD",
+    "temperature": 0.3,
+    "responseFormat": "text",
+    "sameForAllModes": true
+  },
+  "toneOfVoice": "Деловой, конкретный, спокойный. Без канцелярита, AI-штампов и продающего давления. Сохранять авторский голос и подтверждённые факты.",
+  "commonTaskPath": "benchmarks/human-editing-skill-benchmark/prompts/task-block.md",
+  "modes": [
+    {
+      "id": "A",
+      "label": "our human-editing skill",
+      "skillPath": ".opencode/skills/human-editing/SKILL.md",
+      "usesSkill": true,
+      "promptPath": "benchmarks/human-editing-skill-benchmark/modes/A.md"
+    },
+    {
+      "id": "B",
+      "label": "external copy-editing skill",
+      "skillPath": "benchmarks/external-skills/copy-editing/SKILL.md",
+      "referencePaths": [
+        "benchmarks/external-skills/copy-editing/references/checklist.md",
+        "benchmarks/external-skills/copy-editing/references/content-refresh.md",
+        "benchmarks/external-skills/copy-editing/references/plain-english-alternatives.md"
+      ],
+      "usesSkill": true,
+      "promptPath": "benchmarks/human-editing-skill-benchmark/modes/B.md"
+    },
+    {
+      "id": "C",
+      "label": "same model, no skill",
+      "skillPath": null,
+      "usesSkill": false,
+      "promptPath": "benchmarks/human-editing-skill-benchmark/modes/C.md"
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "TEMPLATE_AI_TEXT",
+      "path": "benchmarks/human-editing-skill-benchmark/fixtures/TEMPLATE_AI_TEXT.md"
+    },
+    {
+      "id": "BUREAUCRATIC_TEXT",
+      "path": "benchmarks/human-editing-skill-benchmark/fixtures/BUREAUCRATIC_TEXT.md"
+    },
+    {
+      "id": "PRACTICAL_BAD_STRUCTURE",
+      "path": "benchmarks/human-editing-skill-benchmark/fixtures/PRACTICAL_BAD_STRUCTURE.md"
+    },
+    {
+      "id": "SHORT_GOOD_CONTROL",
+      "path": "benchmarks/human-editing-skill-benchmark/fixtures/SHORT_GOOD_CONTROL.md"
+    }
+  ],
+  "expectedModelCalls": 12,
+  "expectedCallsBreakdown": "4 fixtures × 3 modes = 12 primary calls. Retries are additional and must be recorded separately.",
+  "retryPolicy": {
+    "maxRetriesPerCall": 2,
+    "retryOnlyOn": "transient network/5xx errors",
+    "doNotRetry": "401, 403, rate-limit exhaustion, invalid request, policy refusal",
+    "recordRetries": true
+  },
+  "blindReview": {
+    "variantsPerFixture": 3,
+    "labels": ["V1", "V2", "V3"],
+    "randomizeOrderPerFixture": true,
+    "hideModeAndSkillUntilEvaluationComplete": true,
+    "mappingStorage": "review/blind-mapping.local.json; never shown to the human evaluator before reveal",
+    "revealOnlyAfter": "all human evaluation forms for all fixtures are saved",
+    "noAutomaticPromotion": true
+  },
+  "humanEvaluation": {
+    "scale": "1-5 for quality criteria; counts for defects; yes/no for publishability",
+    "criteria": [
+      "fact_preservation",
+      "naturalness",
+      "specificity",
+      "conciseness",
+      "structure",
+      "tone",
+      "unsupported_claims",
+      "meaning_distortion",
+      "publishability"
+    ],
+    "formPath": "benchmarks/human-editing-skill-benchmark/review/human-evaluation.md"
+  },
+  "metrics": [
+    "input_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+    "cached_tokens",
+    "latency_ms",
+    "list_cost_usd",
+    "provider_reported_cost_usd",
+    "retries",
+    "requested_model",
+    "actual_response_model"
+  ],
+  "unknownRule": "If a provider does not return a metric, store null and mark UNKNOWN. Never write 0 as a substitute.",
+  "safety": {
+    "noExternalSkillInstall": true,
+    "noNewMcp": true,
+    "noProductionRoutingChange": true,
+    "noRealModelCallsBeforeApproval": true,
+    "noPublication": true,
+    "noHumanEditorChange": true,
+    "noAutomaticWinnerApplication": true
+  }
+}

@@ -135,6 +135,17 @@ describe("agent role completeness and service roles", () => {
     expect(fm).not.toMatch(/- action: webfetch\r?\n\s+resource: "https:\/\//);
   });
 
+  it("UI separates service model roles from the technical role", () => {
+    const ui = readFileSync(
+      path.join(process.cwd(), "src", "app", "settings", "models", "page.tsx"),
+      "utf8",
+    );
+    expect(ui).toContain("Служебные модельные роли");
+    expect(ui).toContain("Технические роли");
+    expect(ui).toContain("TECHNICAL_MODEL_ROLES");
+    expect(ui).toContain("SYSTEM_SERVICE не является служебной модельной ролью");
+  });
+
   it("publisher cannot use browser, shell or fetch CMS", () => {
     const text = agentText("publisher");
     const fm = frontmatter(text);

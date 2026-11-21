@@ -60,6 +60,10 @@ session*.json
 content/images/**/original/
 content/images/**/generated/
 
+# local benchmark runs
+benchmarks/human-editing-skill-benchmark/outputs/
+benchmarks/human-editing-skill-benchmark/review/blind-mapping.local.json
+
 # local archives and exported audit bundles
 *.zip
 content-factory-audit*

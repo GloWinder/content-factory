@@ -43,7 +43,7 @@ content-refresh
 
 | Skill | Фаза | Вход | Результат |
 | --- | --- | --- | --- |
-| `project-context` | Контекст | `brand/`, экспорт API | `context/project-context.md` |
+| `project-context` | Контекст | `brand/`, экспорт API | контекст в ответе; сохранение — caller |
 | `browser-research` | Исследование | вопросы, URL, доступ | `research/browser-session-*.md` |
 | `web-evidence-acquisition` | Исследование | URL, страница, файл, доступ | evidence, provenance, `research/raw/*` |
 | `wordstat-browser-research` | Спрос | seed-запросы, регион | `research/wordstat-*.json/.md` |
@@ -77,6 +77,8 @@ content-refresh
 | `token-efficiency` | Эффективность | ModelCallTrace, ContextManifest | recommendations, budgets, A/B |
 
 > `critic-benchmark` — E2E-сценарий и диагностическая страница приложения (`/critic/benchmark`, `npm run test:e2e:critic-benchmark`), а не отдельный skill.
+
+> `project-context` — read-only: только собирает и валидирует контекст, не пишет файлы, не выполняет CMS/browser, не меняет readiness или Model Routing, не публикует и не запускает реальные model calls.
 
 ## Использование
 

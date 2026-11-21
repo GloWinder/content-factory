@@ -25,7 +25,8 @@
 | Director subagents | 18 | 19 |
 | Director `edit` permission | yes | no |
 | Director browser/shell | no | no |
-| Service model roles | 2 | 3 |
+| Service model roles | 2 | 2 |
+| Technical roles | 0 | 1 |
 
 Новый агент:
 
@@ -70,11 +71,11 @@
 - `MODEL_ROLE_AGENTS.STRATEGY_MODEL`: оставлен `competitor-analyst`;
 - `MODEL_ROLE_AGENTS.SYSTEM_SERVICE`: `publisher`;
 - `MODEL_ROLE_MODEL_REQUIRED.SYSTEM_SERVICE = false`;
-- `SYSTEM_SERVICE` добавлен в service roles, labels, purposes, statuses и recommendations;
+- `SYSTEM_SERVICE` добавлен в technical roles, labels, purposes, statuses и recommendations; в UI он не считается служебной модельной ролью;
 - новый статус `SERVICE_ONLY`;
 - `resolveEffectiveRouting` не выбирает модель для `SYSTEM_SERVICE`;
 - `saveRoleConfiguration` разрешает enabled `SYSTEM_SERVICE` без primary model и отклоняет назначение модели;
-- UI показывает 7 основных + 3 служебные роли, banner `NO MODEL REQUIRED` и блокирует выбор модели для `SYSTEM_SERVICE`.
+- UI разделяет 7 основных, 2 служебные модельные и 1 техническую роль; `SYSTEM_SERVICE` показан отдельно, banner `NO MODEL REQUIRED`, выбор модели заблокирован.
 
 Новые taskTypes:
 
@@ -226,7 +227,7 @@ Prisma enum и миграция **не создавались**: существ�
 |---|---:|---|
 | `npm run typecheck` | 0 | ошибок нет |
 | `npm run lint` | 0 | ошибок нет |
-| `npm test` | 0 | 30 файлов, 237 тестов passed |
+| `npm test` | 0 | 32 файла, 246 тестов passed |
 | `npm run build` | 0 | Next.js 16.4.6 production build завершён |
 | `npm run test:e2e:safe` | 0 | mock CMS; draft создан, публикация не выполнялась, тестовые данные очищены |
 | `npm run test:e2e:model-routing` | 0 | mock provider; 2 mock calls; TEST/PRODUCTION separation; cleanup; publications=0 |
@@ -252,5 +253,11 @@ Prisma enum и миграция **не создавались**: существ�
 ## 12. Статус
 
 ```text
-waitingFor = LOCAL_STABILIZATION_REVIEW
+LOCAL_STABILIZATION_ACCEPTED
+```
+
+Post-acceptance checks implemented: SYSTEM_SERVICE UI grouping and read-only project-context. The next gate is the static human-editing benchmark review:
+
+```text
+waitingFor = HUMAN_EDITING_BENCHMARK_REVIEW
 ```

@@ -597,7 +597,7 @@ logs/               файловый лог (не в git)
 
 ## Model Routing
 
-Модели выбираются по роли, а не отдельно для каждого агента. Основные роли: `RESEARCH_MODEL`, `STRATEGY_MODEL`, `WRITER_MODEL`, `CRITIC_MODEL`, `EDITOR_MODEL`, `VISUAL_MODEL`, `CODING_MODEL`; служебные: `PREFERENCE_MODEL`, `TOKEN_OPTIMIZER_MODEL`, `SYSTEM_SERVICE`.
+Модели выбираются по роли, а не отдельно для каждого агента. Основные роли: `RESEARCH_MODEL`, `STRATEGY_MODEL`, `WRITER_MODEL`, `CRITIC_MODEL`, `EDITOR_MODEL`, `VISUAL_MODEL`, `CODING_MODEL`; служебные модельные: `PREFERENCE_MODEL`, `TOKEN_OPTIMIZER_MODEL`; техническая: `SYSTEM_SERVICE`.
 
 - агент наследует primary роли; override — явное исключение с причиной и записью в историю;
 - fallback разрешён только настройкой роли, скрытого fallback нет;

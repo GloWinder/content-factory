@@ -5,9 +5,12 @@ import {
   MODEL_ROLES,
   MAIN_MODEL_ROLES,
   SERVICE_MODEL_ROLES,
+  TECHNICAL_MODEL_ROLES,
   MODEL_ROLE_AGENTS,
   MODEL_ROLE_MODEL_REQUIRED,
   SUGGESTED_AGENT_ROLE,
+  isServiceModelRole,
+  isTechnicalModelRole,
   roleForTaskType,
 } from "@/lib/model-routing-types";
 import {
@@ -129,7 +132,7 @@ function diagnostic(overrides: Partial<ModelDiagnosticRun> = {}): ModelDiagnosti
 }
 
 describe("seven model roles", () => {
-  it("1. существует семь рабочих ролей и три служебные", () => {
+  it("1. существует семь основных, две служебные модельные и одна техническая роль", () => {
     expect(MAIN_MODEL_ROLES).toEqual([
       "RESEARCH_MODEL",
       "STRATEGY_MODEL",
@@ -139,12 +142,15 @@ describe("seven model roles", () => {
       "VISUAL_MODEL",
       "CODING_MODEL",
     ]);
-    expect(SERVICE_MODEL_ROLES).toEqual([
-      "PREFERENCE_MODEL",
-      "TOKEN_OPTIMIZER_MODEL",
-      "SYSTEM_SERVICE",
+    expect(SERVICE_MODEL_ROLES).toEqual(["PREFERENCE_MODEL", "TOKEN_OPTIMIZER_MODEL"]);
+    expect(TECHNICAL_MODEL_ROLES).toEqual(["SYSTEM_SERVICE"]);
+    expect(MODEL_ROLES).toEqual([
+      ...MAIN_MODEL_ROLES,
+      ...SERVICE_MODEL_ROLES,
+      ...TECHNICAL_MODEL_ROLES,
     ]);
-    expect(MODEL_ROLES).toEqual([...MAIN_MODEL_ROLES, ...SERVICE_MODEL_ROLES]);
+    expect(isServiceModelRole("SYSTEM_SERVICE")).toBe(false);
+    expect(isTechnicalModelRole("SYSTEM_SERVICE")).toBe(true);
   });
 
   it("taskType явно сопоставлен ролям", () => {

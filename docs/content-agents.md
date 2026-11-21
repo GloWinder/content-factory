@@ -207,7 +207,7 @@ opencode debug agents
 - `performance-analyst` анализирует результаты после публикации как **вторичный сигнал** Preference Learning, не меняет `PreferenceProfile` и не имитирует отсутствующие метрики.
 - `preference-learning-analyst` фиксирует выбор, строит гипотезы, готовит версии профиля, проверяет drift и эффективность.
 
-Настройка: `/settings/models` → служебные роли → `PREFERENCE_MODEL` (7 основных + 3 служебные). По умолчанию `NOT_CONFIGURED` и `humanApprovalRequired=true`.
+Настройка: `/settings/models` → служебные роли → `PREFERENCE_MODEL` (7 основных + 2 служебные + 1 техническая). По умолчанию `NOT_CONFIGURED` и `humanApprovalRequired=true`.
 
 Подробно: [`docs/preference-learning.md`](preference-learning.md).
 
@@ -220,6 +220,6 @@ opencode debug agents
 - `performance-analyst` оценивает опубликованный контент.
 - `token-efficiency-analyst` отвечает только за стоимость, токены, latency, контекст, cache, routing efficiency и влияние оптимизаций на качество.
 
-Настройка: `/settings/models` → служебные роли → `TOKEN_OPTIMIZER_MODEL` (7 основных + 3 служебные). По умолчанию `NOT_CONFIGURED` и `humanApprovalRequired=true`.
+Настройка: `/settings/models` → служебные роли → `TOKEN_OPTIMIZER_MODEL` (7 основных + 2 служебные + 1 техническая). По умолчанию `NOT_CONFIGURED` и `humanApprovalRequired=true`.
 
 Подробно: [`docs/token-efficiency.md`](token-efficiency.md).

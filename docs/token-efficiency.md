@@ -34,7 +34,7 @@
 
 ```text
 Основные роли: 7
-Служебные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL, SYSTEM_SERVICE
+Служебные модельные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL; техническая: SYSTEM_SERVICE
 ```
 
 Настройки роли: primary, fallback, reasoning mode, maxOutputTokens, timeoutSeconds, batchSize, minimumCallsForAnalysis, minimumTokensForAnalysis, qualityTolerance, autoAnalysisEnabled, humanApprovalRequired, optimizationEnvironment, excludedTaskTypes.
@@ -213,7 +213,7 @@ Overview: calls, input/cached/output/reasoning/total tokens, list/provider/Go co
 
 Agent view: calls, average input/output, reasoning, cached, cost, latency, retries, context items, repeated context, рекомендации, trace detail.
 
-Role view: 7 основных + PREFERENCE_MODEL + TOKEN_OPTIMIZER_MODEL + SYSTEM_SERVICE, assigned model, calls, tokens, cost, cache, quality, fallback rate, recommendations, approved context package.
+Role view: 7 основных + 2 служебные модельные (PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL) + 1 техническая (SYSTEM_SERVICE), assigned model, calls, tokens, cost, cache, quality, fallback rate, recommendations, approved context package.
 
 ## 13. Budgets
 

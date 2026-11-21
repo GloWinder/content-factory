@@ -1,4 +1,4 @@
-# Model Routing: 7 основных ролей + 3 служебные
+# Model Routing: 7 основных + 2 служебные модельные + 1 техническая
 
 ## 1. Что это
 
@@ -16,7 +16,7 @@ Model Routing — расширение существующих `ModelConfigurat
 - PRODUCTION требует точную фразу подтверждения;
 - API keys в БД не хранятся: только имя переменной окружения.
 
-## 2. Семь основных ролей и служебные
+## 2. Семь основных, две служебные модельные и одна техническая
 
 | Роль | Назначение | Основные агенты |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Model Routing — расширение существующих `ModelConfigurat
 
 Генерация изображения может использовать отдельный Image Provider и не обязана выполняться текстовой моделью роли `VISUAL_MODEL`.
 
-Служебные роли: `PREFERENCE_MODEL`, `TOKEN_OPTIMIZER_MODEL`, `SYSTEM_SERVICE`. Для `SYSTEM_SERVICE` `modelRequired=false`: publisher выполняет CMS-мутации кодом, а LLM используется только через taskType `PUBLICATION_METADATA_PREPARATION`.
+Служебные модельные роли: `PREFERENCE_MODEL`, `TOKEN_OPTIMIZER_MODEL`. Техническая роль: `SYSTEM_SERVICE`. Для `SYSTEM_SERVICE` `modelRequired=false`: publisher выполняет CMS-мутации кодом, а LLM используется только через taskType `PUBLICATION_METADATA_PREPARATION`.
 
 ### Связь taskType → роль
 
@@ -331,7 +331,7 @@ npm run build
 npm run test:e2e:model-routing
 ```
 
-E2E использует mock provider и проверяет: семь основных и три служебные роли, наследование, override, fallback, mismatch, TEST/PRODUCTION, reviewer separation, waiting-user, preview, snapshot, history, rollback и cleanup. Mock E2E не является реальной диагностикой моделей и не выполняет реальные model calls.
+E2E использует mock provider и проверяет: семь основных, две служебные модельные и одну техническую роль, наследование, override, fallback, mismatch, TEST/PRODUCTION, reviewer separation, waiting-user, preview, snapshot, history, rollback и cleanup. Mock E2E не является реальной диагностикой моделей и не выполняет реальные model calls.
 
 ## 21. PREFERENCE_MODEL
 
@@ -339,7 +339,7 @@ E2E использует mock provider и проверяет: семь осно�
 
 ```text
 Основные роли: 7
-Служебные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL, SYSTEM_SERVICE
+Служебные модельные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL; техническая: SYSTEM_SERVICE
 ```
 
 Назначение:
@@ -358,7 +358,7 @@ PREFERENCE_MODEL не заменяет семь рабочих ролей и н�
 
 ## 22. TOKEN_OPTIMIZER_MODEL
 
-Служебная роль оптимизации контекста и токенов. В интерфейсе — вторая служебная роль после `PREFERENCE_MODEL`; третья — `SYSTEM_SERVICE`.
+Служебная модельная роль оптимизации контекста и токенов. В интерфейсе — вторая служебная модельная роль после `PREFERENCE_MODEL`; `SYSTEM_SERVICE` показана отдельно как техническая роль.
 
 Поля: primary, fallback, reasoning, maxOutputTokens, timeoutSeconds, batchSize, minimumCallsForAnalysis, minimumTokensForAnalysis, qualityTolerance, autoAnalysisEnabled, humanApprovalRequired, optimizationEnvironment, excludedTaskTypes.
 
@@ -372,7 +372,7 @@ PREFERENCE_MODEL не заменяет семь рабочих ролей и н�
 
 ```text
 Основные роли: 7
-Служебные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL, SYSTEM_SERVICE
+Служебные модельные роли: PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL; техническая: SYSTEM_SERVICE
 ```
 
 - `modelRequired = false`;

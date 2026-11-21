@@ -428,7 +428,7 @@ export default async function TokenEfficiencyPage({
       )}
 
       {tab === "roles" && (
-        <Section title="Role view" description="7 основных ролей + PREFERENCE_MODEL + TOKEN_OPTIMIZER_MODEL + SYSTEM_SERVICE.">
+        <Section title="Role view" description="7 основных ролей + 2 служебные модельные (PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL) + 1 техническая (SYSTEM_SERVICE).">
           <div className="mb-3 flex flex-wrap gap-2 text-[10px]">
             <Badge status={tokenRole?.status ?? "NOT_CONFIGURED"}>{`TOKEN_OPTIMIZER_MODEL: ${tokenRole?.status ?? "NOT_CONFIGURED"}`}</Badge>
             <span className="text-fog">model: {tokenModel?.name ?? "NOT_CONFIGURED"}</span>

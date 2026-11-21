@@ -40,7 +40,7 @@
 
 ```text
 Основные роли: 7
-Служебные роли: 3 — PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL, SYSTEM_SERVICE
+Служебные модельные роли: 2 — PREFERENCE_MODEL, TOKEN_OPTIMIZER_MODEL; техническая: 1 — SYSTEM_SERVICE
 ```
 
 Поля роли: primary, fallback, reasoning, maxOutputTokens, batchSize, minimumEvidence, autoAnalysisEnabled, humanApprovalRequired. По умолчанию `humanApprovalRequired=true`. Модель не назначается автоматически; по умолчанию `NOT_CONFIGURED`.
