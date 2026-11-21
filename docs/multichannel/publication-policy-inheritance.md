@@ -45,7 +45,15 @@ System default
 - `maxPublicationsPerDay`, `maxPublicationsPerChannelPerDay`;
 - `allowedTimeWindowsJson`, `minimumIntervalMinutes`;
 - `rollbackPolicy`;
-- `version`, `createdAt`, `updatedAt`, `updatedBy`.
+- `version`, `createdAt`, `updatedAt`, `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`.
+
+### 3.1 Владельцы policy (Decision #1)
+
+- `BrandPublicationPolicy` — изменяет ответственный за бренд;
+- `ProjectPublicationPolicy` — изменяет администратор проекта;
+- полноценного RBAC сейчас нет: дополнительно сохраняются `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`, публикуются через AuditLog;
+- в PRODUCTION включение AUTOMATIC всегда требует exact confirmation phrase + записи подтверждения;
+- платформенный RBAC — следующий этап.
 
 ### ProjectPublicationPolicy
 
@@ -153,21 +161,24 @@ System default:
 - `requireHumanApproval = true`;
 - `requireImageRights = true`;
 - `blockUnknownImageRights = true`;
-- `blockHighRiskContent = true`.
+- `blockHighRiskContent = true`;
+- internal limits (Decision #6): project 10 publications/day, channel 3/day, minimum interval 60 minutes.
 
-Brand default: `MANUAL`, наследует system safety restrictions.
+Brand default: `MANUAL`, наследует system safety restrictions (Decision #1).
 
 Project: `inheritsBrandPolicy = true`.
 
-Channel: без override.
+Channel: без override; override не может ослабить system safety.
+
+PRODUCTION (Decision #3): `MANUAL` по умолчанию; `AUTOMATIC` только после exact confirmation phrase + записи подтверждения.
 
 ## 7. Environment restrictions
 
 | Environment | Режимы | Real publish |
 |---|---|---|
-| TEST | DISABLED/MANUAL/ASSISTED, MOCK | запрещён |
-| STAGING | DISABLED/MANUAL/ASSISTED, MOCK/EXPORT | запрещён |
-| PRODUCTION | MANUAL по умолчанию; AUTOMATIC после explicit enable | разрешён только через configured real transport |
+| TEST | MANUAL (DISABLED/MANUAL/ASSISTED); MOCK | запрещён |
+| STAGING | ASSISTED (DISABLED/MANUAL/ASSISTED); MOCK/EXPORT | запрещён |
+| PRODUCTION | MANUAL по умолчанию; AUTOMATIC только после exact confirmation phrase + записи | разрешён только через configured real transport |
 
 TEST может моделировать AUTOMATIC только через Mock DeliveryAdapter, без реального transport.
 
@@ -183,12 +194,17 @@ TEST может моделировать AUTOMATIC только через Mock 
 
 Не добавлять LLM-классификацию без тестов.
 
-Для HIGH_RISK по умолчанию:
+Категории HIGH_RISK (Decision #2):
 
-- AUTOMATIC запрещён;
+- MEDICAL; HEALTH; PHARMACEUTICAL; FINANCIAL; INVESTMENT; LEGAL; TAX; SAFETY; SECURITY; GOVERNMENT_BENEFITS; REGULATED_PRODUCT.
+
+Для HIGH_RISK:
+
+- AUTOMATIC запрещён по умолчанию;
 - fact-check обязателен;
 - STRICT review обязателен;
-- human approval обязателен.
+- human approval обязателен;
+- `HIGH_RISK` нельзя автоматически понизить.
 
 ## 9. Подтверждения
 
@@ -272,8 +288,11 @@ VK: AUTOMATIC
 - Project override не меняется вместе с Brand default.
 - Channel override не может ослабить system safety.
 - TEST/STAGING не публикуют реально.
-- AUTOMATIC в PRODUCTION только после explicit enable.
-- HIGH_RISK не получает AUTOMATIC по default.
+- PRODUCTION: MANUAL по умолчанию; AUTOMATIC только после exact confirmation phrase + записи подтверждения (Decision #3).
+- PRODUCTION AUTOMATIC только после exact confirmation phrase + записи подтверждения (Decision #1).
+- HIGH_RISK не получает AUTOMATIC по default; HIGH_RISK не понижается автоматически (Decision #2).
+- Владельцы policy — бренд и проект (Decision #1).
+- Внутренние лимиты — INTERNAL_POLICY: проект 10/день, канал 3/день, минимальный интервал 60 минут (Decision #6).
 - UNKNOWN image rights блокирует AUTOMATIC.
 - REJECTED image rights блокирует публикацию.
 - Выполняющийся Job сохраняет policy snapshot.

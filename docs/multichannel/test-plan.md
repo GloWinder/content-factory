@@ -13,7 +13,7 @@ Real network/accounts: **no**.
 - E2E — mock adapters, TestRun cleanup, UI flow.
 - Security — transport policy, secrets, rights, unsupported actions.
 
-## 2. Обязательные 33 теста
+## 2. Обязательные 37 тестов
 
 | ID | Тест | Уровень | Ожидание |
 |---|---|---|---|
@@ -50,6 +50,10 @@ Real network/accounts: **no**.
 | MC-31 | Preference events сохраняются | integration | 9 event types, platform/format metadata |
 | MC-32 | TestRun cleanup удаляет только тестовые данные | integration | test rows removed, global/real rows remain |
 | MC-33 | AuditLog содержит publication decision trail | integration | actor, reason, policy source, confirmation |
+| MC-34 | PRODUCTION AUTOMATIC требует exact confirmation phrase | action | correct phrase ok, wrong phrase rejected, record сохранён |
+| MC-35 | HIGH_RISK блокирует AUTOMATIC по умолчанию | unit/integration | AUTOMATIC forbidden; STRICT + fact-check + human approval forced |
+| MC-36 | внутренние лимиты — INTERNAL_POLICY (Decision #6) | unit | проект 10/день, канал 3/день, мин. интервал 60 мин; источник INTERNAL_POLICY |
+| MC-37 | rollback policy создаёт новую версию, история сохраняется | integration | новая версия, history preserved, не меняются completed publications/jobs |
 
 ## 3. Security tests
 
@@ -67,12 +71,15 @@ Real network/accounts: **no**.
 | SEC-10 | browser-assisted | требует human action, не auto-login |
 | SEC-11 | policy override | не может ослабить system safety |
 | SEC-12 | HIGH_RISK | AUTOMATIC blocked |
+| SEC-13 | PRODUCTION AUTOMATIC | exact confirmation phrase required; wrong phrase rejected; record в AuditLog |
+| SEC-14 | brand/project policy ownership | change without brand owner / project admin → blocked; override weakening system safety → blocked |
 
 ## 4. Fixtures
 
 - `ARTICLE_VERSION_V1`, `V2`;
 - 4 channels: WordPress, DZEN, VK, OK;
 - formats: ARTICLE, POST, LINK_POST, MEDIATOPIC;
+- VK formats (first slice): [POST]; VK transports: MOCK, EXPORT; VK default mode: ASSISTED;
 - brand/project/channel policy combinations: inherit, project override, channel override, conflicting;
 - content risk: STANDARD, SENSITIVE, HIGH_RISK;
 - images: ALLOWED, ATTRIBUTION_REQUIRED, UNKNOWN, REJECTED;
@@ -81,11 +88,11 @@ Real network/accounts: **no**.
 
 ## 5. Environment matrix
 
-| Environment | Transport | Modes |
-|---|---|---|
-| TEST | MOCK only | DISABLED/MANUAL/ASSISTED; AUTOMATIC mock simulation only |
-| STAGING | MOCK/EXPORT | DISABLED/MANUAL/ASSISTED; real publish forbidden |
-| PRODUCTION | configured real transport | MANUAL; AUTOMATIC after explicit enable |
+| Environment | Transport | Modes | Real publish |
+|---|---|---|---|
+| TEST | MOCK | MANUAL (DISABLED/MANUAL/ASSISTED); AUTOMATIC mock-only | forbidden |
+| STAGING | MOCK/EXPORT | ASSISTED; DISABLED/MANUAL/ASSISTED | forbidden |
+| PRODUCTION | configured real transport | MANUAL; AUTOMATIC after exact confirmation phrase + record | allowed |
 
 ## 6. Idempotency cases
 
@@ -109,10 +116,12 @@ Real network/accounts: **no**.
 
 ## 8. Acceptance gates
 
-- all 33 tests pass;
+- all 37 tests pass;
 - all security tests pass;
 - no real network in TEST;
-- no production auto-publish;
+- no production auto-publish without confirmation phrase;
+- internal limits enforced as INTERNAL_POLICY;
+- HIGH_RISK blocked from AUTOMATIC;
 - no secrets in logs/audit;
 - no second publication table;
 - WordPress regression tests pass;

@@ -64,9 +64,9 @@ ArticleVersion
 | Platform | Transports |
 |---|---|
 | WORDPRESS | API, MOCK |
-| VK | API, EXPORT, MOCK |
-| OK | OFFICIAL_WIDGET_OR_API, EXPORT, MOCK |
-| DZEN | EXPORT, BROWSER_ASSISTED, MOCK |
+| VK | MOCK, EXPORT (VK API — далее, не подключать пока) |
+| OK | OFFICIAL_WIDGET_OR_API, EXPORT, MOCK (later) |
+| DZEN | EXPORT, BROWSER_ASSISTED, MOCK (later) |
 
 Фиктивный DZEN API запрещён.
 
@@ -86,10 +86,10 @@ ArticleVersion
 
 | Platform | Formats |
 |---|---|
-| WORDPRESS | ARTICLE |
-| DZEN | ARTICLE, POST |
-| VK | POST, ARTICLE или LINK_POST только при поддержке интеграции |
-| OK | MEDIATOPIC |
+| WORDPRESS | ARTICLE (API, MOCK) |
+| VK | POST — first vertical slice (MOCK, EXPORT; API — далее) |
+| DZEN | ARTICLE, POST (later) |
+| OK | MEDIATOPIC (later) |
 
 Не требуется публиковать одну статью во все площадки. Пользователь выбирает канал, формат, необходимость адаптации и публикации.
 
@@ -192,11 +192,15 @@ Preview явно показывает: это имитация, platform, format
 
 Один глобальный переключатель «Автопубликация: да/нет» запрещён. Настройка живёт в иерархии brand → project → channel.
 
-По умолчанию:
+По умолчанию (Environment defaults):
 
-- TEST — только MOCK; real publishing запрещён;
-- STAGING — максимум ASSISTED; MOCK/EXPORT; real publishing запрещён;
-- PRODUCTION — MANUAL; AUTOMATIC только после явного включения.
+- **TEST** — mode = MANUAL; realPublishingAllowed = false; transport = MOCK;
+- **STAGING** — mode = ASSISTED; realPublishingAllowed = false; transports = MOCK, EXPORT;
+- **PRODUCTION** — mode = MANUAL; realPublishingAllowed = true;
+  AUTOMATIC — только после явного подтверждения
+  (exact confirmation phrase + запись подтверждения).
+
+`BrandPublicationPolicy` хранится отдельно для каждого environment.
 
 ## 14. Иерархия политики
 
@@ -215,7 +219,25 @@ System default
 
 Привязать к существующему `BrandProfile`, не создавать второй brand-контур. Поля:
 
-`id`, `brandProfileId`, `environment`, `defaultMode`, `allowedPlatformsJson`, `blockedPlatformsJson`, `schedulingAllowed`, `autopublishAllowed`, `requireHumanApproval`, `requiredReviewProfile`, `requireFactCheck`, `requireContentCritic`, `requireImageRights`, `blockUnknownImageRights`, `blockHighRiskContent`, `maxPublicationsPerDay`, `maxPublicationsPerChannelPerDay`, `allowedTimeWindowsJson`, `minimumIntervalMinutes`, `rollbackPolicy`, `version`, timestamps, `updatedBy`.
+`id`, `brandProfileId`, `environment`, `defaultMode`, `allowedPlatformsJson`, `blockedPlatformsJson`, `schedulingAllowed`, `autopublishAllowed`, `requireHumanApproval`, `requiredReviewProfile`, `requireFactCheck`, `requireContentCritic`, `requireImageRights`, `blockUnknownImageRights`, `blockHighRiskContent`, `maxPublicationsPerDay`, `maxPublicationsPerChannelPerDay`, `allowedTimeWindowsJson`, `minimumIntervalMinutes`, `rollbackPolicy`, `version`, timestamps, `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`.
+
+### 15.1 Владельцы publication policy (Decision #1)
+
+- `BrandPublicationPolicy` изменяет ответственный за бренд;
+- `ProjectPublicationPolicy` изменяет администратор проекта;
+- полноценного RBAC пока нет: сохраняются `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`; actor и причина публикуются через AuditLog;
+- в PRODUCTION включение AUTOMATIC всегда требует exact confirmation phrase + записи подтверждения;
+- платформенный RBAC — следующий этап.
+
+### 15.2 Внутренние лимиты (Decision #6)
+
+System config, configurable defaults, `INTERNAL_POLICY`:
+
+- `maxPublicationsPerProjectPerDay = 10`;
+- `maxPublicationsPerChannelPerDay = 3`;
+- `minimumIntervalMinutes = 60`.
+
+Значения редактируются; UI показывает источник `INTERNAL_POLICY`. Это не платформенные hard limits.
 
 ## 16. ProjectPublicationPolicy
 
@@ -278,9 +300,36 @@ realPublishingAllowed: false, source: ENVIRONMENT_TEST_RESTRICTION
 
 Уровни: `STANDARD`, `SENSITIVE`, `HIGH_RISK`.
 
-На этом этапе — ручное указание, deterministic project rules и будущая отдельная классификация. Автоматическую LLM-классификацию без тестов не добавлять.
+На этом этапе:
 
-Для `HIGH_RISK` по умолчанию: AUTOMATIC запрещён, обязательны fact-check, STRICT review и human approval.
+- ручное указание;
+- детерминированные project rules;
+- будущая отдельная классификация;
+- автоматическая LLM-классификация без тестов не добавляется.
+
+Риск — не только тема, но и тип утверждения + последствия ошибки.
+
+HIGH_RISK категории (Decision #2):
+
+- MEDICAL;
+- HEALTH;
+- PHARMACEUTICAL;
+- FINANCIAL;
+- INVESTMENT;
+- LEGAL;
+- TAX;
+- SAFETY;
+- SECURITY;
+- GOVERNMENT_BENEFITS;
+- REGULATED_PRODUCT.
+
+Для `HIGH_RISK`:
+
+- AUTOMATIC запрещён по умолчанию;
+- fact-check обязателен;
+- STRICT review обязателен;
+- human approval обязателен;
+- `HIGH_RISK` нельзя автоматически понизить.
 
 ## 20. Подтверждения
 

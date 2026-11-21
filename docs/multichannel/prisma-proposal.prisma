@@ -5,6 +5,7 @@
 // ImageAsset, Job, TestRun are omitted except for proposed patch comments.
 
 model BrandPublicationPolicy {
+  // Owner: brand (Decision #1); changes require brand owner + confirmation.
   id                              String   @id @default(cuid())
   brandProfileId                  String
   environment                     String   @default("TEST")
@@ -29,6 +30,10 @@ model BrandPublicationPolicy {
   testRunId                       String?
   createdBy                       String   @default("local-user")
   updatedBy                       String   @default("local-user")
+  approvedBy                      String?
+  approvalReason                  String?
+  confirmation                    String?
+  approvedAt                      DateTime?
   createdAt                       DateTime @default(now())
   updatedAt                       DateTime @updatedAt
 
@@ -71,6 +76,7 @@ model ProjectPublicationPolicy {
 }
 
 model ChannelDeliveryPolicy {
+  // VK slice defaults (Decision #4): formats ["POST"], transports ["MOCK", "EXPORT"], mode default "ASSISTED".
   id                    String   @id @default(cuid())
   projectId             String
   channelId             String

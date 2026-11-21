@@ -58,7 +58,11 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 9. Preference events и platform/format scope.
 10. Test plan и TestRun cleanup extensions.
 11. Per-channel delivery policy вместо глобального auto-publish.
-12. Environment policy: TEST MOCK, STAGING MOCK/EXPORT, PRODUCTION MANUAL.
+12. Environment policy: TEST MOCK (MANUAL default), STAGING MOCK/EXPORT (ASSISTED), PRODUCTION MANUAL (Decision #3).
+13. HIGH_RISK: AUTOMATIC запрещён, STRICT + fact-check + human approval, нельзя понизить автоматически (Decision #2).
+14. Publication policy ownership: brand vs project (Decision #1).
+15. Internal limits as INTERNAL_POLICY: project 10/day, channel 3/day, minimum interval 60 min (Decision #6).
+16. VK POST first vertical slice: VK transports MOCK/EXPORT, VK API deferred (Decision #4).
 
 ## 3.1. Policy inheritance и resolver
 
@@ -117,9 +121,7 @@ System default
 
 ## 6. Platform unknowns
 
-Не подтверждены официальными источниками:
-
-- numeric limits WordPress/DZEN/VK/OK;
+- VK API под первый срез не подключён: скопы и numeric limits VK — UNKNOWN (Decision #4).
 - VK API scope и поддержка ARTICLE/LINK_POST;
 - OK official widget/API для MEDIATOPIC;
 - DZEN export/browser-assisted формат;
@@ -156,8 +158,9 @@ System default
 6. ImageRightsManifest + clipboard + rights review.
 7. Web UX channels/variants/preview/publish.
 8. Preference events + Token Efficiency + Audit/TestRun integration.
-9. STAGING/PRODUCTION policy + confirmations.
-10. Security tests и WordPress regression.
+9. STAGING/PRODUCTION policy + confirmations + HIGH_RISK + internal limits + PRODUCTION confirmation phrase.
+10. VK POST first vertical slice (MOCK/EXPORT, MOCK adapter, EXPORT package).
+11. Security tests и WordPress regression.
 
 ## 9. Проверки
 
@@ -182,14 +185,17 @@ System default
 8. Какие image licenses допустимы по умолчанию?
 9. Нужен ли `PLATFORM_TREND_RESEARCH` в следующем этапе или позже?
 10. Какой retention для remote responses и rights manifests?
-11. Кто владелец BrandPublicationPolicy: владелец бренда или администратор проекта?
+11. Нужны ли разные default policies для TEST/STAGING/PRODUCTION внутри одного бренда?
 12. Какие HIGH_RISK темы должны быть жёстко зафиксированы в system policy?
-13. Нужны ли разные default policies для TEST/STAGING/PRODUCTION внутри одного бренда?
+13. Какие каналы могут первыми использовать AUTOMATIC в PRODUCTION после review?
+14. Какой минимальный interval междуVK-публикациями (VK rate limits ещё не подтверждены)?
+15. Retention для RemotePublication snapshots — принят.
 14. Должен ли rollback policy восстанавливать только policy или также расписание/каналы?
 15. Какие лимиты публикаций на день считать внутренней политикой, пока platform limits неизвестны?
 
 ## 11. Статус
 
 ```text
-waitingFor = MULTICHANNEL_ARCHITECTURE_REVIEW
+MULTICHANNEL_ARCHITECTURE_REVIEW = APPROVED_WITH_DECISIONS
+waitingFor = VK_MOCK_VERTICAL_SLICE_PLAN_REVIEW
 ```

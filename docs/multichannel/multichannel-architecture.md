@@ -221,6 +221,19 @@ System default
 - policy version входит в Publication Job snapshot;
 - изменение policy не меняет уже запущенный Job.
 
+Принятые решения (Decision #1):
+
+- владельцы policy: `BrandPublicationPolicy` — ответственный за бренд; `ProjectPublicationPolicy` — администратор проекта; RBAC сейчас через `updatedBy/approvedBy/approvalReason/confirmation/approvedAt` + AuditLog;
+- PRODUCTION AUTOMATIC требует exact confirmation phrase + записи подтверждения.
+
+Принятые решения (Decision #6):
+
+- внутренние лимиты как INTERNAL_POLICY: проект 10 публикаций/день, канал 3/день, минимальный интервал 60 минут — configurable defaults; UI показывает источник INTERNAL_POLICY.
+
+Принятые решения (Decision #2):
+
+- HIGH_RISK по умолчанию: AUTOMATIC запрещён, fact-check + STRICT + human approval; HIGH_RISK не понижается автоматически.
+
 Подробно: [`publication-policy-inheritance.md`](publication-policy-inheritance.md).
 
 ## 7. Publication и RemotePublication
@@ -343,11 +356,13 @@ Pixel-perfect не обещается без официального preview.
 
 ## 13. Environments and publication modes
 
-| Environment | Allowed transports | Allowed modes |
-|---|---|---|
-| TEST | MOCK | DISABLED/MANUAL/ASSISTED; AUTOMATIC только как mock simulation |
-| STAGING | MOCK, EXPORT | DISABLED/MANUAL/ASSISTED; real publish запрещён |
-| PRODUCTION | real configured transport only | MANUAL by default; AUTOMATIC after explicit enable |
+| Environment | Allowed transports | Allowed modes | Real publish |
+|---|---|---|---|
+| TEST | MOCK | MANUAL default (DISABLED/MANUAL/ASSISTED); AUTOMATIC только как mock simulation | forbidden |
+| STAGING | MOCK, EXPORT | ASSISTED; DISABLED/MANUAL/ASSISTED | forbidden |
+| PRODUCTION | real configured transport only | MANUAL by default; AUTOMATIC after explicit confirmation phrase + record | allowed |
+
+Новый vertical slice (Decision #4): VK POST — первый вертикальный срез — transports MOCK/EXPORT, без VK API.
 
 `AUTOMATIC` требует channel policy + readiness + rights + no blocking findings + budget + schedule + audit snapshot + confirmation policy.
 

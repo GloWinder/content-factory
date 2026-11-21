@@ -21,12 +21,13 @@ Production data changed: **no**.
 - подтвердить platform unknowns;
 - подтвердить UX и validation profiles;
 - не менять Prisma.
+- планируемый переход к общему Brand: `Brand` → `BrandVersion` → `BrandPublicationPolicy` → `Projects` (Decision #7); в текущей реализации — один BrandProfile на Project, общая Brand entity не создаётся.
 
 ## 3. Phase 1 — Additive schema
 
 Добавить:
 
-- `BrandPublicationPolicy` (1:1 to existing BrandProfile per environment);
+- `BrandPublicationPolicy` (1:1 to existing BrandProfile per environment; добавить `approvedBy`, `approvalReason`, `confirmation`, `approvedAt` для владельца policy — Decision #1);
 - `ProjectPublicationPolicy`;
 - `ChannelDeliveryPolicy` + Channel policy overrides;
 - `ChannelContentVariant` + `contentRisk`;
@@ -123,6 +124,17 @@ Backfill не должен менять ArticleVersion и содержимое �
 - status sync;
 - retry/idempotency tests.
 
+### 8.1 Phase 6.1 — VK POST first vertical slice (Decision #4)
+
+- VK channels → VK transport: MOCK, EXPORT (VK API не подключен);
+- VK formats: [POST];
+- VK mode default: ASSISTED (MOCK/EXPORT; AUTOMATIC только как mock simulation);
+- VK PlatformCapability: UNKNOWN для VK API scopes и numeric limits (по правилам, без sourceUrl/verifiedAt);
+- VK internal limits (INTERNAL_POLICY): maxPublicationsPerChannelPerDay=3, minimumIntervalMinutes=60;
+- VK HIGH_RISK rules: AUTOMATIC forbidden; STRICT + fact-check + human approval (Decision #2);
+- MOCK adapter: success/transient/permanent/rate_limit modes; `mock://` remoteId; no network calls;
+- EXPORT service: пакет + инструкция.
+
 ## 9. Phase 7 — Preference/Token/Audit integration
 
 - new preference event types;
@@ -132,11 +144,13 @@ Backfill не должен менять ArticleVersion и содержимое �
 - Job snapshots;
 - TestRun cleanup.
 
-## 10. Phase 8 — STAGING/PRODUCTION policy
+## 10. Phase 8 — STAGING/PRODUCTION policy (Decisions #1, #2, #3, #6)
 
-- TEST: MOCK only;
-- STAGING: MOCK/EXPORT;
-- PRODUCTION: MANUAL; AUTOMATIC disabled;
+- TEST: MOCK only (mode MANUAL default; DISABLED/MANUAL/ASSISTED; AUTOMATIC mock-only);
+- STAGING: MOCK/EXPORT (mode ASSISTED; real publish forbidden);
+- PRODUCTION: MANUAL by default; AUTOMATIC только после exact confirmation phrase + записи;
+- HIGH_RISK: AUTOMATIC запрещён по умолчанию; STRICT + fact-check + human approval;
+- internal limits defaults: project 10/day, channel 3/day, minimum interval 60 min;
 - per-channel policy;
 - confirmations;
 - audit snapshots.
@@ -184,6 +198,10 @@ Feature flags не заменяют permissions/readiness.
 - TEST mock не делает network;
 - STAGING не публикует реально;
 - PRODUCTION auto-publish off;
+- PRODUCTION AUTOMATIC — только после exact confirmation phrase + записи (Decision #1, #3);
+- brand/project policy ownership recorded (Decision #1);
+- HIGH_RISK — AUTOMATIC запрещён изменениями migration (Decision #2);
+- internal limits enforced as INTERNAL_POLICY (Decision #6);
 - TestRun cleanup удаляет новые test rows;
 - AuditLog содержит migration actions.
 
