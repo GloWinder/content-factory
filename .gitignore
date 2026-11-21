@@ -1,0 +1,74 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# next.js
+.next/
+out/
+build/
+next-env.d.ts
+
+# production
+dist/
+coverage/
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# database
+prisma/dev.db
+prisma/dev.db-journal
+prisma/*.db
+prisma/*.db-journal
+*.sqlite
+*.sqlite3
+
+# logs
+logs/
+*.log
+
+# local/private data
+data/private/
+data/uploads/
+uploads/
+temp/
+tmp/
+tmp-*.json
+
+# agent workspace artifacts, keep the structure document
+work/*
+!work/README.md
+
+# browser profiles and sessions
+browser-data/
+browser-profile/
+playwright/.auth/
+storage-state*.json
+cookies*.json
+session*.json
+
+# private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# generated images
+content/images/**/original/
+content/images/**/generated/
+
+# local archives and exported audit bundles
+*.zip
+content-factory-audit*
+
+# large raw calibration dumps; readable .md/.csv summaries stay tracked
+docs/calibration/*.json
+
+# misc
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+.vercel

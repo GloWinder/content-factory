@@ -1,0 +1,31 @@
+{
+  "testId": "topic-smoke-2026-11-21T08-48-28-551Z",
+  "packageHash": "a7c1110cd7178eac5c602dc629a54ce04d81a5f5300fe6b99deebbe29a3bd509",
+  "evaluatedAt": "2026-11-21",
+  "reveal": [
+    { "label": "A", "modelName": "Qwen4 Max", "modelId": "qwen4-max", "actualResponseModel": "qwen4-max" },
+    { "label": "B", "modelName": "DeepSeek Flash", "modelId": "deepseek-v4.1-flash", "actualResponseModel": "deepseek-v4.1-flash" },
+    { "label": "C", "modelName": "GPT-6 Luna", "modelId": "gpt-6-luna", "actualResponseModel": "gpt-6-luna" },
+    { "label": "D", "modelName": "Kimi K3.1 Pro", "modelId": "kimi-k3.1-pro", "actualResponseModel": "kimi-k3.1-pro" }
+  ],
+  "scores": {
+    "A": { "relevance": 5, "duplicates": 4, "specificity": 5, "pain": 5, "need": 5, "uniqueAngle": 5, "practicalValue": 5, "noFabrication": 4, "total": 38, "average": 4.75 },
+    "B": { "relevance": 4, "duplicates": 3, "specificity": 3, "pain": 4, "need": 4, "uniqueAngle": 3, "practicalValue": 4, "noFabrication": 3, "total": 28, "average": 3.5 },
+    "C": { "relevance": 4, "duplicates": 4, "specificity": 4, "pain": 4, "need": 4, "uniqueAngle": 4, "practicalValue": 4, "noFabrication": 5, "total": 33, "average": 4.125 },
+    "D": { "relevance": 5, "duplicates": 4, "specificity": 5, "pain": 5, "need": 5, "uniqueAngle": 5, "practicalValue": 5, "noFabrication": 4, "total": 38, "average": 4.75 }
+  },
+  "ranking": ["A", "D", "C", "B"],
+  "best": "A",
+  "comment": "A лучше всех использует исходные evidence, частотность, конкурентные пробелы и границы между соседними темами. D почти равен ему и лучше подходит для коммерческого контент-плана. C наиболее осторожен, но менее выразителен. B наиболее поверхностен и содержит потенциально неподтверждённое обещание «отчёт за минуты».",
+  "metrics": {
+    "A": { "latencyMs": 152563, "promptTokens": 11009, "completionTokens": 9088, "totalTokens": 20097, "reasoningTokens": 3293, "listCostUsd": 0.0417231, "billing": "go" },
+    "B": { "latencyMs": 68057, "promptTokens": 10300, "completionTokens": 8743, "totalTokens": 19043, "reasoningTokens": 6024, "listCostUsd": 0.00528552, "billing": "go" },
+    "C": { "latencyMs": 25952, "promptTokens": 9841, "completionTokens": 3643, "totalTokens": 13484, "reasoningTokens": 999, "listCostUsd": 0.00192018, "billing": "go" },
+    "D": { "latencyMs": 148822, "promptTokens": 11397, "completionTokens": 13909, "totalTokens": 25306, "reasoningTokens": 9188, "listCostUsd": 0.1413784, "billing": "go" }
+  },
+  "safety": {
+    "articlesCreated": false,
+    "criticRun": false,
+    "benchmarkChanged": false
+  }
+}

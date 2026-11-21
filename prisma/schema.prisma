@@ -1,0 +1,2436 @@
+// Content Factory — схема локальной SQLite-базы.
+// SQLite не поддерживает enum, поэтому статусы хранятся строками и
+// валидируются Zod + доменным модулем src/lib/statuses.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  description   String?
+  mission       String?
+  siteUrl       String?
+  defaultLocale String   @default("ru-RU")
+  environment   String   @default("TEST")
+  activeTestRunId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  audiences           Audience[]
+  products            Product[]
+  competitors         Competitor[]
+  researchRuns        ResearchRun[]
+  keywords            Keyword[]
+  keywordClusters     KeywordCluster[]
+  painPoints          PainPoint[]
+  needs               AudienceNeed[]
+  competitorSolutions CompetitorSolution[]
+  contentGaps         ContentGap[]
+  directions          Direction[]
+  topics              Topic[]
+  briefs              Brief[]
+  articles            Article[]
+  sources             Source[]
+  claims              Claim[]
+  images              ImageAsset[]
+  publications        Publication[]
+  jobs                Job[]
+  auditLogs           AuditLog[]
+  settings            Setting[]
+  statusHistory       StatusHistory[]
+  brandProfile        BrandProfile?
+  brandVersions       BrandVersion[]
+  channels            Channel[]
+  wordstatRuns        WordstatRun[]
+  comprehensiveResearches ComprehensiveResearch[]
+  articleComments     ArticleComment[]
+  cmsCache            CmsCache[]
+  testRuns            TestRun[]
+  criticReports       ContentCriticReport[]
+  calibrationRuns     CalibrationRun[]
+  modelConfigurations ModelConfiguration[]
+  benchmarkRuns       BenchmarkRun[]
+  modelRoutingRules   ModelRoutingRule[]
+  modelRoleConfigurations ModelRoleConfiguration[]
+  modelAgentOverrides ModelAgentOverride[]
+  modelDiagnosticRuns ModelDiagnosticRun[]
+  modelRoutingHistory ModelRoutingHistory[]
+  modelUsageEvents    ModelUsageEvent[]
+  humanPreferenceEvents HumanPreferenceEvent[]
+  preferenceArtifactSnapshots PreferenceArtifactSnapshot[]
+  preferenceHypotheses PreferenceHypothesis[]
+  preferenceProfiles PreferenceProfile[]
+  preferenceEffectivenessTests PreferenceEffectivenessTest[]
+  preferenceAnalysisRuns PreferenceAnalysisRun[]
+  modelCallTraces ModelCallTrace[]
+  contextManifests ContextManifest[]
+  contextPackages ContextPackage[]
+  tokenOptimizationRecommendations TokenOptimizationRecommendation[]
+  tokenOptimizationExperiments TokenOptimizationExperiment[]
+  tokenBudgets TokenBudget[]
+  tokenEfficiencyAnalysisRuns TokenEfficiencyAnalysisRun[]
+}
+
+model Audience {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  segment     String?
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project    Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  painPoints PainPoint[]
+  needs      AudienceNeed[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  description String?
+  valueProp   String?
+  url         String?
+  status      String   @default("active")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  painPoints PainPoint[]
+  directions Direction[]
+  topics     Topic[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model Competitor {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  url         String?
+  description String?
+  strengths   String?
+  weaknesses  String?
+  testRunId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project   Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  solutions CompetitorSolution[]
+  gaps      ContentGap[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model ResearchRun {
+  id          String    @id @default(cuid())
+  projectId   String
+  name        String
+  goal        String?
+  region      String    @default("Россия")
+  status      String    @default("draft")
+  source      String    @default("wordstat-browser")
+  startedAt   DateTime?
+  completedAt DateTime?
+  notes       String?
+  testRunId   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project             Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  seedQueries         SeedQuery[]
+  keywords            Keyword[]
+  clusters            KeywordCluster[]
+  painPoints          PainPoint[]
+  needs               AudienceNeed[]
+  competitorSolutions CompetitorSolution[]
+  gaps                ContentGap[]
+
+  @@index([projectId, status])
+}
+
+model SeedQuery {
+  id            String    @id @default(cuid())
+  researchRunId String
+  query         String
+  region        String    @default("Россия")
+  status        String    @default("planned")
+  resultCount   Int?
+  importedAt    DateTime?
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  researchRun ResearchRun @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
+
+  @@unique([researchRunId, query])
+  @@index([researchRunId])
+}
+
+model Keyword {
+  id             String   @id @default(cuid())
+  projectId      String
+  researchRunId  String
+  clusterId      String?
+  phrase         String
+  normalized     String
+  frequency      Int?
+  broadFrequency Int?
+  region         String   @default("Россия")
+  intent         String?
+  difficulty     Int?
+  priority       Int      @default(3)
+  status         String   @default("new")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  researchRun ResearchRun     @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
+  cluster     KeywordCluster? @relation(fields: [clusterId], references: [id], onDelete: SetNull)
+  gaps        ContentGap[]
+  painLinks   PainKeyword[]
+
+  @@unique([researchRunId, phrase, region])
+  @@index([projectId, clusterId])
+  @@index([researchRunId])
+}
+
+model KeywordCluster {
+  id            String   @id @default(cuid())
+  projectId     String
+  researchRunId String
+  name          String
+  intent        String?
+  description   String?
+  createdAt     DateTime @default(now())
+
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  researchRun ResearchRun @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
+  keywords    Keyword[]
+  directions  DirectionCluster[]
+  topics      Topic[]
+
+  @@unique([researchRunId, name])
+  @@index([projectId])
+}
+
+model PainPoint {
+  id            String   @id @default(cuid())
+  projectId     String
+  audienceId    String?
+  researchRunId String?
+  needId        String?
+  productId     String?
+  directionId   String?
+  topicId       String?
+  title         String
+  description   String?
+  segment       String?
+  context       String?
+  cause         String?
+  consequences  String?
+  searchIntent  String?
+  expertise     String?
+  possibleMaterial String?
+  possibleOffer String?
+  openQuestions String?
+  solutionStrengths String?
+  solutionWeaknesses String?
+  evidenceLevel String   @default("UNKNOWN")
+  severity      Int      @default(3)
+  priority      Int      @default(3)
+  frequency     Int?
+  status        String   @default("confirmed")
+  excluded      Boolean  @default(false)
+  exclusionReason String?
+  expertComment String?
+  mergedIntoId  String?
+  splitFromId   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project     Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  audience    Audience?            @relation(fields: [audienceId], references: [id], onDelete: SetNull)
+  researchRun ResearchRun?         @relation(fields: [researchRunId], references: [id], onDelete: SetNull)
+  need        AudienceNeed?        @relation("PainNeed", fields: [needId], references: [id], onDelete: SetNull)
+  product     Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
+  direction   Direction?           @relation(fields: [directionId], references: [id], onDelete: SetNull)
+  topic       Topic?               @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  solutions   CompetitorSolution[]
+  keywords    PainKeyword[]
+  mergedInto  PainPoint?           @relation("PainMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom  PainPoint[]          @relation("PainMerge")
+  splitFrom   PainPoint?           @relation("PainSplit", fields: [splitFromId], references: [id], onDelete: SetNull)
+  splitChildren PainPoint[]        @relation("PainSplit")
+  mainForDirections Direction[]    @relation("DirectionMainPain")
+  topicLinks  Topic[]              @relation("TopicPain")
+
+  @@index([projectId, audienceId])
+  @@index([projectId, excluded])
+  @@index([directionId])
+  @@index([priority])
+}
+
+model PainKeyword {
+  id        String   @id @default(cuid())
+  painId    String
+  keywordId String
+  createdAt DateTime @default(now())
+
+  pain    PainPoint @relation(fields: [painId], references: [id], onDelete: Cascade)
+  keyword Keyword   @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  @@unique([painId, keywordId])
+  @@index([keywordId])
+}
+
+model AudienceNeed {
+  id            String   @id @default(cuid())
+  projectId     String
+  audienceId    String?
+  researchRunId String?
+  title         String
+  description   String?
+  priority      Int      @default(3)
+  status        String   @default("open")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  audience    Audience?    @relation(fields: [audienceId], references: [id], onDelete: SetNull)
+  researchRun ResearchRun? @relation(fields: [researchRunId], references: [id], onDelete: SetNull)
+  pains       PainPoint[]  @relation("PainNeed")
+  mainForDirections Direction[] @relation("DirectionMainNeed")
+  topicLinks  Topic[]      @relation("TopicNeed")
+
+  @@index([projectId, audienceId])
+}
+
+model CompetitorSolution {
+  id            String   @id @default(cuid())
+  projectId     String
+  competitorId  String
+  painPointId   String?
+  researchRunId String?
+  title         String
+  description   String?
+  url           String?
+  format        String?
+  effectiveness Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  competitor  Competitor   @relation(fields: [competitorId], references: [id], onDelete: Cascade)
+  painPoint   PainPoint?   @relation(fields: [painPointId], references: [id], onDelete: SetNull)
+  researchRun ResearchRun? @relation(fields: [researchRunId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, competitorId])
+}
+
+model ContentGap {
+  id            String   @id @default(cuid())
+  projectId     String
+  researchRunId String?
+  keywordId     String?
+  competitorId  String?
+  title         String
+  description   String?
+  opportunity   String?
+  priority      Int      @default(3)
+  status        String   @default("open")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  researchRun ResearchRun? @relation(fields: [researchRunId], references: [id], onDelete: SetNull)
+  keyword     Keyword?     @relation(fields: [keywordId], references: [id], onDelete: SetNull)
+  competitor  Competitor?  @relation(fields: [competitorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+}
+
+model Direction {
+  id             String   @id @default(cuid())
+  projectId      String
+  productId      String?
+  mainPainId     String?
+  mainNeedId     String?
+  name           String
+  slug           String
+  description    String?
+  targetAudience String?
+  targetSegment  String?
+  funnelStage    String   @default("consideration")
+  goal           String?
+  commercialLink String?
+  expertise      String?
+  formats        String?
+  recommendedMaterials Int @default(3)
+  evidence       String?
+  assumptions    String?
+  rejectionReason String?
+  researchRequestedAt DateTime?
+  approvedAt     DateTime?
+  approvedBy     String?
+  mergedIntoId   String?
+  splitFromId    String?
+  priority       Int      @default(3)
+  status         String   @default("draft")
+  testRunId      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  mainPain PainPoint? @relation("DirectionMainPain", fields: [mainPainId], references: [id], onDelete: SetNull)
+  mainNeed AudienceNeed? @relation("DirectionMainNeed", fields: [mainNeedId], references: [id], onDelete: SetNull)
+  topics  Topic[]
+  wordstatRuns WordstatRun[]
+  painPoints PainPoint[]
+  clusters DirectionCluster[]
+  mergedInto Direction? @relation("DirectionMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom Direction[] @relation("DirectionMerge")
+  splitFrom Direction? @relation("DirectionSplit", fields: [splitFromId], references: [id], onDelete: SetNull)
+  splitChildren Direction[] @relation("DirectionSplit")
+
+  @@unique([projectId, slug])
+  @@index([projectId, status])
+}
+
+model DirectionCluster {
+  id          String   @id @default(cuid())
+  directionId String
+  clusterId   String
+  createdAt   DateTime @default(now())
+
+  direction Direction      @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  cluster   KeywordCluster @relation(fields: [clusterId], references: [id], onDelete: Cascade)
+
+  @@unique([directionId, clusterId])
+  @@index([clusterId])
+}
+
+model Topic {
+  id          String   @id @default(cuid())
+  projectId   String
+  directionId String?
+  channelId   String?
+  keywordClusterId String?
+  painId      String?
+  needId      String?
+  productId   String?
+  title       String
+  slug        String
+  angle       String?
+  targetQuery String?
+  additionalQueries String?
+  frequency   Int?
+  dynamics    String?
+  region      String?
+  segment     String?
+  competitorSolutions String?
+  gap         String?
+  format      String   @default("article")
+  expertInfo  String?
+  complexity  Int      @default(3)
+  cannibalizationNote String?
+  existingMaterialNote String?
+  serpSummary String?
+  intent      String?
+  scoreDemand Int      @default(3)
+  scorePain   Int      @default(3)
+  scoreNeed   Int      @default(3)
+  scoreProduct Int     @default(3)
+  scoreExpertise Int   @default(3)
+  scoreCompetitorWeakness Int @default(3)
+  scoreGap    Int      @default(3)
+  scoreCommercial Int  @default(3)
+  scoreUniqueness Int  @default(3)
+  priority    Int      @default(3)
+  status      String   @default("idea")
+  testRunId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project   Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  direction Direction? @relation(fields: [directionId], references: [id], onDelete: SetNull)
+  channel   Channel?   @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  keywordCluster KeywordCluster? @relation(fields: [keywordClusterId], references: [id], onDelete: SetNull)
+  pain      PainPoint? @relation("TopicPain", fields: [painId], references: [id], onDelete: SetNull)
+  need      AudienceNeed? @relation("TopicNeed", fields: [needId], references: [id], onDelete: SetNull)
+  product   Product?   @relation(fields: [productId], references: [id], onDelete: SetNull)
+  brief     Brief?
+  articles  Article[]
+  painPoints PainPoint[]
+  calibrationTopics CalibrationTopic[]
+
+  @@unique([projectId, slug])
+  @@index([projectId, status])
+  @@index([directionId])
+  @@index([channelId])
+  @@index([format])
+  @@index([painId])
+  @@index([needId])
+}
+
+model Brief {
+  id              String   @id @default(cuid())
+  projectId       String
+  topicId         String   @unique
+  title           String?
+  segment         String?
+  readerSituation String?
+  pain            String?
+  need            String?
+  searchIntent    String?
+  expectedResult  String?
+  mainQuery       String?
+  additionalQueries String?
+  competitorSolutions String?
+  competitorWeaknesses String?
+  informationGap  String?
+  uniqueAngle     String?
+  metaTitle       String?
+  metaDescription String?
+  h1              String?
+  outline         String?
+  faq             String?
+  requiredSources String?
+  practicalMaterials String?
+  internalLinks   String?
+  cta             String?
+  imagePlan       String?
+  readinessCriteria String?
+  forbiddenClaims String?
+  readinessJson   String?
+  readyAt         DateTime?
+  goal            String?
+  targetAudience  String?
+  keyPoints       String?
+  seoNotes        String?
+  expertQuestions String?
+  expertDataKind  String   @default("NONE")
+  status          String   @default("draft")
+  testRunId       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  topic         Topic          @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  expertAnswers ExpertAnswer[]
+  articles      Article[]
+
+  @@index([projectId, status])
+}
+
+model ExpertAnswer {
+  id         String   @id @default(cuid())
+  briefId    String
+  question   String
+  answer     String?
+  expertName String?
+  required   Boolean  @default(true)
+  status     String   @default("pending")
+  answeredAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  brief Brief @relation(fields: [briefId], references: [id], onDelete: Cascade)
+
+  @@index([briefId, status])
+}
+
+model Article {
+  id             String    @id @default(cuid())
+  projectId      String
+  topicId        String?
+  briefId        String?
+  channelId      String?
+  title          String
+  slug           String
+  excerpt        String?
+  markdown       String    @default("")
+  status         String    @default("idea")
+  language       String    @default("ru")
+  author         String?
+  editor         String?
+  seoTitle       String?
+  seoDescription String?
+  canonicalUrl   String?
+  readingTime    Int?
+  workflowJson   String?
+  readinessJson  String?
+  productionReady Boolean @default(false)
+  testRunId      String?
+  autosavedAt    DateTime?
+  publishedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  topic        Topic?           @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  brief        Brief?           @relation(fields: [briefId], references: [id], onDelete: SetNull)
+  channel      Channel?         @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  versions     ArticleVersion[]
+  sources      Source[]
+  claims       Claim[]
+  images       ImageAsset[]
+  publications Publication[]
+  comments     ArticleComment[]
+  criticReports ContentCriticReport[]
+  calibrationArticles CalibrationArticle[]
+
+  @@unique([projectId, slug])
+  @@index([projectId, status])
+  @@index([topicId])
+  @@index([channelId])
+}
+
+model ArticleVersion {
+  id         String   @id @default(cuid())
+  articleId  String
+  version    Int
+  title      String
+  markdown   String
+  status     String
+  changeNote String?
+  createdBy  String   @default("local-user")
+  createdAt  DateTime @default(now())
+
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  criticReports ContentCriticReport[]
+  calibrationArticles CalibrationArticle[]
+
+  @@unique([articleId, version])
+  @@index([articleId])
+}
+
+model ArticleComment {
+  id         String    @id @default(cuid())
+  projectId  String
+  articleId  String
+  author     String    @default("local-user")
+  body       String
+  status     String    @default("open")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  resolvedAt DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, articleId, status])
+}
+
+// --- Content Critic ---
+
+model ContentCriticReport {
+  id                String    @id @default(cuid())
+  projectId         String
+  articleId         String
+  articleVersionId  String
+  testRunId         String?
+  mode              String
+  status            String    @default("queued")
+  overallVerdict    String?
+  completeness      String    @default("INSUFFICIENT_DATA")
+  summary           String?
+  missingInputs     String?
+  errorMessage      String?
+  inputFingerprint  String
+  reportVersion     Int       @default(1)
+  createdBy         String    @default("local-user")
+  modelInfo         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  completedAt       DateTime?
+
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article        Article         @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  articleVersion ArticleVersion  @relation(fields: [articleVersionId], references: [id], onDelete: Cascade)
+  sections       CriticSection[]
+  findings       CriticFinding[]
+
+  @@index([projectId, articleId, status])
+  @@index([projectId, articleId, mode, createdAt])
+  @@index([articleId, inputFingerprint])
+  @@index([articleVersionId])
+  @@index([testRunId])
+}
+
+model CriticSection {
+  id             String   @id @default(cuid())
+  reportId       String
+  sectionType    String
+  score          Int?
+  riskLevel      String   @default("GRAY")
+  completeness   String   @default("INSUFFICIENT_DATA")
+  summary        String?
+  metrics        String?
+  evidence       String?
+  recommendations String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  report   ContentCriticReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  findings CriticFinding[]
+
+  @@unique([reportId, sectionType])
+  @@index([reportId])
+}
+
+model CriticFinding {
+  id                  String    @id @default(cuid())
+  reportId            String
+  sectionId           String?
+  category            String
+  severity            String    @default("INFO")
+  status              String    @default("OPEN")
+  title               String
+  description         String
+  articleExcerpt      String?
+  articleStart        Int?
+  articleEnd          Int?
+  comparisonExcerpt   String?
+  sourceId            String?
+  sourceUrl           String?
+  competitorId        String?
+  evidence            String?
+  recommendation      String?
+  resolutionNote      String?
+  resolvedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  report  ContentCriticReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  section CriticSection?      @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+
+  @@index([reportId, severity, status])
+  @@index([sectionId])
+}
+
+// --- Content Critic Calibration ---
+
+model CalibrationRun {
+  id                String    @id @default(cuid())
+  projectId         String
+  testRunId         String
+  name              String
+  description       String?
+  status            String    @default("draft")
+  articleTypes      String    @default("[]")
+  topicsRequested   Int       @default(10)
+  topicsSelected    Int       @default(5)
+  variantsPerTopic  Int       @default(4)
+  includeSyntheticCompetitors Boolean @default(true)
+  includeExpertVariants       Boolean @default(true)
+  includeWeakVariants         Boolean @default(true)
+  includeBorderlineVariants   Boolean @default(true)
+  runFullReview              Boolean @default(true)
+  requireAllFindings         Boolean @default(false)
+  maxFindingsPerArticle      Int       @default(30)
+  randomSeed                 String?
+  configuration              String?
+  summary                    String?
+  errorMessage               String?
+  createdBy                  String    @default("local-user")
+  createdAt                  DateTime  @default(now())
+  startedAt                  DateTime?
+  completedAt                DateTime?
+  updatedAt                  DateTime  @updatedAt
+
+  project       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  topics        CalibrationTopic[]
+  articles      CalibrationArticle[]
+  articleEvaluations HumanArticleEvaluation[]
+  findingEvaluations HumanFindingEvaluation[]
+  recommendations CalibrationRecommendation[]
+
+  @@index([projectId, status])
+  @@index([testRunId])
+}
+
+model CalibrationTopic {
+  id                String    @id @default(cuid())
+  calibrationRunId  String
+  testRunId         String
+  topicId           String?
+  title             String
+  articleType       String
+  audience          String?
+  painPoint         String?
+  audienceNeed      String?
+  searchIntent      String?
+  difficulty        String    @default("medium")
+  sourceType        String    @default("SYNTHETIC")
+  selectionStatus   String    @default("proposed")
+  selectionReason   String?
+  whyUseful         String?
+  criticModes       String?
+  preferredVariantId String?
+  secondBestVariantId String?
+  rejectedAll       Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  run       CalibrationRun        @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+  topics    Topic?                @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  articles  CalibrationArticle[]
+
+  @@index([calibrationRunId, selectionStatus])
+  @@index([testRunId])
+}
+
+model CalibrationArticle {
+  id                String    @id @default(cuid())
+  calibrationRunId  String
+  calibrationTopicId String
+  testRunId         String
+  articleId         String
+  articleVersionId  String
+  criticReportId    String?
+  variantType       String
+  anonymousLabel    String
+  expectedProfile   String?
+  expectedWeaknesses String?
+  expectedStrengths String?
+  generationSeed    String?
+  generatorMode     String    @default("template")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  run       CalibrationRun   @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+  topic     CalibrationTopic @relation(fields: [calibrationTopicId], references: [id], onDelete: Cascade)
+  article   Article          @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  version   ArticleVersion   @relation(fields: [articleVersionId], references: [id], onDelete: Cascade)
+  evaluations HumanArticleEvaluation[]
+
+  @@index([calibrationRunId, variantType])
+  @@index([testRunId])
+}
+
+model HumanArticleEvaluation {
+  id                String    @id @default(cuid())
+  calibrationRunId  String
+  calibrationArticleId String
+  testRunId         String
+  reviewer          String    @default("local-user")
+  overallQuality    Int       @default(0)
+  originality       Int       @default(0)
+  templateStyleRisk Int       @default(0)
+  expertContribution Int      @default(0)
+  practicalValue    Int       @default(0)
+  competitorAdvantage Int     @default(0)
+  publishDecision   String    @default("REVISE")
+  confidence        String    @default("medium")
+  simplifiedVerdict String?
+  usefulSections    String?
+  weakSections      String?
+  comments          String?
+  initialJson       String?
+  revisedJson       String?
+  revealedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  run       CalibrationRun      @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+  article   CalibrationArticle  @relation(fields: [calibrationArticleId], references: [id], onDelete: Cascade)
+
+  @@unique([calibrationArticleId, reviewer])
+  @@index([calibrationRunId])
+  @@index([testRunId])
+}
+
+model HumanFindingEvaluation {
+  id                String    @id @default(cuid())
+  calibrationRunId  String
+  criticFindingId   String
+  testRunId         String
+  reviewer          String    @default("local-user")
+  evaluation        String    @default("NOT_SURE")
+  severityAssessment String   @default("CORRECT")
+  usefulness        String    @default("NOT_USEFUL")
+  reason            String?
+  suggestedSeverity String?
+  keepRule          Boolean?  @default(true)
+  changeRule        Boolean?  @default(false)
+  disableRule       Boolean?  @default(false)
+  articleTypeDependent Boolean? @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  run     CalibrationRun @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+
+  @@unique([criticFindingId, reviewer])
+  @@index([calibrationRunId, evaluation])
+  @@index([testRunId])
+}
+
+model CalibrationRecommendation {
+  id                String    @id @default(cuid())
+  calibrationRunId  String
+  testRunId         String
+  recommendationType String
+  targetRule        String
+  currentValue      String?
+  suggestedValue    String?
+  direction         String?
+  evidenceCount     Int       @default(0)
+  confidence        String    @default("low")
+  rationale         String?
+  status            String    @default("PROPOSED")
+  affectedArticleTypes String?
+  expectedEffect    String?
+  risk              String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  run CalibrationRun @relation(fields: [calibrationRunId], references: [id], onDelete: Cascade)
+
+  @@index([calibrationRunId, status])
+  @@index([testRunId])
+}
+
+model Source {
+  id          String    @id @default(cuid())
+  projectId   String
+  articleId   String?
+  title       String
+  url         String
+  publisher   String?
+  author      String?
+  publishedAt DateTime?
+  accessedAt  DateTime?
+  type        String    @default("web")
+  credibility Int       @default(3)
+  notes       String?
+  competitorId String?
+  testRunId   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  claims  Claim[]
+
+  @@index([projectId, articleId])
+}
+
+model Claim {
+  id         String   @id @default(cuid())
+  projectId  String
+  articleId  String?
+  sourceId   String?
+  text       String
+  status     String   @default("unverified")
+  confidence Int?
+  notes      String?
+  testRunId  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  source  Source?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, articleId])
+  @@index([sourceId])
+}
+
+model ImageAsset {
+  id         String   @id @default(cuid())
+  projectId  String
+  articleId  String?
+  variantOfId String?
+  variantNumber Int    @default(1)
+  title      String
+  purpose    String   @default("explanation")
+  imageType  String   @default("illustration")
+  format     String   @default("webp")
+  placement  String?
+  aspectRatio String  @default("16:9")
+  generationAllowed Boolean @default(true)
+  useRealScreenshot Boolean @default(false)
+  screenshotReason String?
+  prompt     String?
+  negativePrompt String?
+  model      String?
+  parameters String?
+  alt        String?
+  caption    String?
+  status     String   @default("planned")
+  provider   String   @default("manual")
+  sourceType String   @default("GENERATED")
+  productionReady Boolean @default(false)
+  testRunId  String?
+  filePath   String?
+  webFile    String?
+  previewUrl String?
+  sourceUrl  String?
+  license    String?
+  width      Int?
+  height     Int?
+  approvedAt DateTime?
+  approvedBy String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  variantOf ImageAsset?  @relation("ImageVariant", fields: [variantOfId], references: [id], onDelete: SetNull)
+  variants  ImageAsset[] @relation("ImageVariant")
+
+  @@index([projectId, status])
+  @@index([articleId])
+  @@index([variantOfId])
+}
+
+model Publication {
+  id               String    @id @default(cuid())
+  projectId        String
+  articleId        String
+  provider         String    @default("wordpress")
+  channel          String    @default("cms")
+  mode             String    @default("draft")
+  status           String    @default("draft")
+  scheduledAt      DateTime?
+  publishedAt      DateTime?
+  externalId       String?
+  externalSlug     String?
+  externalUrl      String?
+  previewUrl       String?
+  remoteStatus     String?
+  featuredMediaId  String?
+  responseJson     String?
+  lastCheckedAt    DateTime?
+  readinessJson    String?
+  productionReady  Boolean   @default(false)
+  testRunId        String?
+  confirmationNote String?
+  confirmedBy      String?
+  confirmedAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+  @@index([articleId])
+  @@index([provider, externalId])
+}
+
+model CmsCache {
+  id        String   @id @default(cuid())
+  projectId String
+  provider  String
+  kind      String
+  payload   String
+  fetchedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, provider, kind])
+  @@index([projectId, kind])
+}
+
+model Job {
+  id         String    @id @default(cuid())
+  projectId  String
+  type       String
+  status     String    @default("queued")
+  title      String
+  payload    String?
+  progress   Int       @default(0)
+  currentStage String?
+  result     String?
+  error      String?
+  attempts   Int       @default(0)
+  maxAttempts Int      @default(3)
+  dedupeKey  String?
+  relatedType String?
+  relatedId  String?
+  mode       String?
+  reportId   String?
+  inputFingerprint String?
+  requestedModelId   String?
+  actualResponseModel String?
+  fallbackReason     String?
+  modelAttempt       Int?
+  routingSnapshotJson String?
+  preferenceProfileVersion Int?
+  preferenceContextHash String?
+  preferenceContextJson String?
+  contextPackageId String?
+  contextPackageVersion Int?
+  lockedBy   String?
+  lockedAt   DateTime?
+  heartbeatAt DateTime?
+  waitingFor String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  testRunId  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  project Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  logs    JobLog[]
+
+  @@unique([projectId, dedupeKey])
+  @@index([projectId, status])
+  @@index([type])
+  @@index([relatedType, relatedId])
+}
+
+model JobLog {
+  id        String   @id @default(cuid())
+  jobId     String
+  level     String   @default("info")
+  message   String
+  data      String?
+  createdAt DateTime @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  projectId  String
+  actor      String   @default("local-user")
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  details    String?
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+  @@index([entityType, entityId])
+}
+
+model TestRun {
+  id          String    @id @default(cuid())
+  projectId   String
+  label       String?
+  status      String    @default("active")
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  cleanedAt   DateTime?
+  summaryJson String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, status])
+  @@index([projectId, startedAt])
+}
+
+// --- Content Critic Ground Truth Benchmark ---
+
+model ModelConfiguration {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  slot        String
+  role        String   @default("WRITER")
+  provider    String   @default("none")
+  modelId     String?
+  baseUrl     String?
+  apiKeyEnv   String?
+  temperature Float    @default(0.7)
+  enabled     Boolean  @default(true)
+  isBuiltin   Boolean  @default(false)
+  notes       String?
+  lastDiagnosticAt DateTime?
+  lastDiagnosticStatus String?
+  lastActualResponseModel String?
+  lastLatencyMs Int?
+  lastMaxContext Int?
+  supportsReasoning Boolean?
+  supportsTemperature Boolean?
+  supportsStructuredOutput Boolean?
+  lastError   String?
+  contextMetadataJson String?
+  testRunId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project          Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  writerVariants   WriterArenaVariant[]
+  criticResults    BenchmarkCriticResult[]
+
+  @@unique([projectId, slot])
+  @@index([projectId, role])
+}
+
+model ModelRoutingRule {
+  id                       String   @id @default(cuid())
+  projectId                String
+  taskType                 String
+  primaryModelId           String?
+  primaryModelName         String
+  fallbackModelId          String?
+  fallbackModelName        String
+  budgetFallbackModelId    String?
+  budgetFallbackModelName  String
+  challengerModelId        String?
+  challengerModelName      String
+  status                   String   @default("PROPOSED")
+  evidenceUrl              String?
+  evidenceJson             String?
+  humanEvaluationJson      String?
+  rationale                String?
+  approvedBy               String?
+  approvedAt               DateTime?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, taskType])
+  @@index([projectId, status])
+}
+
+model ModelRoleConfiguration {
+  id                            String   @id @default(cuid())
+  projectId                     String
+  environment                   String
+  role                          String
+  enabled                       Boolean  @default(false)
+  primaryModelConfigurationId   String?
+  fallbackModelConfigurationId  String?
+  budgetModelConfigurationId    String?
+  reviewerModelConfigurationId  String?
+  fallbackEnabled               Boolean  @default(true)
+  budgetFallbackEnabled         Boolean  @default(false)
+  requireDifferentReviewer      Boolean  @default(false)
+  reasoningMode                 String   @default("STANDARD")
+  temperature                   Float?
+  topP                          Float?
+  maxOutputTokens               Int?
+  timeoutSeconds                Int      @default(120)
+  maxRetries                    Int      @default(0)
+  concurrency                   Int      @default(1)
+  monthlyCallLimit              Int?
+  monthlyTokenLimit             Int?
+  monthlyCostLimit              Float?
+  batchSize                     Int?
+  minimumEvidence               Int?
+  autoAnalysisEnabled           Boolean  @default(false)
+  humanApprovalRequired         Boolean  @default(true)
+  minimumCallsForAnalysis       Int?
+  minimumTokensForAnalysis      Int?
+  qualityTolerance              Float?
+  optimizationEnvironment       String?
+  excludedTaskTypes             String?
+  notes                         String?
+  status                        String   @default("NOT_CONFIGURED")
+  version                       Int      @default(1)
+  testRunId                     String?
+  createdBy                     String   @default("local-user")
+  updatedBy                     String   @default("local-user")
+  createdAt                     DateTime @default(now())
+  updatedAt                     DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, environment, role])
+  @@index([projectId, environment, status])
+  @@index([testRunId])
+}
+
+model ModelAgentOverride {
+  id                            String   @id @default(cuid())
+  projectId                     String
+  environment                   String
+  agentId                       String
+  role                          String
+  modelConfigurationId          String?
+  reviewerModelConfigurationId  String?
+  enabled                       Boolean  @default(true)
+  reason                        String?
+  version                       Int      @default(1)
+  testRunId                     String?
+  createdBy                     String   @default("local-user")
+  updatedBy                     String   @default("local-user")
+  createdAt                     DateTime @default(now())
+  updatedAt                     DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, environment, agentId])
+  @@index([projectId, environment, role])
+  @@index([testRunId])
+}
+
+model ModelDiagnosticRun {
+  id                    String   @id @default(cuid())
+  projectId             String
+  environment           String
+  role                  String?
+  agentId               String?
+  modelConfigurationId  String?
+  status                String   @default("UNKNOWN")
+  httpStatus            Int?
+  configuredModelId     String?
+  actualResponseModel   String?
+  fallbackDetected      Boolean  @default(false)
+  structuredOutput      Boolean  @default(false)
+  languageRu            Boolean  @default(false)
+  tokenUsageJson        String?
+  latencyMs             Int?
+  finishReason          String?
+  error                 String?
+  rawJson               String?
+  testRunId             String?
+  createdBy             String   @default("local-user")
+  createdAt             DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, createdAt])
+  @@index([projectId, modelConfigurationId])
+  @@index([testRunId])
+}
+
+model ModelRoutingHistory {
+  id            String   @id @default(cuid())
+  projectId     String
+  environment   String
+  entityType    String
+  entityId      String
+  role          String?
+  agentId       String?
+  action        String
+  beforeJson    String?
+  afterJson     String?
+  reason        String?
+  evidenceJson  String?
+  entityVersion Int?
+  testRunId     String?
+  createdBy     String   @default("local-user")
+  createdAt     DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, createdAt])
+  @@index([entityType, entityId])
+  @@index([testRunId])
+}
+
+model ModelUsageEvent {
+  id                    String   @id @default(cuid())
+  projectId             String
+  environment           String
+  role                  String?
+  agentId               String?
+  taskType              String?
+  jobId                 String?
+  modelConfigurationId  String?
+  requestedModelId      String?
+  actualResponseModel   String?
+  fallbackReason        String?
+  attempt               Int      @default(1)
+  status                String   @default("UNKNOWN")
+  latencyMs             Int?
+  inputTokens           Int?
+  outputTokens          Int?
+  costUsd               Float?
+  testRunId             String?
+  createdAt             DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, createdAt])
+  @@index([projectId, role, createdAt])
+  @@index([testRunId])
+}
+
+model HumanPreferenceEvent {
+  id                    String   @id @default(cuid())
+  projectId             String
+  environment           String   @default("TEST")
+  testRunId             String?
+  actorId               String   @default("local-user")
+  eventType             String
+  entityType            String
+  entityId              String?
+  entityVersionId       String?
+  comparisonGroupId     String?
+  selectedCandidateId   String?
+  rejectedCandidateIds  String?
+  modelConfigurationId  String?
+  agentId               String?
+  modelRole             String?
+  taskType              String?
+  timestamp             DateTime @default(now())
+  reason                String?
+  structuredReason      String?
+  source                String   @default("EXPLICIT_USER")
+  confidence            Float    @default(1)
+  metadata              String?
+  learningExcluded      Boolean  @default(false)
+  weight                Float    @default(1)
+  temporary             Boolean  @default(false)
+  correctedReason       String?
+  correctedAt           DateTime?
+  version               Int      @default(1)
+  dedupeKey             String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project  Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  snapshot PreferenceArtifactSnapshot?
+
+  @@unique([projectId, dedupeKey])
+  @@index([projectId, environment, timestamp])
+  @@index([projectId, taskType, eventType])
+  @@index([projectId, comparisonGroupId])
+  @@index([testRunId])
+}
+
+model PreferenceArtifactSnapshot {
+  id                    String   @id @default(cuid())
+  projectId             String
+  environment           String   @default("TEST")
+  testRunId             String?
+  articleId             String?
+  articleVersionId      String?
+  title                 String?
+  briefId               String?
+  topicId               String?
+  directionId           String?
+  fullTextHash          String
+  structuredFeatures    String
+  sourceIds             String?
+  expertDataKind        String?
+  writerModelId         String?
+  criticModelIds        String?
+  editorModelId         String?
+  selectedAt            DateTime?
+  publishedAt           DateTime?
+  publicationId         String?
+  preferenceEventId     String   @unique
+  exampleStatus         String   @default("PENDING_REVIEW")
+  editorComment         String?
+  metadata              String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  event   HumanPreferenceEvent @relation(fields: [preferenceEventId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, exampleStatus])
+  @@index([articleId])
+  @@index([testRunId])
+}
+
+model PreferenceHypothesis {
+  id                 String   @id @default(cuid())
+  projectId          String
+  environment        String   @default("TEST")
+  testRunId          String?
+  scope              String
+  scopeValue         String?
+  taskType           String?
+  articleType        String?
+  audience           String?
+  intent             String?
+  modelRole          String?
+  agentId            String?
+  hypothesis         String
+  feature            String
+  preferredValue     String?
+  avoidedValue       String?
+  confidence         Float    @default(0)
+  supportCount       Int      @default(0)
+  contradictionCount Int      @default(0)
+  status             String   @default("OBSERVED_ONCE")
+  evidenceEventIds   String
+  metadata           String?
+  importKey          String?
+  version            Int      @default(1)
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  expiresAt          DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, importKey])
+  @@index([projectId, environment, status])
+  @@index([projectId, scope, taskType])
+}
+
+model PreferenceProfile {
+  id                String   @id @default(cuid())
+  projectId         String
+  environment       String   @default("TEST")
+  version           Int
+  status            String   @default("DRAFT")
+  scope             String   @default("PROJECT")
+  scopeValue        String?
+  taskType          String?
+  articleType       String?
+  audience          String?
+  intent            String?
+  profile           String
+  positiveRules     String
+  negativeRules     String
+  examples          String
+  counterExamples   String
+  evidenceSummary   String?
+  hypothesisIds     String?
+  driftStatus       String   @default("STABLE")
+  importKey         String?
+  testRunId         String?
+  rejectionReason   String?
+  createdBy         String   @default("local-user")
+  approvedBy        String?
+  approvedAt        DateTime?
+  supersededAt      DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, environment, version])
+  @@unique([projectId, importKey])
+  @@index([projectId, environment, status])
+  @@index([projectId, taskType, status])
+}
+
+model PreferenceEffectivenessTest {
+  id                   String   @id @default(cuid())
+  projectId            String
+  environment          String   @default("TEST")
+  testRunId            String?
+  profileId            String
+  taskType             String
+  agentId              String?
+  status               String   @default("DRAFT")
+  withoutProfileJson   String?
+  withProfileJson      String?
+  blindEvaluationJson  String?
+  metricsJson          String?
+  notes                String?
+  createdBy            String   @default("local-user")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, profileId])
+  @@index([testRunId])
+}
+
+model PreferenceAnalysisRun {
+  id              String   @id @default(cuid())
+  projectId       String
+  environment     String   @default("TEST")
+  testRunId       String?
+  status          String   @default("RUNNING")
+  eventCount      Int      @default(0)
+  hypothesisCount Int      @default(0)
+  profileId       String?
+  metadata        String?
+  error           String?
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  createdBy       String   @default("local-user")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, startedAt])
+  @@index([testRunId])
+}
+
+model ModelCallTrace {
+  id                      String   @id @default(cuid())
+  projectId               String
+  environment             String   @default("TEST")
+  testRunId               String?
+  jobId                   String?
+  agentId                 String?
+  taskType                String?
+  modelRole               String?
+  requestedModelId        String?
+  actualResponseModel     String?
+  fallbackUsed            Boolean  @default(false)
+  fallbackReason          String?
+  contextPackageId        String?
+  contextVersion          Int?
+  promptHash              String?
+  staticPrefixHash        String?
+  dynamicContextHash      String?
+  responseCacheKey        String?
+  responseHash            String?
+  cacheEligible           Boolean  @default(false)
+  cacheReported           Boolean  @default(false)
+  cacheHit                Boolean  @default(false)
+  cacheWriteTokens        Int?
+  inputTokens             Int?
+  cachedInputTokens       Int?
+  outputTokens            Int?
+  reasoningTokens         Int?
+  totalTokens             Int?
+  estimatedCost           Float?
+  providerReportedCost    Float?
+  listCost                Float?
+  goAllowanceCost         Float?
+  billingSource           String?
+  latencyMs               Int?
+  timeToFirstTokenMs      Int?
+  retryCount              Int      @default(0)
+  status                  String   @default("UNKNOWN")
+  finishReason            String?
+  qualityEvaluationId     String?
+  preferenceProfileVersion Int?
+  articleVersionId        String?
+  sourceVersionHash       String?
+  freshnessExpiresAt      DateTime?
+  metadata                String?
+  createdAt               DateTime @default(now())
+  completedAt             DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, responseCacheKey])
+  @@index([projectId, environment, createdAt])
+  @@index([projectId, taskType, status])
+  @@index([projectId, agentId, createdAt])
+  @@index([projectId, promptHash])
+  @@index([projectId, staticPrefixHash])
+  @@index([testRunId])
+  @@index([jobId])
+}
+
+model ContextManifest {
+  id                    String   @id @default(cuid())
+  projectId             String
+  modelCallTraceId      String
+  contextItemType       String
+  sourceEntityType      String
+  sourceEntityId        String?
+  versionId             String?
+  tokenEstimate         Int?
+  required              Boolean  @default(false)
+  selectedReason        String?
+  omittedReason         String?
+  relevanceScore        Float?
+  contentHash           String?
+  orderIndex            Int      @default(0)
+  cacheable             Boolean  @default(false)
+  testRunId             String?
+  createdAt             DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, modelCallTraceId])
+  @@index([projectId, contextItemType])
+  @@index([testRunId])
+}
+
+model ContextPackage {
+  id               String   @id @default(cuid())
+  projectId        String
+  environment      String   @default("TEST")
+  taskType         String
+  agentId          String?
+  modelRole        String?
+  version          Int
+  status           String   @default("DRAFT")
+  staticPrefix     String
+  dynamicContext   String
+  requiredItems    String
+  optionalItems    String
+  tokenBudget      Int?
+  outputBudget     Int?
+  qualityPolicy    String?
+  cachePolicy      String?
+  testRunId        String?
+  createdBy        String   @default("local-user")
+  approvedBy       String?
+  approvedAt       DateTime?
+  supersededAt     DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, environment, taskType, agentId, modelRole, version])
+  @@index([projectId, environment, status])
+  @@index([projectId, taskType, status])
+  @@index([testRunId])
+}
+
+model TokenOptimizationRecommendation {
+  id                   String   @id @default(cuid())
+  projectId            String
+  environment          String   @default("TEST")
+  testRunId            String?
+  agentId              String?
+  taskType             String?
+  modelRole            String?
+  recommendationType   String
+  baselinePeriod       String?
+  sampleSize           Int      @default(0)
+  currentTokens        Int?
+  expectedTokens       Int?
+  actualTokensAfterTest Int?
+  currentCost          Float?
+  expectedCost         Float?
+  actualCostAfterTest  Float?
+  qualityBaseline      Float?
+  qualityAfterTest     Float?
+  riskLevel            String   @default("LOW")
+  confidence           Float    @default(0)
+  rationale            String
+  affectedContextItems String?
+  evidenceJson         String?
+  status               String   @default("PROPOSED")
+  version              Int      @default(1)
+  contextPackageId     String?
+  createdBy            String   @default("local-user")
+  reviewedAt           DateTime?
+  appliedAt            DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, status])
+  @@index([projectId, taskType, recommendationType])
+  @@index([testRunId])
+}
+
+model TokenOptimizationExperiment {
+  id                    String   @id @default(cuid())
+  projectId             String
+  environment           String   @default("TEST")
+  testRunId             String?
+  recommendationId      String
+  status                String   @default("DRAFT")
+  factorChanged         String
+  baselineJson          String?
+  optimizedJson         String?
+  metricsJson           String?
+  qualityGatesJson      String?
+  verdict               String   @default("UNKNOWN")
+  sampleSize            Int      @default(0)
+  notes                 String?
+  createdBy             String   @default("local-user")
+  approvedBy            String?
+  approvedAt            DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, status])
+  @@index([projectId, recommendationId])
+  @@index([testRunId])
+}
+
+model TokenBudget {
+  id               String   @id @default(cuid())
+  projectId        String
+  environment      String   @default("TEST")
+  scopeType        String
+  scopeValue       String?
+  periodType       String
+  limitType        String
+  limitValue       Float
+  warningThreshold Float    @default(0.8)
+  action           String   @default("WARN")
+  enabled          Boolean  @default(true)
+  version          Int      @default(1)
+  testRunId        String?
+  createdBy        String   @default("local-user")
+  updatedBy        String   @default("local-user")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, environment, scopeType, scopeValue, periodType, limitType])
+  @@index([projectId, environment, enabled])
+  @@index([testRunId])
+}
+
+model TokenEfficiencyAnalysisRun {
+  id              String   @id @default(cuid())
+  projectId       String
+  environment     String   @default("TEST")
+  testRunId       String?
+  status          String   @default("RUNNING")
+  callCount       Int      @default(0)
+  totalTokens     Int?
+  recommendationCount Int  @default(0)
+  periodStart     DateTime?
+  periodEnd       DateTime?
+  metadata        String?
+  error           String?
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  createdBy       String   @default("local-user")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, environment, startedAt])
+  @@index([testRunId])
+}
+
+model BenchmarkRun {
+  id               String   @id @default(cuid())
+  projectId        String
+  testRunId        String
+  name             String
+  description      String?
+  status           String   @default("draft")
+  topicsRequested  Int      @default(10)
+  topicsSelected   Int      @default(5)
+  configuration    String?
+  summary          String?
+  errorMessage     String?
+  createdBy        String   @default("local-user")
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project        Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  topics         BenchmarkTopic[]
+  writerVariants WriterArenaVariant[]
+  writerEvaluations WriterHumanEvaluation[]
+  goldArticles   GoldArticle[]
+  mutations      BenchmarkMutation[]
+  criticResults  BenchmarkCriticResult[]
+  matches        BenchmarkMatch[]
+  humanValidations BenchmarkHumanValidation[]
+  recommendations BenchmarkRecommendation[]
+
+  @@index([projectId, status])
+  @@index([testRunId])
+}
+
+model BenchmarkTopic {
+  id                   String   @id @default(cuid())
+  benchmarkRunId       String
+  testRunId            String
+  title                String
+  articleType          String?
+  audience             String?
+  pain                 String?
+  need                 String?
+  primaryQuery         String?
+  intent               String?
+  reason               String?
+  sourceType           String   @default("SYNTHETIC")
+  researchCompleteness String   @default("UNKNOWN")
+  sourceDataJson       String?
+  inputPackageJson     String?
+  selectionStatus      String   @default("proposed")
+  selectionReason      String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  run            BenchmarkRun         @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  writerVariants WriterArenaVariant[]
+  goldArticles   GoldArticle[]
+  mutations      BenchmarkMutation[]
+  criticResults  BenchmarkCriticResult[]
+
+  @@index([benchmarkRunId, selectionStatus])
+  @@index([testRunId])
+}
+
+model WriterArenaVariant {
+  id                    String   @id @default(cuid())
+  benchmarkRunId        String
+  benchmarkTopicId      String
+  testRunId             String
+  modelConfigurationId  String?
+  modelNameSnapshot     String
+  modelSlotSnapshot     String
+  providerSnapshot      String
+  blindLabel            String
+  randomizedOrder       Int
+  status                String   @default("pending")
+  generatorMode         String   @default("model")
+  inputPackageHash      String?
+  articleId             String?
+  articleVersionId      String?
+  errorMessage          String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  run          BenchmarkRun        @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  topic        BenchmarkTopic      @relation(fields: [benchmarkTopicId], references: [id], onDelete: Cascade)
+  model        ModelConfiguration? @relation(fields: [modelConfigurationId], references: [id], onDelete: SetNull)
+  evaluations  WriterHumanEvaluation[]
+  goldArticles GoldArticle[]
+
+  @@index([benchmarkRunId, benchmarkTopicId, randomizedOrder])
+  @@index([testRunId])
+}
+
+model WriterHumanEvaluation {
+  id                 String   @id @default(cuid())
+  benchmarkRunId     String
+  writerVariantId    String
+  testRunId          String
+  reviewer           String   @default("local-user")
+  overallQuality     Int      @default(0)
+  usefulness         Int      @default(0)
+  naturalness        Int      @default(0)
+  specificity        Int      @default(0)
+  practicality       Int      @default(0)
+  water              Int      @default(0)
+  wouldRead          Boolean  @default(false)
+  wouldPublishAfterEditing Boolean @default(false)
+  rank               Int?
+  comments           String?
+  initialJson        String?
+  revisedJson        String?
+  revealedAt         DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  run     BenchmarkRun       @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  variant WriterArenaVariant @relation(fields: [writerVariantId], references: [id], onDelete: Cascade)
+
+  @@unique([writerVariantId, reviewer])
+  @@index([benchmarkRunId, writerVariantId])
+}
+
+model GoldArticle {
+  id                String   @id @default(cuid())
+  benchmarkRunId    String
+  benchmarkTopicId  String
+  writerVariantId   String?
+  testRunId         String
+  articleId         String
+  articleVersionId  String
+  status            String   @default("CANDIDATE")
+  approvedBy        String?
+  approvedAt        DateTime?
+  editNote          String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  run     BenchmarkRun        @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  topic   BenchmarkTopic      @relation(fields: [benchmarkTopicId], references: [id], onDelete: Cascade)
+  variant WriterArenaVariant? @relation(fields: [writerVariantId], references: [id], onDelete: SetNull)
+  mutations BenchmarkMutation[]
+
+  @@index([benchmarkRunId, benchmarkTopicId, status])
+  @@index([testRunId])
+}
+
+model BenchmarkMutation {
+  id                     String   @id @default(cuid())
+  benchmarkRunId         String
+  benchmarkTopicId       String
+  goldArticleId          String
+  testRunId              String
+  mutationType           String
+  label                  String
+  articleId              String?
+  articleVersionId       String?
+  status                 String   @default("pending")
+  negativeControlCategory String?
+  randomSeed             String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  run     BenchmarkRun   @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  topic   BenchmarkTopic @relation(fields: [benchmarkTopicId], references: [id], onDelete: Cascade)
+  gold    GoldArticle    @relation(fields: [goldArticleId], references: [id], onDelete: Cascade)
+  defects MachineKnownDefect[]
+  criticResults BenchmarkCriticResult[]
+
+  @@unique([goldArticleId, mutationType])
+  @@index([benchmarkRunId, mutationType])
+  @@index([testRunId])
+}
+
+model MachineKnownDefect {
+  id                    String   @id @default(cuid())
+  benchmarkRunId        String
+  mutationId            String
+  testRunId             String
+  mutationType          String
+  articleVersionId      String
+  blockId               String?
+  startOffset           Int?
+  endOffset             Int?
+  expectedCategory      String
+  expectedSeverityMin   String
+  expectedSeverityMax   String
+  injectedText          String?
+  sourceFixtureId       String?
+  explanation           String?
+  negativeControl       Boolean  @default(false)
+  createdAt             DateTime @default(now())
+
+  mutation BenchmarkMutation @relation(fields: [mutationId], references: [id], onDelete: Cascade)
+  matches  BenchmarkMatch[]
+  humanValidations BenchmarkHumanValidation[]
+
+  @@index([benchmarkRunId, mutationId])
+  @@index([testRunId])
+}
+
+model BenchmarkCriticResult {
+  id                       String   @id @default(cuid())
+  benchmarkRunId           String
+  benchmarkTopicId         String
+  mutationId               String
+  testRunId                String
+  criticModelConfigurationId String?
+  criticModelNameSnapshot  String
+  providerSnapshot         String
+  status                   String   @default("pending")
+  verdict                  String?
+  completeness             String?
+  rawResponseJson          String?
+  errorMessage             String?
+  startedAt                DateTime?
+  completedAt              DateTime?
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  run     BenchmarkRun   @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  topic   BenchmarkTopic @relation(fields: [benchmarkTopicId], references: [id], onDelete: Cascade)
+  mutation BenchmarkMutation @relation(fields: [mutationId], references: [id], onDelete: Cascade)
+  model   ModelConfiguration? @relation(fields: [criticModelConfigurationId], references: [id], onDelete: SetNull)
+  findings BenchmarkCriticFinding[]
+  matches  BenchmarkMatch[]
+  humanValidations BenchmarkHumanValidation[]
+
+  @@index([benchmarkRunId, mutationId])
+  @@index([testRunId])
+}
+
+model BenchmarkCriticFinding {
+  id               String   @id @default(cuid())
+  benchmarkRunId   String
+  criticResultId   String
+  testRunId        String
+  sourceFindingId  String?
+  category         String
+  severity         String
+  title            String
+  description      String?
+  evidence         String?
+  blockId          String?
+  startOffset      Int?
+  endOffset        Int?
+  createdAt        DateTime @default(now())
+
+  result  BenchmarkCriticResult @relation(fields: [criticResultId], references: [id], onDelete: Cascade)
+  matches BenchmarkMatch[]
+  humanValidations BenchmarkHumanValidation[]
+
+  @@index([benchmarkRunId, category])
+  @@index([criticResultId])
+}
+
+model BenchmarkMatch {
+  id               String   @id @default(cuid())
+  benchmarkRunId   String
+  testRunId        String
+  criticResultId   String
+  criticFindingId  String?
+  machineDefectId  String?
+  matchType        String
+  matchScore       Float    @default(0)
+  reason           String?
+  createdAt        DateTime @default(now())
+
+  run           BenchmarkRun          @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  criticResult  BenchmarkCriticResult @relation(fields: [criticResultId], references: [id], onDelete: Cascade)
+  criticFinding BenchmarkCriticFinding? @relation(fields: [criticFindingId], references: [id], onDelete: Cascade)
+  machineDefect MachineKnownDefect?   @relation(fields: [machineDefectId], references: [id], onDelete: Cascade)
+
+  @@index([benchmarkRunId, matchType])
+  @@index([criticResultId])
+}
+
+model BenchmarkHumanValidation {
+  id               String   @id @default(cuid())
+  benchmarkRunId   String
+  testRunId        String
+  criticResultId   String?
+  criticFindingId  String?
+  machineDefectId  String?
+  mutationId       String?
+  reviewer         String   @default("local-user")
+  validation       String
+  usefulness       String?
+  severity         String?
+  reason           String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  run           BenchmarkRun           @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+  criticResult  BenchmarkCriticResult? @relation(fields: [criticResultId], references: [id], onDelete: SetNull)
+  criticFinding BenchmarkCriticFinding? @relation(fields: [criticFindingId], references: [id], onDelete: SetNull)
+  machineDefect MachineKnownDefect?    @relation(fields: [machineDefectId], references: [id], onDelete: SetNull)
+
+  @@index([benchmarkRunId, reviewer])
+  @@index([testRunId])
+}
+
+model BenchmarkRecommendation {
+  id               String   @id @default(cuid())
+  benchmarkRunId   String
+  testRunId        String
+  rule             String
+  recommendation   String
+  evidenceJson     String?
+  rationale        String?
+  status           String   @default("PROPOSED")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  run BenchmarkRun @relation(fields: [benchmarkRunId], references: [id], onDelete: Cascade)
+
+  @@index([benchmarkRunId, rule])
+  @@index([testRunId])
+}
+
+model Setting {
+  id        String   @id @default(cuid())
+  projectId String
+  key       String
+  value     String
+  isSecret  Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, key])
+  @@index([projectId])
+}
+
+model StatusHistory {
+  id         String   @id @default(cuid())
+  projectId  String
+  entityType String
+  entityId   String
+  fromStatus String?
+  toStatus   String
+  note       String?
+  actor      String   @default("local-user")
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([projectId, createdAt])
+}
+
+// --- База знаний бренда, версии и каналы публикации ---
+
+model BrandProfile {
+  id                   String   @id @default(cuid())
+  projectId            String   @unique
+  siteUrl              String?
+  businessDescription  String?
+  productsServices     String?
+  targetAudience       String?
+  decisionMakers       String?
+  geography            String?
+  clientProblems       String?
+  clientNeeds          String?
+  advantages           String?
+  expertiseAreas       String?
+  realCases            String?
+  knownCompetitors     String?
+  desiredTone          String?
+  visualStyle          String?
+  forbiddenTopics      String?
+  primaryCta           String?
+  cmsUsed              String?
+  publicationFrequency String?
+  approvalWorkflow     String?
+  completedSteps       String   @default("[]")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model BrandVersion {
+  id         String   @id @default(cuid())
+  projectId  String
+  version    Int
+  changeNote String?
+  actor      String   @default("local-user")
+  snapshot   String
+  markdown   String
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@index([projectId, createdAt])
+}
+
+model Channel {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  type        String   @default("blog")
+  url         String?
+  platform    String?
+  description String?
+  audience    String?
+  status      String   @default("planned")
+  priority    Int      @default(3)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  topics   Topic[]
+  articles Article[]
+
+  @@unique([projectId, name])
+  @@index([projectId, status])
+}
+
+// --- Исследования Wordstat через браузерный skill ---
+
+model WordstatRun {
+  id                  String    @id @default(cuid())
+  projectId           String
+  directionId         String?
+  name                String
+  region              String    @default("Россия")
+  device              String    @default("all")
+  includeDynamics     Boolean   @default(true)
+  includeRegions      Boolean   @default(false)
+  collectPhrase       Boolean   @default(true)
+  collectWordForms    Boolean   @default(false)
+  collectExact        Boolean   @default(false)
+  refineTop           Int       @default(10)
+  maxPhrases          Int       @default(50)
+  delayMs             Int       @default(3000)
+  mode                String    @default("visible")
+  status              String    @default("draft")
+  currentQueryId      String?
+  currentPhrase       String?
+  processedCount      Int       @default(0)
+  totalCount          Int       @default(0)
+  foundCount          Int       @default(0)
+  errorCount          Int       @default(0)
+  stopRequested       Boolean   @default(false)
+  manualReason        String?
+  manualInstruction   String?
+  manualRequestedAt   DateTime?
+  lastClaimedAt       DateTime?
+  lastFinishedAt      DateTime?
+  lastHeartbeatAt     DateTime?
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  testRunId           String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  direction Direction?       @relation(fields: [directionId], references: [id], onDelete: SetNull)
+  queries   WordstatQuery[]
+  results   WordstatResult[]
+  logs      WordstatLog[]
+
+  @@index([projectId, status])
+  @@index([directionId])
+}
+
+model WordstatQuery {
+  id             String    @id @default(cuid())
+  runId          String
+  position       Int
+  seedPhrase     String
+  sourceExpression String  @default("")
+  kind           String    @default("broad")
+  frequencyType  String    @default("broad")
+  operator       String    @default("")
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  frequency      Int?
+  period         String?
+  source         String?
+  evidencePath   String?
+  screenshotPath String?
+  error          String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  run     WordstatRun      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  results WordstatResult[]
+
+  @@unique([runId, sourceExpression])
+  @@index([runId, status, position])
+}
+
+model WordstatResult {
+  id           String   @id @default(cuid())
+  runId        String
+  queryId      String
+  seedPhrase   String
+  phrase       String
+  normalized   String
+  frequencyType String  @default("broad")
+  operator     String   @default("")
+  sourceExpression String @default("")
+  frequency    Int?
+  resultType   String
+  region       String
+  device       String
+  period       String?
+  collectedAt  DateTime @default(now())
+  source       String
+  evidencePath String?
+  metadata     String?
+  isJunk       Boolean  @default(false)
+  junkReason   String?
+  createdAt    DateTime @default(now())
+
+  run   WordstatRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+  query WordstatQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+
+  @@index([runId, resultType])
+  @@index([runId, isJunk])
+  @@index([queryId])
+}
+
+model WordstatLog {
+  id        String   @id @default(cuid())
+  runId     String
+  level     String   @default("info")
+  message   String
+  details   String?
+  createdAt DateTime @default(now())
+
+  run WordstatRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, createdAt])
+}
+
+// --- Комплексное исследование: 7 обязательных блоков ---
+
+model ComprehensiveResearch {
+  id                String    @id @default(cuid())
+  projectId         String
+  productService    String
+  targetAudience    String
+  region            String
+  seedQueries       String    @default("")
+  competitors       String    @default("")
+  depth             String    @default("standard")
+  // Общий safety-limit находок по всему исследованию.
+  maxResults        Int       @default(120)
+  researchCompleteness String @default("COMPLETE")
+  status            String    @default("running")
+  manualReason      String?
+  manualInstruction String?
+  manualRequestedAt DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  testRunId         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project  Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  blocks   ComprehensiveBlock[]
+  findings ComprehensiveFinding[]
+  logs     ComprehensiveLog[]
+
+  @@index([projectId, status])
+}
+
+model ComprehensiveBlock {
+  id          String    @id @default(cuid())
+  researchId  String
+  key         String
+  title       String
+  position    Int
+  status      String    @default("pending")
+  // Отдельный настраиваемый лимит находок для этого блока.
+  maxFindings Int       @default(15)
+  limitReached Boolean  @default(false)
+  partial     Boolean   @default(false)
+  continuedCount Int    @default(0)
+  summary     String?
+  payload     String?
+  error       String?
+  attempts    Int       @default(0)
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  research ComprehensiveResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  @@unique([researchId, key])
+  @@index([researchId, status, position])
+}
+
+model ComprehensiveFinding {
+  id            String   @id @default(cuid())
+  researchId    String
+  blockKey      String
+  category      String   @default("general")
+  title         String
+  summary       String?
+  payload       String   @default("{}")
+  evidenceLevel String   @default("UNKNOWN")
+  sourceUrl     String?
+  confidence    String?
+  createdAt     DateTime @default(now())
+
+  research ComprehensiveResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  @@index([researchId, blockKey])
+  @@index([researchId, evidenceLevel])
+}
+
+model ComprehensiveLog {
+  id         String   @id @default(cuid())
+  researchId String
+  level      String   @default("info")
+  message    String
+  details    String?
+  createdAt  DateTime @default(now())
+
+  research ComprehensiveResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  @@index([researchId, createdAt])
+}

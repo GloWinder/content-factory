@@ -1,0 +1,63 @@
+{
+  "name": "content-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Content Factory — локальная фабрика контента с управлением исследованиями, темами, статьями и публикациями.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force",
+    "wordstat:api": "node scripts/wordstat-api.mjs",
+    "research:api": "node scripts/research-api.mjs",
+    "critic:api": "node scripts/critic-api.mjs",
+    "critic:calibration:api": "node scripts/critic-calibration-api.mjs",
+    "cms:mock": "node scripts/mock-wordpress.mjs",
+    "test:e2e:safe": "tsx scripts/e2e-safe.ts",
+    "test:e2e:critic": "tsx scripts/e2e-critic.ts",
+    "test:e2e:critic-calibration": "tsx scripts/e2e-critic-calibration.ts",
+    "test:e2e:critic-benchmark": "tsx scripts/e2e-critic-benchmark.ts",
+    "test:e2e:model-routing": "tsx scripts/e2e-model-routing.ts",
+    "test:e2e:preferences": "tsx scripts/e2e-preferences.ts",
+    "test:e2e:token-efficiency": "tsx scripts/e2e-token-efficiency.ts",
+    "preferences:import": "tsx scripts/import-preference-history.ts",
+    "benchmark:diagnose": "tsx scripts/diagnose-benchmark-models.ts",
+    "topic-discovery:package": "tsx scripts/build-topic-discovery-package.ts",
+    "topic-discovery:smoke": "tsx scripts/topic-discovery-smoke-test.ts",
+    "setup": "prisma generate && prisma migrate deploy && npm run db:seed"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "next": "16.4.6",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.0.0",
+    "eslint-config-next": "16.4.6",
+    "prisma": "6.19.3",
+    "tailwindcss": "4.3.5",
+    "tsx": "^4.20.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.1"
+  }
+}

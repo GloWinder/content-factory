@@ -1,0 +1,287 @@
+{
+  "generatedAt": "2026-11-21T09:16:47.247Z",
+  "endpoint": "https://opencode.ai/inference/go/v1",
+  "diagnostics": [
+    {
+      "name": "GLM-5.3",
+      "slot": "glm-5-3",
+      "provider": "opencode-go",
+      "configuredModelId": "glm-5.3",
+      "configuredStatus": "CONFIGURED",
+      "configuredError": null,
+      "connectionOk": "YES",
+      "httpStatus": 200,
+      "actualResponseModel": "glm-5.3",
+      "actualModelSource": "x-zen-model",
+      "fallback": "NO",
+      "structuredOutputOk": "YES",
+      "languageRu": "YES",
+      "nonEmptyText": "YES",
+      "tokenUsageAvailable": "YES",
+      "reasoningTokens": 226,
+      "promptTokens": 97,
+      "completionTokens": 311,
+      "totalTokens": 408,
+      "listCostUsd": 0.0015042,
+      "allowanceUsd": 0.0001805,
+      "billingSource": "go",
+      "latencyMs": 2948,
+      "finishReason": "stop",
+      "maxContext": 1000000,
+      "maxOutput": 131072,
+      "monthlyUsageGo": {
+        "go": 500,
+        "go-plus": 1000,
+        "go-teams": 505
+      },
+      "catalogCapabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true,
+          "effort": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "structured_output": true,
+        "temperature": true,
+        "top_p": true,
+        "top_k": true,
+        "system_updates": true,
+        "effort_updates": false
+      },
+      "modelField": "glm-5.3",
+      "content": "{\"status\": \"ok\", \"model\": \"GLM (Z.ai)\", \"language\": \"ru\", \"summary\": \"Контент-критик анализирует и оценивает качество текстовых, визуальных и мультимедийных материалов, выявляя их сильные и слабые стороны, чтобы помочь авторам улучшить контент и повысить его ценность для аудитории.\"}",
+      "error": null,
+      "providerMetadata": {
+        "headers": {
+          "cf-ray": "a5de98da8d52dbdc-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 09:16:44 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=32, upstream;dur=2709, total;dur=2757",
+          "x-opencode-log-id": "01a1fd64-c4ce-7562-a726-1ca2c2b1bf09",
+          "x-zen-model": "glm-5.3"
+        },
+        "usage": {
+          "prompt_tokens": 97,
+          "completion_tokens": 311,
+          "total_tokens": 408,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 226
+          },
+          "cost": 0,
+          "opencode": {
+            "billing_source": "go",
+            "list_cost": 0.0015042,
+            "allowance": 0.0001805,
+            "tokens": {
+              "input": 97,
+              "output": 311,
+              "reasoning": 226,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "body": {
+          "id": "gw-bf3c401ff63b-c4cdc",
+          "model": "glm-5.3",
+          "usage": {
+            "prompt_tokens": 97,
+            "completion_tokens": 311,
+            "total_tokens": 408,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 226
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.0015042,
+              "allowance": 0.0001805,
+              "tokens": {
+                "input": 97,
+                "output": 311,
+                "reasoning": 226,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "finish_reason": "stop",
+              "message": {
+                "role": "assistant",
+                "content": "{\"status\": \"ok\", \"model\": \"GLM (Z.ai)\", \"language\": \"ru\", \"summary\": \"Контент-критик анализирует и оценивает качество текстовых, визуальных и мультимедийных материалов, выявляя их сильные и слабые стороны, чтобы помочь авторам улучшить контент и повысить его ценность для аудитории.\"}",
+                "reasoning_content": "The user is asking me to return JSON without Markdown formatting. They want a JSON object with:\n- \"status\": \"ok\"\n- \"model\": the model name I know\n- \"language\": \"ru\"\n- \"summary\": one sentence about the purpose of a content critic\n\nThe system prompt says my response must be raw JSON data without markdown code blocks or any additional formatting.\n\nI know I'm GLM, a large language model developed by Z.ai. So the model name would be \"GLM\" or similar.\n\nThe summary should be one sentence about the purpose of a content critic (контент-критик) in Russian.\n\nLet me construct the JSON:\n\n{\n  \"status\": \"ok\",\n  \"model\": \"GLM (Z.ai)\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик анализирует и оценивает качество материалов, выявляя их сильные и слабые стороны, чтобы помочь авторам улучшить контент и сделать его более полезным для аудитории.\"\n}\n\nI should return this as raw JSON without markdown code blocks."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GLM-5.3 Flash",
+      "slot": "glm-5-3-flash",
+      "provider": "opencode-go",
+      "configuredModelId": "glm-5.3-flash",
+      "configuredStatus": "CONFIGURED",
+      "configuredError": null,
+      "connectionOk": "YES",
+      "httpStatus": 200,
+      "actualResponseModel": "glm-5.3-flash",
+      "actualModelSource": "x-zen-model",
+      "fallback": "NO",
+      "structuredOutputOk": "YES",
+      "languageRu": "YES",
+      "nonEmptyText": "YES",
+      "tokenUsageAvailable": "YES",
+      "reasoningTokens": 0,
+      "promptTokens": 65,
+      "completionTokens": 61,
+      "totalTokens": 126,
+      "listCostUsd": 0.00004025,
+      "allowanceUsd": 0.00004025,
+      "billingSource": "go",
+      "latencyMs": 1341,
+      "finishReason": "stop",
+      "maxContext": 1000000,
+      "maxOutput": 131072,
+      "monthlyUsageGo": {
+        "go": 60,
+        "go-plus": 180,
+        "go-teams": 65
+      },
+      "catalogCapabilities": {
+        "tools": {
+          "supported": true
+        },
+        "reasoning": {
+          "supported": true,
+          "effort": [
+            "low",
+            "high",
+            "max"
+          ]
+        },
+        "structured_output": true,
+        "temperature": true,
+        "top_p": true,
+        "top_k": true,
+        "system_updates": true,
+        "effort_updates": false
+      },
+      "modelField": "glm-5.3-flash",
+      "content": "{\n  \"status\": \"ok\",\n  \"model\": \"GLM\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает качество, точность и соответствие требованиям текстовых материалов, чтобы повысить их эффективность и полезность.\"\n}",
+      "error": null,
+      "providerMetadata": {
+        "headers": {
+          "cf-ray": "a5de98ecf9bedbdc-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 09:16:46 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=22, upstream;dur=1124, total;dur=1153",
+          "x-opencode-log-id": "01a1fd64-d04e-7000-845d-54ace7a5f36e",
+          "x-zen-model": "glm-5.3-flash"
+        },
+        "usage": {
+          "prompt_tokens": 65,
+          "completion_tokens": 61,
+          "total_tokens": 126,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "cost": 0,
+          "opencode": {
+            "billing_source": "go",
+            "list_cost": 0.00004025,
+            "allowance": 0.00004025,
+            "tokens": {
+              "input": 65,
+              "output": 61,
+              "reasoning": 0,
+              "cache_read": 0,
+              "cache_write_5m": 0,
+              "cache_write_1h": 0
+            }
+          }
+        },
+        "body": {
+          "id": "chatcmpl-872893150de7a93e1e0f881c49c588d9",
+          "model": "glm-5.3-flash",
+          "usage": {
+            "prompt_tokens": 65,
+            "completion_tokens": 61,
+            "total_tokens": 126,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.00004025,
+              "allowance": 0.00004025,
+              "tokens": {
+                "input": 65,
+                "output": 61,
+                "reasoning": 0,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "finish_reason": "stop",
+              "logprobs": null,
+              "message": {
+                "role": "assistant",
+                "content": "{\n  \"status\": \"ok\",\n  \"model\": \"GLM\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает качество, точность и соответствие требованиям текстовых материалов, чтобы повысить их эффективность и полезность.\"\n}",
+                "reasoning_content": null
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "codingAgentSmoke": {
+    "model": "GLM-5.3 Flash",
+    "modelId": "glm-5.3-flash",
+    "httpStatus": 200,
+    "latencyMs": 884,
+    "actualResponseModel": "glm-5.3-flash",
+    "structuredOutputOk": "YES",
+    "code": "function add(a,b){return a+b;}",
+    "promptTokens": 37,
+    "completionTokens": 23,
+    "totalTokens": 60,
+    "reasoningTokens": 4,
+    "listCostUsd": 0.00001705,
+    "allowanceUsd": 0.00001705,
+    "error": null
+  }
+}

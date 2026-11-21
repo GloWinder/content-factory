@@ -1,0 +1,909 @@
+{
+  "packageVersion": 1,
+  "generatedAt": "2026-11-21T08:35:27.032Z",
+  "projectId": "proj_pulse",
+  "business": {
+    "evidenceId": "business:project",
+    "name": "Пульс — операционная аналитика",
+    "description": "Демо-контент-завод для B2B-платформы операционной аналитики на производстве.",
+    "siteUrl": "https://example.com/pulse",
+    "mission": "Помогать производственным командам принимать решения по данным, а не по интуиции.",
+    "brand": {
+      "evidenceId": "business:brand",
+      "businessDescription": "Демо-проект: B2B-платформа операционной аналитики для производственных компаний.",
+      "productsServices": "Пульс.Мониторинг — экран операционных показателей.\nПульс.Планёрка — ритуал разбора отклонений.\nВнедрение и миграция отчётности — проектными командами.",
+      "targetAudience": "Операционные директора, руководители проектных офисов, аналитики и BI-специалисты.",
+      "decisionMakers": null,
+      "geography": null,
+      "clientProblems": null,
+      "clientNeeds": null,
+      "advantages": null,
+      "expertiseAreas": null,
+      "knownCompetitors": null,
+      "desiredTone": null,
+      "forbiddenTopics": null
+    }
+  },
+  "audiences": [
+    {
+      "evidenceId": "audience:aud_analyst",
+      "name": "Аналитики и BI-специалисты",
+      "segment": "Data/BI команды",
+      "description": "Строят отчётность, поддерживают качество данных и внедряют BI."
+    },
+    {
+      "evidenceId": "audience:aud_ops",
+      "name": "Операционные директора",
+      "segment": "Производство, 500–5000 сотрудников",
+      "description": "Отвечают за выполнение плана, себестоимость и ритмичность производства."
+    },
+    {
+      "evidenceId": "audience:aud_pmo",
+      "name": "Руководители проектных офисов",
+      "segment": "Средний и крупный бизнес",
+      "description": "Следят за сроками, ресурсами и прозрачностью статусов."
+    }
+  ],
+  "products": [
+    {
+      "evidenceId": "product:prod_monitor",
+      "name": "Пульс.Мониторинг",
+      "description": "Единый экран операционных показателей производства.",
+      "valueProp": "Отклонения видны до планёрки, а не после неё.",
+      "url": "https://example.com/pulse/monitoring"
+    },
+    {
+      "evidenceId": "product:prod_reports",
+      "name": "Пульс.Отчёты",
+      "description": "Конструктор управленческих отчётов без ручной сборки.",
+      "valueProp": "Отчёт к планёрке собирается за минуты.",
+      "url": "https://example.com/pulse/reports"
+    },
+    {
+      "evidenceId": "product:prod_forecast",
+      "name": "Пульс.Прогноз",
+      "description": "Прогноз отклонений по историческим данным.",
+      "valueProp": "Раннее предупреждение о рисках выполнения плана.",
+      "url": "https://example.com/pulse/forecast"
+    }
+  ],
+  "pains": [
+    {
+      "evidenceId": "pain:pain_4",
+      "title": "BI-внедрение растягивается на месяцы",
+      "description": "Пилот застревает на согласовании источников и справочников.",
+      "segment": "Аналитики и BI-специалисты",
+      "context": "Пилот BI",
+      "cause": "Нет владельца данных и плана миграции",
+      "consequences": "Бюджет расходуется, результата нет",
+      "searchIntent": "commercial",
+      "expertise": "Поэтапное внедрение и миграция",
+      "possibleMaterial": "Внедрение BI на производстве: этапы и сроки",
+      "possibleOffer": "Внедрение и миграция",
+      "solutionStrengths": "Гибкая настройка",
+      "solutionWeaknesses": "Долгое согласование и высокая стоимость",
+      "evidenceLevel": "INFERRED",
+      "severity": 5,
+      "priority": 5,
+      "frequency": 1100
+    },
+    {
+      "evidenceId": "pain:pain_1",
+      "title": "Данные разбросаны по Excel и трём системам",
+      "description": "Перед планёркой приходится вручную сверять несколько выгрузок.",
+      "segment": "Операционные директора",
+      "context": "Перед планёркой",
+      "cause": "Нет единого источника данных",
+      "consequences": "Ручная сверка и задержка решения",
+      "searchIntent": "informational",
+      "expertise": "Аудит источников и справочников",
+      "possibleMaterial": "Единый контур операционных данных",
+      "possibleOffer": "Пульс.Мониторинг",
+      "solutionStrengths": "Готовые коннекторы и шаблоны",
+      "solutionWeaknesses": "Требует чистых справочников",
+      "evidenceLevel": "FOUND",
+      "severity": 5,
+      "priority": 5,
+      "frequency": 1200
+    },
+    {
+      "evidenceId": "pain:pain_2",
+      "title": "Отчёты собираются вручную к планёрке",
+      "description": "Аналитик тратит 4–6 часов в неделю на повторяющуюся сборку.",
+      "segment": "Операционные директора",
+      "context": "Еженедельная планёрка",
+      "cause": "Нет автоматической сборки отчёта",
+      "consequences": "Потеря времени и ошибки в цифрах",
+      "searchIntent": "commercial",
+      "expertise": "Автоматизация управленческой отчётности",
+      "possibleMaterial": "Дашборд для планёрки",
+      "possibleOffer": "Пульс.Отчёты",
+      "solutionStrengths": "Быстрый запуск на готовых шаблонах",
+      "solutionWeaknesses": "Ограниченная кастомизация",
+      "evidenceLevel": "FOUND",
+      "severity": 4,
+      "priority": 5,
+      "frequency": 940
+    },
+    {
+      "evidenceId": "pain:pain_3",
+      "title": "Нет единого определения KPI",
+      "description": "Разные подразделения считают показатели по-разному.",
+      "segment": "Руководители проектных офисов",
+      "context": "Согласование показателей",
+      "cause": "Разные формулы и владельцы метрик",
+      "consequences": "Споры на планёрках и недоверие к данным",
+      "searchIntent": "informational",
+      "expertise": "Матрица «решение → показатель → источник»",
+      "possibleMaterial": "Как выбрать KPI для операционного директора",
+      "possibleOffer": "Пульс.Планёрка",
+      "solutionStrengths": "Методика и шаблоны",
+      "solutionWeaknesses": "Не решает проблему владельцев данных",
+      "evidenceLevel": "FOUND",
+      "severity": 4,
+      "priority": 4,
+      "frequency": 680
+    },
+    {
+      "evidenceId": "pain:pain_research_20261120",
+      "title": "Отклонения производства выявляются после закрытия периода",
+      "description": "Руководитель видит итог периода, а не сигнал в моменте: данные разбросаны, отчётность собирается вручную, решение приходит постфактум.",
+      "segment": "Операционные директора производственных компаний",
+      "context": "Закрытие смены или периода",
+      "cause": "Разрозненные источники и отсутствие раннего сигнала по отклонениям",
+      "consequences": "Решения принимаются, когда влиять уже сложно",
+      "searchIntent": "informational",
+      "expertise": "KPI, планёрки, владельцы метрик, проверка качества данных",
+      "possibleMaterial": "Как видеть отклонения производства раньше",
+      "possibleOffer": "Пульс.Мониторинг",
+      "solutionStrengths": "В выдаче есть статьи про дашборды, KPI и управленческую отчётность",
+      "solutionWeaknesses": "Мало производственных примеров, проверки качества данных и шаблонов паспорта метрики",
+      "evidenceLevel": "INFERRED",
+      "severity": 4,
+      "priority": 4,
+      "frequency": null
+    },
+    {
+      "evidenceId": "pain:pain_5",
+      "title": "Руководитель видит отклонения слишком поздно",
+      "description": "Сигнал приходит после закрытия периода, когда влиять уже сложно.",
+      "segment": "Операционные директора",
+      "context": "Закрытие периода",
+      "cause": "Нет раннего сигнала по отклонениям",
+      "consequences": "Решения принимаются постфактум",
+      "searchIntent": "informational",
+      "expertise": "Прогноз отклонений и ранние сигналы",
+      "possibleMaterial": "Прогноз отклонений: где чаще всего ошибаются",
+      "possibleOffer": "Пульс.Прогноз",
+      "solutionStrengths": "Автоматические алерты",
+      "solutionWeaknesses": "Качество зависит от исторических данных",
+      "evidenceLevel": "INFERRED",
+      "severity": 5,
+      "priority": 4,
+      "frequency": 860
+    }
+  ],
+  "needs": [
+    {
+      "evidenceId": "need:need_1",
+      "title": "Быстро видеть отклонения по ключевым KPI",
+      "description": null,
+      "priority": 5,
+      "status": "confirmed"
+    },
+    {
+      "evidenceId": "need:need_research_20261120",
+      "title": "Видеть отклонения и решения по данным на одном экране",
+      "description": "Нужен короткий набор KPI с источником, периодом и владельцем, чтобы принимать решение, а не собирать цифры вручную.",
+      "priority": 5,
+      "status": "in_progress"
+    },
+    {
+      "evidenceId": "need:need_2",
+      "title": "Получать отчёт без ручной сборки",
+      "description": null,
+      "priority": 5,
+      "status": "confirmed"
+    },
+    {
+      "evidenceId": "need:need_4",
+      "title": "Перенести legacy-отчёты без остановки бизнеса",
+      "description": null,
+      "priority": 4,
+      "status": "in_progress"
+    },
+    {
+      "evidenceId": "need:need_3",
+      "title": "Понимать, каким данным можно доверять",
+      "description": null,
+      "priority": 4,
+      "status": "confirmed"
+    }
+  ],
+  "wordstat": [
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000o7358p5pd9kcs",
+      "phrase": "управленческая отчетность",
+      "frequency": 6754,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000p73585as45wz0",
+      "phrase": "бухгалтерская управленческая отчетность",
+      "frequency": 1059,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000q7358f503gwtf",
+      "phrase": "управленческий учет и отчетность",
+      "frequency": 942,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000r7358chyh3x54",
+      "phrase": "формирование управленческой отчетности",
+      "frequency": 503,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000s7358fzecuqn0",
+      "phrase": "внутренняя управленческая отчетность",
+      "frequency": 465,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000t7358ym976zvc",
+      "phrase": "формы управленческой отчетности",
+      "frequency": 386,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000u735883c2ly9p",
+      "phrase": "виды управленческой отчетности",
+      "frequency": 302,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000v7358978a9op0",
+      "phrase": "подготовка управленческой отчетности",
+      "frequency": 294,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7j5io000b73580i9xpmy6",
+      "phrase": "дашборд для руководителя",
+      "frequency": 247,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000w7358yurr51uu",
+      "phrase": "ведение управленческой отчетности",
+      "frequency": 187,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000x73589ydx3je5",
+      "phrase": "управленческая отчетность в 1с",
+      "frequency": 167,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7m6xz000y7358o0t963sd",
+      "phrase": "автоматизация управленческой отчетности",
+      "frequency": 164,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7kjpc000i7358piqpbrgh",
+      "phrase": "что такое отклонение в производстве",
+      "frequency": 34,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7j5io000c7358sihg2yg7",
+      "phrase": "примеры дашбордов для руководителей",
+      "frequency": 27,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7kjpc000j735888s02x5v",
+      "phrase": "разрешение на отклонение в производстве",
+      "frequency": 21,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    },
+    {
+      "evidenceId": "wordstat:cmwp7j5io000d7358cgmrzl1w",
+      "phrase": "визуализация данных и аналитические дашборды для руководителя",
+      "frequency": 12,
+      "resultType": "popular",
+      "region": "Россия",
+      "device": "all",
+      "source": "browser"
+    }
+  ],
+  "keywords": [
+    {
+      "evidenceId": "keyword:kw_5",
+      "phrase": "внедрение bi",
+      "frequency": 5300,
+      "intent": "commercial",
+      "difficulty": 54,
+      "priority": 5
+    },
+    {
+      "evidenceId": "keyword:kw_1",
+      "phrase": "операционная аналитика",
+      "frequency": 4100,
+      "intent": "commercial",
+      "difficulty": 42,
+      "priority": 5
+    },
+    {
+      "evidenceId": "keyword:kw_9",
+      "phrase": "управленческая отчетность",
+      "frequency": 3800,
+      "intent": "commercial",
+      "difficulty": 41,
+      "priority": 5
+    },
+    {
+      "evidenceId": "keyword:kw_7",
+      "phrase": "bi для производства",
+      "frequency": 3100,
+      "intent": "commercial",
+      "difficulty": 46,
+      "priority": 5
+    },
+    {
+      "evidenceId": "keyword:kw_10",
+      "phrase": "автоматизация отчетов",
+      "frequency": 2900,
+      "intent": "commercial",
+      "difficulty": 36,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_3",
+      "phrase": "дашборд для руководителя",
+      "frequency": 2600,
+      "intent": "commercial",
+      "difficulty": 38,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_2",
+      "phrase": "kpi производства",
+      "frequency": 1800,
+      "intent": "informational",
+      "difficulty": 31,
+      "priority": 5
+    },
+    {
+      "evidenceId": "keyword:kw_8",
+      "phrase": "качество данных bi",
+      "frequency": 1500,
+      "intent": "informational",
+      "difficulty": 28,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_12",
+      "phrase": "сколько стоит внедрение bi",
+      "frequency": 1100,
+      "intent": "commercial",
+      "difficulty": 33,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_4",
+      "phrase": "отклонения производства",
+      "frequency": 940,
+      "intent": "informational",
+      "difficulty": 24,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_6",
+      "phrase": "миграция отчетов",
+      "frequency": 720,
+      "intent": "commercial",
+      "difficulty": 22,
+      "priority": 4
+    },
+    {
+      "evidenceId": "keyword:kw_11",
+      "phrase": "планерка руководителя",
+      "frequency": 680,
+      "intent": "informational",
+      "difficulty": 19,
+      "priority": 3
+    }
+  ],
+  "serp": {
+    "evidenceId": "serp:research",
+    "researchId": "cmwp7pnm900127358bj9yzv4i",
+    "completeness": "COMPLETE",
+    "blocks": [
+      {
+        "key": "competitors",
+        "title": "Конкуренты",
+        "status": "completed",
+        "payload": {
+          "competitors": [
+            {
+              "name": "Битрикс24 Журнал",
+              "url": "https://www.bitrix24.ru/journal/upravlencheskaya-otchetnost/"
+            },
+            {
+              "name": "EdMax",
+              "url": "https://edmax.pro/blog/dashbord-dlya-rukovoditelya/"
+            },
+            {
+              "name": "Kaiten",
+              "url": "https://kaiten.ru/blog/dashbordy-rukovoditelia-proiekta/"
+            }
+          ]
+        }
+      },
+      {
+        "key": "gaps",
+        "title": "Информационные и продуктовые пробелы",
+        "status": "completed",
+        "payload": {
+          "basis": [
+            "Wordstat",
+            "SERP",
+            "Bitrix24",
+            "EdMax",
+            "Kaiten/Naumen"
+          ],
+          "gaps": [
+            "Мало отраслевых производственных примеров: смены, партии, брак, простои.",
+            "Нет пошагового чек-листа качества данных перед запуском дашборда.",
+            "Нет готового шаблона паспорта метрики: источник, период, частота, владелец.",
+            "Не хватает ограничений и рисков внедрения.",
+            "Не показана связка конкретного отклонения с решением и ответственным."
+          ]
+        }
+      },
+      {
+        "key": "needs",
+        "title": "Потребности",
+        "status": "completed",
+        "payload": {
+          "segment": "Операционные директора и руководители проектных офисов",
+          "region": "Россия"
+        }
+      },
+      {
+        "key": "pains",
+        "title": "Боли",
+        "status": "completed",
+        "payload": {
+          "segment": "Операционные директора и руководители производственных компаний",
+          "region": "Россия"
+        }
+      },
+      {
+        "key": "serp",
+        "title": "Поисковая выдача",
+        "status": "completed",
+        "payload": {
+          "queries": [
+            "управленческая отчетность",
+            "дашборд для руководителя"
+          ],
+          "engine": "DuckDuckGo HTML",
+          "region": "ru"
+        }
+      },
+      {
+        "key": "solutions",
+        "title": "Как конкуренты решают боль",
+        "status": "completed",
+        "payload": {
+          "pairs": 3
+        }
+      },
+      {
+        "key": "wordstat",
+        "title": "Wordstat",
+        "status": "completed",
+        "payload": {
+          "region": "Россия",
+          "period": "13.10.2026 – 11.11.2026",
+          "source": "Wordstat browser",
+          "runId": "cmwp7hkc800017358cn4l2tpf"
+        }
+      }
+    ],
+    "findings": [
+      {
+        "evidenceId": "serp:cmwp7t0ry001j73588b8y07vr",
+        "blockKey": "serp",
+        "category": "intent",
+        "title": "Управленческая отчётность: информационный интент",
+        "summary": "В топе 10 — статьи «что это, виды, формы, как составить» и реклама курсов. Пользователь чаще изучает тему и ищет структуру отчётности, а не готовый сервис.",
+        "sourceUrl": "https://html.duckduckgo.com/html/?q=%D1%83%D0%BF%D1%80%D0%B0%D0%B2%D0%BB%D0%B5%D0%BD%D1%87%D0%B5%D1%81%D0%BA%D0%B0%D1%8F%20%D0%BE%D1%82%D1%87%D0%B5%D1%82%D0%BD%D0%BE%D1%81%D1%82%D1%8C",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "query": "управленческая отчетность",
+          "topResults": [
+            {
+              "title": "Управленческая отчетность: виды, формы — анализ и цели, отличие от бухгалтерской",
+              "url": "https://practicum.yandex.ru/blog/upravlencheskaya-otchetnost-vidy-i-formy/"
+            },
+            {
+              "title": "Управленческая отчетность: определение, виды и способы формирования",
+              "url": "https://www.1cbit.ru/blog/upravlencheskaya-otchetnost-kompanii-formy-chto-vkhodit-vidy/"
+            },
+            {
+              "title": "Управленческая отчетность — виды отчетов, порядок составления",
+              "url": "https://1c-wiseadvice.ru/company/blog/upravlencheskaya-otchetnost-vidy-poryadok-sostavleniya/"
+            },
+            {
+              "title": "Что такое управленческая отчетность: виды, формы, подходы",
+              "url": "https://www.bitrix24.ru/journal/upravlencheskaya-otchetnost/"
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "serp:cmwp7t0ry001k73584o0e7zzw",
+        "blockKey": "serp",
+        "category": "page-types",
+        "title": "Дашборд руководителя: практические статьи и услуги студий",
+        "summary": "В топе 10 — EdMax, Naumen, Kaiten, Edgelab, Optimism, MGUTU, Quua, Trigger, IBS, Pactrum. Форматы: примеры дашбордов, KPI, ошибки, принципы, услуги внедрения. Есть коммерческие страницы студий.",
+        "sourceUrl": "https://html.duckduckgo.com/html/?q=%D0%B4%D0%B0%D1%88%D0%B1%D0%BE%D1%80%D0%B4%20%D0%B4%D0%BB%D1%8F%20%D1%80%D1%83%D0%BA%D0%BE%D0%B2%D0%BE%D0%B4%D0%B8%D1%82%D0%B5%D0%BB%D1%8F",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "query": "дашборд для руководителя",
+          "topResults": [
+            {
+              "title": "Дашборд для руководителя: 5 примеров и что показывать",
+              "url": "https://edmax.pro/blog/dashbord-dlya-rukovoditelya/"
+            },
+            {
+              "title": "Дашборд проекта: примеры для руководителя",
+              "url": "https://blog.naumen.ru/dashbords-projects/"
+            },
+            {
+              "title": "Дашборды для руководителя: что это такое, типы, примеры, как внедрить",
+              "url": "https://kaiten.ru/blog/dashbordy-rukovoditelia-proiekta/"
+            },
+            {
+              "title": "Дашборд для руководителя 2026: показатели и источники данных",
+              "url": "https://journal.edgelab.space/guides/dashbord-dlya-rukovoditelya/"
+            }
+          ]
+        }
+      },
+      {
+        "evidenceId": "serp:cmwp7t0ry001l73581gzk7hg9",
+        "blockKey": "serp",
+        "category": "formats",
+        "title": "Повторяющиеся форматы: виды, примеры, KPI, ошибки",
+        "summary": "В выдаче повторяются: определение, виды и формы, примеры по бизнесам, 5–7 KPI, источники и владельцы метрик, ошибки внедрения, FAQ, стоимость. Калькуляторов и готовых шаблонов паспорта метрики в топе не найдено.",
+        "sourceUrl": "https://edmax.pro/blog/dashbord-dlya-rukovoditelya/",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "recurringQuestions": [
+            "что такое управленческая отчётность",
+            "какие виды и формы бывают",
+            "какие KPI выводить на дашборд",
+            "как наладить сбор данных",
+            "сколько стоит дашборд"
+          ],
+          "presentFormats": [
+            "статья",
+            "примеры",
+            "FAQ",
+            "услуга"
+          ],
+          "missingFormats": [
+            "калькулятор",
+            "шаблон паспорта метрики"
+          ]
+        }
+      },
+      {
+        "evidenceId": "serp:cmwp7th4b001o73585zyta5u3",
+        "blockKey": "competitors",
+        "category": "bitrix24",
+        "title": "Битрикс24: управленческая отчётность как финансовый контур",
+        "summary": "Статья объясняет внутреннюю и внешнюю отчётность, ДДС, финансовый результат, управленческий баланс, этапы ведения и примеры форм. Сильные стороны — структура и FAQ. Ограничение: финансовый фокус, нет производственных отклонений и проверки качества данных.",
+        "sourceUrl": "https://www.bitrix24.ru/journal/upravlencheskaya-otchetnost/",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "offer": "Объяснить управленческую отчётность и помочь организовать её в Битрикс24",
+          "audience": "Предприниматели и руководители",
+          "solution": "ДДС, отчёт о финансовых результатах, управленческий баланс, этапы ведения",
+          "strengths": [
+            "чёткая структура",
+            "примеры форм",
+            "FAQ",
+            "бесплатный материал"
+          ],
+          "weaknesses": [
+            "финансовый фокус",
+            "нет производственных KPI",
+            "нет пошаговой проверки данных"
+          ]
+        }
+      },
+      {
+        "evidenceId": "serp:cmwp7th4b001p7358nggudm1p",
+        "blockKey": "competitors",
+        "category": "edmax",
+        "title": "EdMax: практический дашборд руководителя с примерами",
+        "summary": "Материал даёт 5 примеров дашбордов, 7 показателей, принципы «одна страница / автообновление / понятно хорошо или плохо», 6 ошибок и варианты сборки. Сильные стороны — практика и примеры. Ограничения — студийный коммерческий контент, общие бизнесы, нет производственной специфики и глубокой проверки источников.",
+        "sourceUrl": "https://edmax.pro/blog/dashbord-dlya-rukovoditelya/",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "offer": "Собрать дашборд руководителя под бизнес",
+          "audience": "Собственники и руководители",
+          "solution": "5–7 главных цифр, примеры по бизнесам, автоматическое обновление",
+          "strengths": [
+            "5 примеров",
+            "7 показателей",
+            "разбор ошибок",
+            "FAQ",
+            "понятный CTA"
+          ],
+          "weaknesses": [
+            "коммерческий интерес студии",
+            "общие примеры",
+            "нет производственных отклонений",
+            "нет шаблона паспорта метрики"
+          ]
+        }
+      },
+      {
+        "evidenceId": "serp:cmwp7th4b001q7358cqzg7dpa",
+        "blockKey": "competitors",
+        "category": "project-dashboards",
+        "title": "Kaiten и Naumen: проектные дашборды",
+        "summary": "В выдаче проектные дашборды описывают показатели проекта, команды и портфеля. Это соседний сценарий: управление проектами, а не ежедневная операционная аналитика производства.",
+        "sourceUrl": "https://html.duckduckgo.com/html/?q=%D0%B4%D0%B0%D1%88%D0%B1%D0%BE%D1%80%D0%B4%20%D0%B4%D0%BB%D1%8F%20%D1%80%D1%83%D0%BA%D0%BE%D0%B2%D0%BE%D0%B4%D0%B8%D1%82%D0%B5%D0%BB%D1%8F",
+        "evidenceLevel": "FOUND",
+        "payload": {
+          "strengths": [
+            "метрики проекта и портфеля",
+            "примеры для руководителя"
+          ],
+          "weaknesses": [
+            "проектный фокус",
+            "нет отклонений производственного контура"
+          ]
+        }
+      }
+    ]
+  },
+  "competitors": [
+    {
+      "evidenceId": "competitor:comp_dataflow",
+      "name": "DataFlow",
+      "url": "https://example.com/competitors/dataflow",
+      "description": "Облачный ETL и BI для среднего бизнеса.",
+      "strengths": "Гибкие интеграции, сильная документация для аналитиков.",
+      "weaknesses": "Высокий порог входа для операционных директоров."
+    },
+    {
+      "evidenceId": "competitor:comp_orientir",
+      "name": "Ориентир BI",
+      "url": "https://example.com/competitors/orientir",
+      "description": "Российская BI-платформа с готовыми отраслевыми дашбордами.",
+      "strengths": "Сильный маркетинг, библиотека шаблонов, партнёрская сеть.",
+      "weaknesses": "Мало материалов про операционные решения и миграцию legacy-отчётов."
+    },
+    {
+      "evidenceId": "competitor:comp_otchetprom",
+      "name": "ОтчётПром",
+      "url": "https://example.com/competitors/otchetprom",
+      "description": "Инструмент для регламентированной отчётности производств.",
+      "strengths": "Быстрый старт, знакомый интерфейс, шаблоны планёрок.",
+      "weaknesses": "Слабая аналитика прогнозирования и качество обучающих материалов."
+    }
+  ],
+  "informationGaps": [
+    {
+      "evidenceId": "gap:gap_1",
+      "title": "Нет контента про выбор KPI для операционного директора",
+      "description": "Конкуренты дают списки метрик без привязки к решениям.",
+      "opportunity": "Гайд с матрицей «решение → показатель → источник».",
+      "priority": 5,
+      "status": "open"
+    },
+    {
+      "evidenceId": "gap:gap_2",
+      "title": "Мало сравнений внедрения BI на производстве",
+      "description": "Нет честных сроков и разбора причин задержек.",
+      "opportunity": "Разбор трёх сценариев внедрения с этапами и рисками.",
+      "priority": 4,
+      "status": "in_progress"
+    },
+    {
+      "evidenceId": "gap:gap_3",
+      "title": "Почти нет материалов про миграцию legacy-отчётов",
+      "description": "Тема сложная, конкуренты ограничиваются общими словами.",
+      "opportunity": "Чек-лист миграции и план отката.",
+      "priority": 4,
+      "status": "open"
+    },
+    {
+      "evidenceId": "gap:gap_4",
+      "title": "Нет разбора ошибок прогнозирования",
+      "description": "Запросы про прогнозы растут, а качественного контента мало.",
+      "opportunity": "Статья «5 ошибок в прогнозе отклонений».",
+      "priority": 3,
+      "status": "open"
+    }
+  ],
+  "sources": [
+    {
+      "evidenceId": "source:src_3",
+      "title": "Data quality checklist for BI teams",
+      "url": "https://example.com/sources/data-quality",
+      "type": "guide",
+      "publisher": "Data Council"
+    },
+    {
+      "evidenceId": "source:src_4",
+      "title": "Forecast error analysis in operations",
+      "url": "https://example.com/sources/forecast-errors",
+      "type": "research",
+      "publisher": "Operations Journal"
+    },
+    {
+      "evidenceId": "source:src_2",
+      "title": "KPI в производственных компаниях: обзор подходов",
+      "url": "https://example.com/sources/kpi-review",
+      "type": "analytics",
+      "publisher": "Manufacturing Insight"
+    },
+    {
+      "evidenceId": "source:src_1",
+      "title": "Практика операционных планёрок: наблюдения консультантов",
+      "url": "https://example.com/sources/planning-practice",
+      "type": "research",
+      "publisher": "Ops Research"
+    },
+    {
+      "evidenceId": "source:src_5",
+      "title": "Пищевое производство: требования к прослеживаемости",
+      "url": "https://example.com/sources/food-traceability",
+      "type": "regulation",
+      "publisher": "Industry Review"
+    }
+  ],
+  "existingTopics": [
+    {
+      "evidenceId": "topic:topic_dashboard",
+      "title": "Дашборд для планёрки: 7 экранов, которые реально используют",
+      "targetQuery": "дашборд для руководителя",
+      "angle": "Не про красоту, а про решения и владельцев метрик.",
+      "intent": "commercial",
+      "format": "article",
+      "gap": "Нет ответа, какие экраны реально используются на планёрке",
+      "serpSummary": "Подборки дашбордов и обзоры BI без привязки к решениям"
+    },
+    {
+      "evidenceId": "topic:topic_kpi",
+      "title": "Как выбрать KPI для операционного директора",
+      "targetQuery": "kpi производства",
+      "angle": "Матрица «решение → показатель → источник» и антипаттерны.",
+      "intent": "informational",
+      "format": "checklist",
+      "gap": "Нет связи KPI с решением и владельцем метрики",
+      "serpSummary": "Общие статьи про KPI и инструменты; мало примеров для операционного директора"
+    },
+    {
+      "evidenceId": "topic:topic_data_quality",
+      "title": "Как проверить качество данных перед запуском дашборда",
+      "targetQuery": "качество данных bi",
+      "angle": "Чек-лист из 12 проверок и владельцы данных.",
+      "intent": "informational",
+      "format": "checklist",
+      "gap": "Нет чек-листа перед запуском дашборда",
+      "serpSummary": "Технические статьи про качество данных без чек-листа"
+    },
+    {
+      "evidenceId": "topic:topic_cost",
+      "title": "Сколько стоит собрать управленческую отчётность вручную",
+      "targetQuery": "управленческая отчетность",
+      "angle": "Расчёт часов, ошибок и цены задержки решения.",
+      "intent": "commercial",
+      "format": "calculator",
+      "gap": "Нет расчёта стоимости задержки решения",
+      "serpSummary": "Статьи про пользу автоматизации без цифр"
+    },
+    {
+      "evidenceId": "topic:topic_industry",
+      "title": "Операционная аналитика в пищевом производстве",
+      "targetQuery": "bi для производства",
+      "angle": "Специфика смен, партий и сроков годности.",
+      "intent": "commercial",
+      "format": "case",
+      "gap": "Нет специфики смен, партий и сроков годности",
+      "serpSummary": "Общие материалы про BI в производстве"
+    },
+    {
+      "evidenceId": "topic:topic_forecast",
+      "title": "Прогноз отклонений: где чаще всего ошибаются",
+      "targetQuery": "отклонения производства",
+      "angle": "Пять ошибок и как их заметить до запуска.",
+      "intent": "informational",
+      "format": "research",
+      "gap": "Мало про качество исторических данных и порог сигнала",
+      "serpSummary": "Статьи про BI-алерты без разбора ошибок прогноза"
+    },
+    {
+      "evidenceId": "topic:topic_migration",
+      "title": "Миграция legacy-отчётов без остановки бизнеса",
+      "targetQuery": "миграция отчетов",
+      "angle": "План переноса, проверка сверки и точка отката.",
+      "intent": "commercial",
+      "format": "checklist",
+      "gap": "Нет плана переноса без остановки бизнеса",
+      "serpSummary": "Технические статьи про миграцию без бизнес-контекста"
+    },
+    {
+      "evidenceId": "topic:topic_bi_impl",
+      "title": "Внедрение BI на производстве: этапы и сроки",
+      "targetQuery": "внедрение bi",
+      "angle": "Честный разбор сроков и причин задержек.",
+      "intent": "commercial",
+      "format": "instruction",
+      "gap": "Мало честных сроков и точек отката",
+      "serpSummary": "Коммерческие страницы интеграторов без деталей процесса"
+    }
+  ],
+  "missingData": [],
+  "researchCompleteness": "COMPLETE",
+  "packageHash": "a7c1110cd7178eac5c602dc629a54ce04d81a5f5300fe6b99deebbe29a3bd509"
+}

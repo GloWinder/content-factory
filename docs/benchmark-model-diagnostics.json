@@ -1,0 +1,349 @@
+{
+  "generatedAt": "2026-11-21T08:27:01.881Z",
+  "endpoint": "https://opencode.ai/inference/go/v1",
+  "diagnostics": [
+    {
+      "label": "DeepSeek Flash",
+      "slot": "writer-deepseek-flash",
+      "configured": "YES",
+      "connectionOk": "YES",
+      "modelId": "deepseek-v4.1-flash",
+      "actualResponseModel": "deepseek-v4.1-flash",
+      "actualModelSource": "response-header",
+      "structuredOutputOk": "YES",
+      "tokenUsageAvailable": "YES",
+      "costAvailable": "YES",
+      "latencyMs": 3330,
+      "error": null,
+      "nonEmptyText": "YES",
+      "languageRu": "YES",
+      "fallback": "NO",
+      "modelField": "deepseek-v4.1-flash",
+      "content": "{\n  \"status\": \"ok\",\n  \"model\": \"ChatGPT\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает качество, достоверность и уместность материалов, чтобы помочь улучшить их перед публикацией.\"\n}",
+      "finishReason": "stop",
+      "httpStatus": 200,
+      "providerMetadata": {
+        "request": {
+          "modelId": "deepseek-v4.1-flash",
+          "structuredOutputRequested": true,
+          "structuredRetryWithoutJsonMode": false,
+          "prompt": "Верни JSON без Markdown:\n{\n  \"status\": \"ok\",\n  \"model\": \"название модели, которое тебе известно\",\n  \"language\": \"ru\",\n  \"summary\": \"одно предложение о назначении контент-критика\"\n}"
+        },
+        "responseHeaders": {
+          "cf-placement": "remote-IAD",
+          "cf-ray": "a5de4fd10cd60b43-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 08:26:53 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=22, upstream;dur=2785, total;dur=2807",
+          "x-opencode-log-id": "01a1fd37-1ede-741e-8264-48212eb56956",
+          "x-zen-model": "deepseek-v4.1-flash"
+        },
+        "responseBody": {
+          "id": "gw-eddc15bb85d0-142dd86",
+          "object": "chat.completion",
+          "created": 1795249611,
+          "model": "deepseek-v4.1-flash",
+          "usage": {
+            "prompt_tokens": 89,
+            "completion_tokens": 223,
+            "total_tokens": 312,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 159
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.00014715,
+              "allowance": 0.00008829,
+              "tokens": {
+                "input": 89,
+                "output": 223,
+                "reasoning": 159,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "finish_reason": "stop",
+              "message": {
+                "role": "assistant",
+                "content": "{\n  \"status\": \"ok\",\n  \"model\": \"ChatGPT\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает качество, достоверность и уместность материалов, чтобы помочь улучшить их перед публикацией.\"\n}",
+                "reasoning_content": "We need answer JSON no markdown. Need fill model known. Need language ru. summary one sentence about purpose content critic. Need likely content critic = контент-критик? Need return exactly JSON object. Model name known maybe \"ChatGPT\" or \"GPT-4\" but system says accessed API. We can use \"ChatGPT\". Need no markdown. Ensure valid JSON. Russian summary one sentence. Something like \"Контент-критик оценивает качество, достоверность и уместность материалов, чтобы помочь улучшить их перед публикацией.\" Need model name known. Could say \"GPT-4\". But maybe they expect model field \"ChatGPT\". Since no exact model disclosed. Use \"ChatGPT\". Output only JSON."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "Kimi K3.1 Pro",
+      "slot": "writer-kimi-k3-1-pro",
+      "configured": "YES",
+      "connectionOk": "YES",
+      "modelId": "kimi-k3.1-pro",
+      "actualResponseModel": "kimi-k3.1-pro",
+      "actualModelSource": "response-header",
+      "structuredOutputOk": "YES",
+      "tokenUsageAvailable": "YES",
+      "costAvailable": "YES",
+      "latencyMs": 3294,
+      "error": null,
+      "nonEmptyText": "YES",
+      "languageRu": "YES",
+      "fallback": "NO",
+      "modelField": "kimi-k3.1-pro",
+      "content": "{\"status\":\"ok\",\"model\":\"Kimi\",\"language\":\"ru\",\"summary\":\"Контент-критик оценивает качество материала, выявляет слабые места и предлагает способы его улучшения.\"}",
+      "finishReason": "stop",
+      "httpStatus": 200,
+      "providerMetadata": {
+        "request": {
+          "modelId": "kimi-k3.1-pro",
+          "structuredOutputRequested": true,
+          "structuredRetryWithoutJsonMode": false,
+          "prompt": "Верни JSON без Markdown:\n{\n  \"status\": \"ok\",\n  \"model\": \"название модели, которое тебе известно\",\n  \"language\": \"ru\",\n  \"summary\": \"одно предложение о назначении контент-критика\"\n}"
+        },
+        "responseHeaders": {
+          "cf-placement": "remote-IAD",
+          "cf-ray": "a5de4fe3dbd60b43-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 08:26:56 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=7, upstream;dur=3074, total;dur=3081",
+          "x-opencode-log-id": "01a1fd37-2a91-74ac-bd03-db5c4df95a28",
+          "x-zen-model": "kimi-k3.1-pro"
+        },
+        "responseBody": {
+          "id": "chatcmpl-489c5346f4bb08f0cac9a9907e8f22f7",
+          "object": "chat.completion",
+          "created": 1795249613,
+          "model": "kimi-k3.1-pro",
+          "usage": {
+            "prompt_tokens": 198,
+            "completion_tokens": 290,
+            "total_tokens": 488,
+            "cached_tokens": 128,
+            "prompt_tokens_details": {
+              "cached_tokens": 128
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 229
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.0030656,
+              "allowance": 0.0122624,
+              "tokens": {
+                "input": 70,
+                "output": 290,
+                "reasoning": 229,
+                "cache_read": 128,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "finish_reason": "stop",
+              "logprobs": null,
+              "message": {
+                "role": "assistant",
+                "content": "{\"status\":\"ok\",\"model\":\"Kimi\",\"language\":\"ru\",\"summary\":\"Контент-критик оценивает качество материала, выявляет слабые места и предлагает способы его улучшения.\"}",
+                "reasoning_content": "Kimi needs to respond with raw JSON adhering to the Russian request. Should understand what User asks: \"Return JSON without Markdown:\n{\n 'status':'ok',\n 'model':'название модели, которое тебе известно',\n 'language':'ru',\n 'summary':'одно предложение о назначении контент-критика'\n}\"\nI'll produce keys the same, model name known. Identity instructions name Kimi, specific model version identity respond Kimi. Perhaps \"Kimi\" is acceptable. summary one sentence about purpose of content critic: \"Контент-критик анализирует качество контента, выявляет слабые места и предлагает улучшения.\" Ensure raw valid JSON no markdown. language ru. status ok. No extra. Should think if model \"Moonshot AI / Kimi\" or just Kimi. \"название модели, которое тебе известно\" => Kimi. Could say \"Kimi\" only. Summary exactly one sentence. Perhaps no period? Sentence with period. Fine."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "Qwen4 Max",
+      "slot": "writer-qwen4-max",
+      "configured": "YES",
+      "connectionOk": "YES",
+      "modelId": "qwen4-max",
+      "actualResponseModel": "qwen4-max",
+      "actualModelSource": "response-header",
+      "structuredOutputOk": "YES",
+      "tokenUsageAvailable": "YES",
+      "costAvailable": "YES",
+      "latencyMs": 4982,
+      "error": null,
+      "nonEmptyText": "YES",
+      "languageRu": "YES",
+      "fallback": "NO",
+      "modelField": "qwen4-max",
+      "content": "{\n  \"status\": \"ok\",\n  \"model\": \"Qwen\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает тексты и другие материалы на точность, логику, структуру, стиль и соответствие цели аудитории, выявляет слабые места и предлагает конкретные улучшения.\"\n}",
+      "finishReason": "stop",
+      "httpStatus": 200,
+      "providerMetadata": {
+        "request": {
+          "modelId": "qwen4-max",
+          "structuredOutputRequested": true,
+          "structuredRetryWithoutJsonMode": false,
+          "prompt": "Верни JSON без Markdown:\n{\n  \"status\": \"ok\",\n  \"model\": \"название модели, которое тебе известно\",\n  \"language\": \"ru\",\n  \"summary\": \"одно предложение о назначении контент-критика\"\n}"
+        },
+        "responseHeaders": {
+          "cf-placement": "remote-IAD",
+          "cf-ray": "a5de4ff87cb80b43-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 08:27:01 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=7, upstream;dur=4781, total;dur=4788",
+          "x-opencode-log-id": "01a1fd37-3781-711f-9a95-945be88d90e6",
+          "x-zen-model": "qwen4-max"
+        },
+        "responseBody": {
+          "id": "chatcmpl-9c9d8115-cdb8-4d61-96ed-a4e1f74ff2ce",
+          "object": "chat.completion",
+          "created": 1795249616,
+          "model": "qwen4-max",
+          "usage": {
+            "prompt_tokens": 79,
+            "completion_tokens": 186,
+            "total_tokens": 265,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 110
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.0009555,
+              "allowance": 0.003822,
+              "tokens": {
+                "input": 79,
+                "output": 186,
+                "reasoning": 110,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "finish_reason": "stop",
+              "logprobs": null,
+              "message": {
+                "role": "assistant",
+                "content": "{\n  \"status\": \"ok\",\n  \"model\": \"Qwen\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает тексты и другие материалы на точность, логику, структуру, стиль и соответствие цели аудитории, выявляет слабые места и предлагает конкретные улучшения.\"\n}",
+                "reasoning_content": "The user wants JSON without Markdown. Model name: I'm Qwen, developed by Alibaba Group. I should give a model name known to me — \"Qwen\". Language ru. Summary: one sentence about purpose of content critic.\n\nContent critic — a role that evaluates content quality, checks facts, logic, style, and gives recommendations for improvement.\n\nReturn pure JSON.\n\nModel name: I could say \"Qwen\" — that's what I know. Perhaps \"Qwen (Alibaba Group)\". Keep simple: \"Qwen\"."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "GPT-6 Luna",
+      "slot": "writer-gpt-6-luna",
+      "configured": "YES",
+      "connectionOk": "YES",
+      "modelId": "gpt-6-luna",
+      "actualResponseModel": "gpt-6-luna",
+      "actualModelSource": "response-header",
+      "structuredOutputOk": "YES",
+      "tokenUsageAvailable": "YES",
+      "costAvailable": "YES",
+      "latencyMs": 1825,
+      "error": null,
+      "nonEmptyText": "YES",
+      "languageRu": "YES",
+      "fallback": "NO",
+      "modelField": "gpt-6-luna",
+      "content": "{\n  \"status\": \"ok\",\n  \"model\": \"ChatGPT\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает материалы, чтобы выявлять их сильные стороны, недостатки и возможности для улучшения.\"\n}",
+      "finishReason": "stop",
+      "httpStatus": 200,
+      "providerMetadata": {
+        "request": {
+          "modelId": "gpt-6-luna",
+          "structuredOutputRequested": true,
+          "structuredRetryWithoutJsonMode": false,
+          "prompt": "Верни JSON без Markdown:\n{\n  \"status\": \"ok\",\n  \"model\": \"название модели, которое тебе известно\",\n  \"language\": \"ru\",\n  \"summary\": \"одно предложение о назначении контент-критика\"\n}"
+        },
+        "responseHeaders": {
+          "cf-placement": "remote-IAD",
+          "cf-ray": "a5de501789720b43-FRA",
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "date": "Sat, 21 Nov 2026 08:27:03 GMT",
+          "server": "cloudflare",
+          "server-timing": "gateway;dur=8, upstream;dur=1635, total;dur=1644",
+          "x-opencode-log-id": "01a1fd37-4aec-7541-aec5-65ebf2a4ad74",
+          "x-zen-model": "gpt-6-luna"
+        },
+        "responseBody": {
+          "id": "chatcmpl-5b4d17c506df4ca4b01436592804803a",
+          "object": "chat.completion",
+          "created": 1795249621,
+          "model": "gpt-6-luna",
+          "usage": {
+            "prompt_tokens": 57,
+            "completion_tokens": 105,
+            "total_tokens": 162,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 41
+            },
+            "cost": 0,
+            "opencode": {
+              "billing_source": "go",
+              "list_cost": 0.0000582,
+              "allowance": 0.0002328,
+              "tokens": {
+                "input": 57,
+                "output": 105,
+                "reasoning": 41,
+                "cache_read": 0,
+                "cache_write_5m": 0,
+                "cache_write_1h": 0
+              }
+            }
+          },
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "{\n  \"status\": \"ok\",\n  \"model\": \"ChatGPT\",\n  \"language\": \"ru\",\n  \"summary\": \"Контент-критик оценивает материалы, чтобы выявлять их сильные стороны, недостатки и возможности для улучшения.\"\n}",
+                "reasoning_details": [
+                  {
+                    "format": "openai-responses-v1",
+                    "id": "rs_057227c084003ff0016b0155d69aa487d1b235daca4d1206a8",
+                    "opencode": {
+                      "position": 0
+                    },
+                    "index": 0,
+                    "type": "reasoning.encrypted",
+                    "data": "gAAAAABrAVXW13zI-ot8auMQRhMf_jFeVOxTrKsHEInlC5LpNZzEwbeYecQ1IWWNrzg-ffYhV80g1nNO0zVLFxKHwNQXGRRrJy4jPObyM5Qkqq_V27nA-5vQDKrkSVg56u34ToyG7g4Y0aJvO0vv0suk0YVZ3mD6NA_sp9BnuirvCduw0aObk9UnLxxI63SKBs-yzsSpTnr4ag8hMAEkkYqCdQIyZShx-NMQtgiilbpmZyOQ37ACE3it9AZ_oe9puZOisuvgHYM5_DtPnZ9Mbd7ysprWJ4028DahiYJIE-fFoMP1ASP5O7JDEBMoEUYPuPCl2WvyXl-_t0g_R4VBpX2zjGpKUi9EQBzN1Ls25S-y8iAX2MOb2Cu4BpO1cvKpeuEYvNHcwPdmSan5PY7AwhjgIhyobdO364zyBCUU8UsSTLh50W7AV4P0YbmPZW2wdxdZxXq24HjLRSe5Y4NM-IV8HZODe_0zNsl5iUM9JHifzasn7ska9AUfxUi38WbNNzziRFe7uO96RzFjapPQaAu_oJcDB4ggqktngel1tOECScol03Nxpwf8nETVCZ_WS2RYQ2kZUpFnD22LfHSkb-Ve6UeULtyUsv3uCERnK97BzKhJZCYP6BJdzKd212RjuisXvSdDmoXAEPclT9PXdendmZZgcGclmdc3knFa4dKJZmFbTFXtcS8GWHQdwp4a9SYxI9i58NpGZxobR0PRg444NW_alL408l_r_7mJcLi7XK8EVQyFt3ZXMtNvzJGy-Jp8bj2RJFrUGvgcT2uFoxWxc-cylIj9hC3brllWPfHzotZY5LPJu0vTgcaiyFBEnQGKssQjmYXbSiVpn8tbmABRhHUGSDM4VxlA2igvCgWPRr-Q7h32tS7f_bm5smbrpesps_L1OFM52F_V_VsmqHuoej_3MHSAmNsTSQpX0ODN0x9_wS8o5M1RamtAoJ6uCSSqZtC2dXNczuJOxygctvBXhcCb510ITHniM_zyoiOJaEVNBCtM7CQ04XtZ4XeGo0_SzOONyBIsuryZkGEdeUDIBLQMitZY5rF8W1ey0e-DLdPcYxJILNYM-Kc_MCFz5aVSIoPEnPgMU-L0KzDEJq7vq5ElC6s3cd7RBQzeoD02jNuCVJ4_84iE58o142pcS1McrT8g3MSGHbIqKBM6fLH1wSPWMYdRCdcECN852aOw63dHSl4PhaIW88Q0tu7X_BpI36XbbdOtZryKpjXrJMaRADFCFLq69Q2zBYy8gpUEMxMXNBTBIdgXXoXstofVUIC7lxvKqaYkDU5yTIlI3ro9_DFeks4U75TEiTfXrlWxo6x3fMahABGoItnqlE-gJEZrzw-upm_PPyaEZxuiQev8085mNl8vCP1FAriLObeiY7uXrRlzp7y3HGK_oYAjoNh7CjaXP3ym26b8YIYTiBfvOOCJLa7jeuBj9D0YzjuKFXHuneFjNfDux7bvRJxGHfsMYwqdXRvrUP-0qGIXX1pymu2tmd95rZCDYp_I_ZIC5YZZGxFsxlx1y0bRHf8kukQD333u6JW3M8xJEnVTlufEAaWB2TtZvqNYKdGeIDhNAfd57935l7layyfd4X-BUk9pLTnRLg9d0vLRC-1_mIQXczDnBR3ItoJQau9uxtVVCdLMCQQnwLlO6vgVZ7rbpcbGj5vq6W-4BB45J0VtYm976i9awcx-nTrupAWZlhnoqVQFNojM8LhpPjvmW12-ZI5_t2SBgAESsHKC55WLLIiRfumG0lFR7d7WWINLOjYTHYmU6wZHmkm_qhfjTIWmZp5tW-Jb2gu9oDqqtAfE2aA3rRjbqt3sjuzcxC4oAwkht6MEF1oXL3ylATv8GdPuECE7q56yFoxCr93a3c693T7MuzfQFvgnE5tjf5etzPI5YJ1GoR6ekMUXrUiufAztMPKz-YA5Aa1PS6nHKUnUcSYdIXwa4qJbn3wPi3kqqDM9_gcCC7L2HfvG-AG87RSfY018d3_Yrvlc7GXHxDW46AAlYPDBQrALg4oINx3znCD3UfjJ8soBcDle3tI2KpAMY77wj0kxJexoj6PiYGleeQAjtcbMHusW1kB9Cf1LLLbpV5dvTcUwCQFLX8bEGD-Fj4lzinGkN02sz2V9mQyLFjaKww5uXG43cAd5zvvlzl5TYzB_3S4Ljaj2S-e05oxkJthGQ4qFEfRM"
+                  }
+                ]
+              },
+              "logprobs": null,
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
