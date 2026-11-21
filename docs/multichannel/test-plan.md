@@ -21,11 +21,11 @@ Real network/accounts: **no**.
 | MC-02 | разные форматы одной площадки | integration | DZEN ARTICLE и POST независимы |
 | MC-03 | независимые статусы variants | integration | approval одного не меняет другой |
 | MC-04 | ArticleVersion change → OUTDATED | integration | unpublished → OUTDATED, published не меняется |
-| MC-05 | проект наследует Brand default | unit/integration | effective value = brand, source=BRAND_DEFAULT |
-| MC-06 | Project override имеет приоритет | unit | source=PROJECT_OVERRIDE |
+| MC-05 | проект наследует System default | unit/integration | effective value = system, source=SYSTEM_DEFAULT |
+| MC-06 | Project настройки имеют приоритет | unit | source=PROJECT_SETTING |
 | MC-07 | Channel override имеет приоритет | unit | source=CHANNEL_OVERRIDE |
-| MC-08 | изменение Brand default влияет только на наследующие проекты | integration | inherited changed, override unchanged |
-| MC-09 | Project override не изменяется вместе с брендом | integration | explicit override preserved |
+| MC-08 | изменение System default влияет только на проекты без настроек | integration | inherited changed, explicit setting unchanged |
+| MC-09 | Явные настройки проекта не изменяются вместе с System default | integration | explicit setting preserved |
 | MC-10 | TEST использует только MOCK | integration | real adapter недоступен |
 | MC-11 | STAGING не публикует реально | integration | только MOCK/EXPORT |
 | MC-12 | PRODUCTION AUTOMATIC требует подтверждение | action | exact phrase; wrong phrase rejected |
@@ -72,7 +72,7 @@ Real network/accounts: **no**.
 | SEC-11 | policy override | не может ослабить system safety |
 | SEC-12 | HIGH_RISK | AUTOMATIC blocked |
 | SEC-13 | PRODUCTION AUTOMATIC | exact confirmation phrase required; wrong phrase rejected; record в AuditLog |
-| SEC-14 | brand/project policy ownership | change without brand owner / project admin → blocked; override weakening system safety → blocked |
+| SEC-14 | project policy ownership | change without project admin → blocked; override weakening system safety → blocked |
 
 ## 4. Fixtures
 
@@ -80,7 +80,7 @@ Real network/accounts: **no**.
 - 4 channels: WordPress, DZEN, VK, OK;
 - formats: ARTICLE, POST, LINK_POST, MEDIATOPIC;
 - VK formats (first slice): [POST]; VK transports: MOCK, EXPORT; VK default mode: ASSISTED;
-- brand/project/channel policy combinations: inherit, project override, channel override, conflicting;
+- system/project/channel policy combinations: inherit, project setting, channel override, conflicting;
 - content risk: STANDARD, SENSITIVE, HIGH_RISK;
 - images: ALLOWED, ATTRIBUTION_REQUIRED, UNKNOWN, REJECTED;
 - mock modes: success, transient, permanent, rate_limit;
@@ -108,7 +108,7 @@ Real network/accounts: **no**.
 ## 7. TestRun cleanup
 
 - create test project;
-- create variants, publications, remote snapshots, rights, brand/project/channel policies;
+- create variants, publications, remote snapshots, rights, project/channel policies;
 - run cleanup;
 - assert no test rows;
 - assert global PlatformCapabilities remain;

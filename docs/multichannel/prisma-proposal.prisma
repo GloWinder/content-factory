@@ -4,28 +4,26 @@
 // Existing models Project, Channel, Article, ArticleVersion, Publication,
 // ImageAsset, Job, TestRun are omitted except for proposed patch comments.
 
-model BrandPublicationPolicy {
-  // Owner: brand (Decision #1); changes require brand owner + confirmation.
+model ProjectPublicationPolicy {
+  // Project = одна контентная рабочая область одного бренда.
+  // Policy не привязывается к BrandProfile; nullable-поле = INHERIT от System default.
+  // Owner: администратор проекта (Decision #1).
   id                              String   @id @default(cuid())
-  brandProfileId                  String
+  projectId                       String
   environment                     String   @default("TEST")
-  defaultMode                     String   @default("MANUAL")
-  allowedPlatformsJson            String   @default("[]")
-  blockedPlatformsJson            String   @default("[]")
-  schedulingAllowed               Boolean  @default(true)
-  autopublishAllowed              Boolean  @default(false)
-  requireHumanApproval            Boolean  @default(true)
-  requiredReviewProfile           String   @default("STANDARD")
-  requireFactCheck                Boolean  @default(true)
-  requireContentCritic            Boolean  @default(true)
-  requireImageRights              Boolean  @default(true)
-  blockUnknownImageRights         Boolean  @default(true)
-  blockHighRiskContent            Boolean  @default(true)
+  defaultMode                     String?
+  autopublishAllowed              Boolean?
+  requireHumanApproval            Boolean?
+  requiredReviewProfile           String?
+  requireFactCheck                Boolean?
+  requireContentCritic            Boolean?
+  requireImageRights              Boolean?
+  blockUnknownImageRights         Boolean?
+  blockHighRiskContent            Boolean?
   maxPublicationsPerDay           Int?
   maxPublicationsPerChannelPerDay Int?
   allowedTimeWindowsJson          String?
   minimumIntervalMinutes          Int?
-  rollbackPolicy                  String?
   version                         Int      @default(1)
   testRunId                       String?
   createdBy                       String   @default("local-user")
@@ -37,41 +35,8 @@ model BrandPublicationPolicy {
   createdAt                       DateTime @default(now())
   updatedAt                       DateTime @updatedAt
 
-  @@unique([brandProfileId, environment])
-  @@index([environment, defaultMode])
-  @@index([testRunId])
-}
-
-model ProjectPublicationPolicy {
-  id                                    String   @id @default(cuid())
-  projectId                             String
-  environment                           String   @default("TEST")
-  inheritsBrandPolicy                   Boolean  @default(true)
-  modeOverride                          String?
-  allowedPlatformsOverrideJson          String?
-  blockedPlatformsOverrideJson          String?
-  schedulingAllowedOverride             Boolean?
-  autopublishAllowedOverride            Boolean?
-  requireHumanApprovalOverride          Boolean?
-  requiredReviewProfileOverride         String?
-  requireFactCheckOverride              Boolean?
-  requireContentCriticOverride          Boolean?
-  requireImageRightsOverride            Boolean?
-  blockUnknownImageRightsOverride       Boolean?
-  blockHighRiskContentOverride          Boolean?
-  maxPublicationsPerDayOverride         Int?
-  maxPublicationsPerChannelPerDayOverride Int?
-  allowedTimeWindowsOverrideJson        String?
-  minimumIntervalMinutesOverride        Int?
-  version                               Int      @default(1)
-  testRunId                             String?
-  createdBy                             String   @default("local-user")
-  updatedBy                             String   @default("local-user")
-  createdAt                             DateTime @default(now())
-  updatedAt                             DateTime @updatedAt
-
   @@unique([projectId, environment])
-  @@index([environment, modeOverride])
+  @@index([environment, defaultMode])
   @@index([testRunId])
 }
 
@@ -245,7 +210,7 @@ model PublicationPolicyHistory {
   id              String   @id @default(cuid())
   projectId       String
   environment     String
-  scopeType       String // SYSTEM | BRAND | PROJECT | CHANNEL
+  scopeType       String // SYSTEM | PROJECT | CHANNEL
   scopeId         String?
   beforeJson      String?
   afterJson       String?
@@ -264,9 +229,11 @@ model PublicationPolicyHistory {
 
 // ---------------------------------------------------------------------------
 // PATCH: existing BrandProfile
-// Add relation:
-//   publicationPolicies BrandPublicationPolicy[]
-// Keep BrandProfile as the single brand model; do not create a second Brand.
+// No changes: BrandProfile stays the brand passport of the project.
+// Publication policy lives in ProjectPublicationPolicy; do not add brand policy.
+// BrandVersion continues to store BrandProfile history.
+// Future migration path (only if "one brand -> many projects" is confirmed):
+//   Brand -> BrandVersion -> BrandPublicationPolicy -> Projects.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -342,7 +309,6 @@ model PublicationPolicyHistory {
 //   deliverySnapshotJson         String?
 //   variantId                    String?
 //   channelId                    String?
-//   brandPolicyVersion           Int?
 //   projectPolicyVersion         Int?
 //   channelPolicyVersion         Int?
 //   effectivePolicySnapshotJson  String?
@@ -361,7 +327,6 @@ model PublicationPolicyHistory {
 //   ImageRightsManifest
 //   RemotePublication
 //   ChannelDeliveryPolicy (test-scoped rows only)
-//   BrandPublicationPolicy (test-scoped rows only)
 //   ProjectPublicationPolicy (test-scoped rows only)
 //   PublicationPolicyHistory (test-scoped rows only)
 // Do not delete global PlatformCapability rows without testRunId.

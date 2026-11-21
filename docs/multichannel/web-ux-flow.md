@@ -77,10 +77,10 @@ ENABLE AUTO PUBLISH: <channelId>:<platform>
 
 ```text
 Режим проекта: AUTOMATIC
-Источник: PROJECT_OVERRIDE
+Источник: PROJECT_SETTING
 
 Проверка изображений: обязательна
-Источник: BRAND_DEFAULT
+Источник: PROJECT_SETTING
 
 HIGH_RISK: только вручную
 Источник: SYSTEM_RESTRICTION
@@ -90,7 +90,7 @@ VK: AUTOMATIC
 ОК: DISABLED
 ```
 
-Brand default не копируется в проект. Project override не меняется при изменении Brand default. Channel override не может ослабить system safety.
+System default не копируется в проект. Явные настройки проекта не меняются вместе с System default. Channel override не может ослабить system safety. Раздел бренда называется «Бренд проекта» или «Паспорт бренда»: это паспорт текущего проекта, а не отдельная глобальная сущность Brand.
 
 ## 4. Вкладка «Варианты» в статье
 

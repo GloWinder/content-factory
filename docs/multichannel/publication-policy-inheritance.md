@@ -10,12 +10,13 @@ Implementation: not started.
 
 ```text
 System default
-→ Brand default
 → Project override
 → Channel override
 ```
 
-Наиболее конкретная настройка имеет приоритет. Brand default не копируется физически в проекты. Проект без override наследует изменения бренда. Проект с override не меняется при изменении Brand default.
+Наиболее конкретная настройка имеет приоритет. System default не копируется физически в проекты. Проект без настройки наследует System default. Проект с настройкой не меняется при изменении System default.
+
+BrandProfile — паспорт бренда проекта (бизнес, аудитория, tone of voice, визуальный стиль, запрещённые темы, CTA); в Prisma `Project.brandProfile = BrandProfile?`, `BrandProfile.projectId @unique`, `BrandVersion[]` — история версий одного профиля. Publication policy к бренду не привязывается: Project = одна контентная рабочая область одного бренда, политика живёт в `ProjectPublicationPolicy`. Подписи интерфейса: «Бренд проекта» / «Паспорт бренда».
 
 ## 2. Режимы
 
@@ -28,51 +29,29 @@ System default
 
 ## 3. Модели политики
 
-### BrandPublicationPolicy
+### ProjectPublicationPolicy
 
-Привязка к существующему `BrandProfile`, без второй brand-модели.
+Общие настройки публикации проекта. Поля:
 
-Поля:
-
-- `id`, `brandProfileId`, `environment`;
+- `id`, `projectId`, `environment`;
 - `defaultMode`;
-- `allowedPlatformsJson`, `blockedPlatformsJson`;
-- `schedulingAllowed`, `autopublishAllowed`;
+- `autopublishAllowed`;
 - `requireHumanApproval`;
 - `requiredReviewProfile`;
 - `requireFactCheck`, `requireContentCritic`, `requireImageRights`;
 - `blockUnknownImageRights`, `blockHighRiskContent`;
 - `maxPublicationsPerDay`, `maxPublicationsPerChannelPerDay`;
 - `allowedTimeWindowsJson`, `minimumIntervalMinutes`;
-- `rollbackPolicy`;
 - `version`, `createdAt`, `updatedAt`, `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`.
 
-### 3.1 Владельцы policy (Decision #1)
+Nullable-поле = `INHERIT` от System default. Не добавлять отдельный boolean «наследовать» для каждого параметра, если уже есть nullable-поле.
 
-- `BrandPublicationPolicy` — изменяет ответственный за бренд;
+### 3.1 Владелец policy (Decision #1)
+
 - `ProjectPublicationPolicy` — изменяет администратор проекта;
-- полноценного RBAC сейчас нет: дополнительно сохраняются `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`, публикуются через AuditLog;
+- полноценного RBAC сейчас нет: сохраняются `updatedBy`, `approvedBy`, `approvalReason`, `confirmation`, `approvedAt`, публикуются через AuditLog;
 - в PRODUCTION включение AUTOMATIC всегда требует exact confirmation phrase + записи подтверждения;
 - платформенный RBAC — следующий этап.
-
-### ProjectPublicationPolicy
-
-Поля:
-
-- `id`, `projectId`, `environment`;
-- `inheritsBrandPolicy`;
-- `modeOverride`;
-- `allowedPlatformsOverrideJson`, `blockedPlatformsOverrideJson`;
-- `schedulingAllowedOverride`, `autopublishAllowedOverride`;
-- `requireHumanApprovalOverride`;
-- `requiredReviewProfileOverride`;
-- `requireFactCheckOverride`, `requireContentCriticOverride`, `requireImageRightsOverride`;
-- `blockUnknownImageRightsOverride`, `blockHighRiskContentOverride`;
-- `maxPublicationsPerDayOverride`, `maxPublicationsPerChannelPerDayOverride`;
-- `allowedTimeWindowsOverrideJson`, `minimumIntervalMinutesOverride`;
-- `version`, `createdAt`, `updatedAt`, `updatedBy`.
-
-Nullable override = `INHERIT`. Не добавлять отдельный boolean «наследовать» для каждого параметра, если уже есть nullable override.
 
 ### Channel overrides
 
@@ -104,7 +83,6 @@ Channel override не может:
 ```ts
 resolveEffectivePublicationPolicy({
   environment,
-  brandProfile,
   project,
   channel,
   platform,
@@ -119,7 +97,7 @@ resolveEffectivePublicationPolicy({
 
 - effective mode;
 - значения всех параметров;
-- источник каждого значения (`SYSTEM_DEFAULT`, `BRAND_DEFAULT`, `PROJECT_OVERRIDE`, `CHANNEL_OVERRIDE`, `ENVIRONMENT_RESTRICTION`, `SAFETY_RESTRICTION`);
+- источник каждого значения (`SYSTEM_DEFAULT`, `PROJECT_SETTING`, `CHANNEL_OVERRIDE`, `ENVIRONMENT_RESTRICTION`, `SAFETY_RESTRICTION`);
 - inheritance chain;
 - blocking rules;
 - reasons;
@@ -131,10 +109,10 @@ resolveEffectivePublicationPolicy({
 
 ```text
 publicationMode: AUTOMATIC
-source: PROJECT_OVERRIDE
+source: PROJECT_SETTING
 
 requireImageRights: true
-source: BRAND_DEFAULT
+source: PROJECT_SETTING
 
 realPublishingAllowed: false
 source: ENVIRONMENT_TEST_RESTRICTION
@@ -145,8 +123,7 @@ source: ENVIRONMENT_TEST_RESTRICTION
 ```text
 effectivePublicationPolicy =
   channel.policyOverride
-  ?? project.policyOverride
-  ?? brand.defaultPolicy
+  ?? project.policySetting
   ?? system.defaultPolicy
 ```
 
@@ -164,9 +141,7 @@ System default:
 - `blockHighRiskContent = true`;
 - internal limits (Decision #6): project 10 publications/day, channel 3/day, minimum interval 60 minutes.
 
-Brand default: `MANUAL`, наследует system safety restrictions (Decision #1).
-
-Project: `inheritsBrandPolicy = true`.
+Project: nullable-поля = `INHERIT` от System default.
 
 Channel: без override; override не может ослабить system safety.
 
@@ -210,7 +185,6 @@ TEST может моделировать AUTOMATIC только через Mock 
 
 ```text
 PUBLISH CHANNEL VARIANT: <variantId>:<platform>
-ENABLE BRAND AUTO PUBLISH: <brandId>:<environment>
 ENABLE PROJECT AUTO PUBLISH: <projectId>:<environment>
 ENABLE CHANNEL AUTO PUBLISH: <channelId>:<platform>:<environment>
 ```
@@ -252,7 +226,7 @@ Platform rate limits не выдумывать.
 - before/after;
 - effective diff;
 - actor;
-- brand/project/channel;
+- project/channel;
 - environment;
 - reason;
 - confirmation;
@@ -267,10 +241,10 @@ Rollback создаёт новую версию, не удаляет истор�
 
 ```text
 Режим проекта: AUTOMATIC
-Источник: PROJECT_OVERRIDE
+Источник: PROJECT_SETTING
 
 Проверка изображений: обязательна
-Источник: BRAND_DEFAULT
+Источник: PROJECT_SETTING
 
 HIGH_RISK: только вручную
 Источник: SYSTEM_RESTRICTION
@@ -280,18 +254,18 @@ VK: AUTOMATIC
 ОК: DISABLED
 ```
 
-Вкладки: Бренд, Проект, Каналы, Effective Policy, Расписание, Ограничения, История.
+Вкладки: Проект, Каналы, Effective Policy, Расписание, Ограничения, История. Паспорт бренда (BrandProfile) — отдельный раздел.
 
 ## 13. Инварианты
 
-- Brand default не копируется в проект.
-- Project override не меняется вместе с Brand default.
+- System default не копируется в проект.
+- Явные настройки проекта не меняются вместе с System default.
 - Channel override не может ослабить system safety.
 - TEST/STAGING не публикуют реально.
 - PRODUCTION: MANUAL по умолчанию; AUTOMATIC только после exact confirmation phrase + записи подтверждения (Decision #3).
 - PRODUCTION AUTOMATIC только после exact confirmation phrase + записи подтверждения (Decision #1).
 - HIGH_RISK не получает AUTOMATIC по default; HIGH_RISK не понижается автоматически (Decision #2).
-- Владельцы policy — бренд и проект (Decision #1).
+- Владелец policy — администратор проекта (Decision #1).
 - Внутренние лимиты — INTERNAL_POLICY: проект 10/день, канал 3/день, минимальный интервал 60 минут (Decision #6).
 - UNKNOWN image rights блокирует AUTOMATIC.
 - REJECTED image rights блокирует публикацию.

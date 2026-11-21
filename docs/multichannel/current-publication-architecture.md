@@ -22,7 +22,7 @@
 
 `BrandVersion` — версия бренд-снимка (`projectId`, `version`, `snapshot`, `markdown`, `actor`, `changeNote`). Версия фиксирует состояние бренда, но не содержит publication policy.
 
-В текущей модели нет `BrandPublicationPolicy`, `ProjectPublicationPolicy` и channel policy override. Их нельзя подменять настройками в `Setting` без явной модели и resolver.
+В текущей модели нет `ProjectPublicationPolicy` и channel policy override. Их нельзя подменять настройками в `Setting` без явной модели и resolver.
 
 ### Channel
 
@@ -242,7 +242,7 @@ Publication actions используют `expectedStatus`; role/model configurat
 | Компонент | Переиспользование |
 |---|---|
 | Project/environment | граница данных и политика TEST/STAGING/PRODUCTION |
-| BrandProfile/BrandVersion | существующий бренд-контур; к нему привязать BrandPublicationPolicy |
+| BrandProfile/BrandVersion | существующий бренд-контур (паспорт бренда проекта); publication policy не привязывается |
 | Channel | расширить platform/transport/policy, не создавать второй Channel |
 | Article | canonical content |
 | ArticleVersion | immutable source для adaptation |
@@ -261,8 +261,7 @@ Publication actions используют `expectedStatus`; role/model configurat
 
 ## 6. Что требует расширения
 
-1. `BrandPublicationPolicy`: brand default mode, platforms, approvals, rights, HIGH_RISK, rate limits.
-2. `ProjectPublicationPolicy`: nullable overrides + `inheritsBrandPolicy`.
+1. `ProjectPublicationPolicy`: общие настройки публикации проекта (mode, approvals, rights, HIGH_RISK, rate limits); nullable = INHERIT от System default.
 3. `Channel`: platform, transport, delivery mode overrides, autopublish policy, format set, environment policy, rate limits.
 4. `ChannelContentVariant`: адаптированный контент, contentRisk, version, fingerprint, status, approval, schedule, remote identity, failure.
 5. `DeliveryAdapter`: capabilities, draft/schedule/publish/status/update/unpublish, explicit unsupported operations.

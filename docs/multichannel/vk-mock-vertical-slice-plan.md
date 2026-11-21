@@ -29,8 +29,8 @@ ArticleVersion
 
 ### In scope
 
-- New tables: `ChannelContentVariant`, `PlatformCapability`, `ImageRightsManifest`, `RemotePublication`, `PublicationPolicyHistory`, `BrandPublicationPolicy`, `ProjectPublicationPolicy`, `ChannelDeliveryPolicy`;
-- Patches: `Publication`, `Channel`, `Job`, `ImageAsset`, `BrandProfile` relation;
+- New tables: `ChannelContentVariant`, `PlatformCapability`, `ImageRightsManifest`, `RemotePublication`, `PublicationPolicyHistory`, `ProjectPublicationPolicy`, `ChannelDeliveryPolicy`;
+- Patches: `Publication`, `Channel`, `Job`, `ImageAsset`;
 - VK seed rows: `PlatformCapability` (UNKNOWN, per rules);
 - Services: policy resolver, adaptation service, validation profiles, readiness service, VK MOCK adapter, EXPORT service, policy-history service;
 - Jobs: `CHANNEL_ADAPTATION`, `CHANNEL_PREVIEW`, `CHANNEL_DRAFT_CREATION`, `CHANNEL_PUBLISH`, `CHANNEL_STATUS_SYNC`;
@@ -52,24 +52,23 @@ Base: [`prisma-proposal.prisma`](prisma-proposal.prisma). New models are additiv
 
 ### 3.1 New models
 
-1. `BrandPublicationPolicy` — из [`prisma-proposal.prisma`](prisma-proposal.prisma), + `approvedBy`, `approvalReason`, `confirmation`, `approvedAt` (Decision #1).
-2. `ProjectPublicationPolicy` — из proposal.
-3. `ChannelDeliveryPolicy` — из proposal; VK slice: `allowedFormats = ["POST"]`, `allowedTransports = ["MOCK","EXPORT"]`, `deliveryMode` default `ASSISTED`, `requireHumanApproval` default `true` (Decision #3/4).
-4. `ChannelContentVariant` — из proposal; status lifecycle `NOT_ADAPTED → ADAPTING → DRAFT → AWAITING_REVIEW → APPROVED → SCHEDULED → PUBLISHING → PUBLISHED` (`FAILED`, `OUTDATED`, `UNPUBLISHED`).
-5. `PlatformCapability` — из proposal; VK rows: `kind = UNKNOWN`, `value = null`, `sourceUrl = null` (rules: no official source).
-6. `ImageRightsManifest` — из proposal.
-7. `RemotePublication` — из proposal (remoteId `vk_mock_...`).
-8. `PublicationPolicyHistory` — из proposal (scopeType SYSTEM | BRAND | PROJECT | CHANNEL, version, before/after/effectiveDiffJson/actor/reason/confirmation).
+1. `ProjectPublicationPolicy` — из [`prisma-proposal.prisma`](prisma-proposal.prisma); общие настройки проекта, nullable = INHERIT от System default, ownership-поля (Decision #1).
+2. `ChannelDeliveryPolicy` — из proposal; VK slice: `allowedFormats = ["POST"]`, `allowedTransports = ["MOCK","EXPORT"]`, `deliveryMode` default `ASSISTED`, `requireHumanApproval` default `true` (Decision #3/4).
+3. `ChannelContentVariant` — из proposal; status lifecycle `NOT_ADAPTED → ADAPTING → DRAFT → AWAITING_REVIEW → APPROVED → SCHEDULED → PUBLISHING → PUBLISHED` (`FAILED`, `OUTDATED`, `UNPUBLISHED`).
+4. `PlatformCapability` — из proposal; VK rows: `kind = UNKNOWN`, `value = null`, `sourceUrl = null` (rules: no official source).
+5. `ImageRightsManifest` — из proposal.
+6. `RemotePublication` — из proposal (remoteId `vk_mock_...`).
+7. `PublicationPolicyHistory` — из proposal (scopeType SYSTEM | PROJECT | CHANNEL, version, before/after/effectiveDiffJson/actor/reason/confirmation).
 
 ### 3.2 Patches to existing models
 
 - `Publication`: `channelId`, `channelContentVariantId`, `articleVersionId`, `platform`, `format`, `transport`, `deliveryAdapter`, `deliveryAdapterVersion`, `deliveryMode`, `idempotencyKey`, `failureCode`, `failureMessage`, `remotePublicationId`, indexes `[channelId, status]`, `[channelContentVariantId]`, `[projectId, idempotencyKey]`; keep `provider`, `externalId`, `externalUrl`, `remoteStatus`, `responseJson` (transitional).
 - `Channel`: `platformKey` (`VK`), relation `publicationPolicies ChannelDeliveryPolicy[]`; keep legacy fields.
-- `Job`: `variantId`, `channelId`, `brandPolicyVersion`, `projectPolicyVersion`, `channelPolicyVersion`, `effectivePolicySnapshotJson`, `deliverySnapshotJson`, `contentRisk`, `confirmationSnapshotJson`, `scheduleSnapshotJson`; indexes `[variantId]`, `[channelId, status]`.
+- `Job`: `variantId`, `channelId`, `projectPolicyVersion`, `channelPolicyVersion`, `effectivePolicySnapshotJson`, `deliverySnapshotJson`, `contentRisk`, `confirmationSnapshotJson`, `scheduleSnapshotJson`; indexes `[variantId]`, `[channelId, status]`.
 - `ImageAsset`: relation `rightsManifests ImageRightsManifest[]`.
-- `BrandProfile`: relation `publicationPolicies BrandPublicationPolicy[]`.
+- `BrandProfile`: без изменений — паспорт бренда проекта; publication policy не привязывается (живёт в `ProjectPublicationPolicy`).
 - `Project`: relation `publicationPolicy ProjectPublicationPolicy?`.
-- TestRun cleanup: deleteMany by `testRunId`: `ChannelContentVariant`, `ImageRightsManifest`, `RemotePublication`, `BrandPublicationPolicy` (test-scoped), `ProjectPublicationPolicy` (test-scoped), `PublicationPolicyHistory` (test-scoped). Global `PlatformCapability` (VK) not deleted without testRunId (per MC-32/SEC rule).
+- TestRun cleanup: deleteMany by `testRunId`: `ChannelContentVariant`, `ImageRightsManifest`, `RemotePublication`, `ProjectPublicationPolicy` (test-scoped), `PublicationPolicyHistory` (test-scoped). Global `PlatformCapability` (VK) not deleted without testRunId (per MC-32/SEC rule).
 
 ### 3.3 Migrations (2)
 
@@ -82,7 +81,7 @@ Naming: `prisma migrate dev` style — check existing `prisma/migrations` folder
 
 | File | Responsibility |
 |---|---|
-| `policy-resolver.ts` | `resolveEffectivePublicationPolicy()` — System → Brand → Project → Channel; sources; safety restrictions; VK slice defaults; internal limits (INTERNAL_POLICY). |
+| `policy-resolver.ts` | `resolveEffectivePublicationPolicy()` — System → Project → Channel; sources; safety restrictions; VK slice defaults; internal limits (INTERNAL_POLICY). |
 | `adaptation-service.ts` | `CHANNEL_CONTENT_ADAPTATION` (taskType, role `WRITER_MODEL`): builds variant `title/body/excerpt/cta/hashtagsJson/mediaManifestJson`, fact preservation, no fact additions; sets variant `AWAITING_REVIEW`. |
 | `validation-profile.ts` | LIGHT/STANDARD/STRICT checks: platform constraints (STRUCTURAL_VK_POST from PlatformCapability UNKNOWN — pass-through for structural), brand compliance, facts smoke, image rights, required fields. |
 | `readiness-service.ts` | Variant readiness checks (variant not OUTDATED, adaptation done, rights passed, preview generated, human approval per policy). |
@@ -104,7 +103,6 @@ Job snapshot (immutable after start):
 {
   "variantId": "…",
   "channelId": "…",
-  "brandPolicyVersion": 1,
   "projectPolicyVersion": 1,
   "channelPolicyVersion": 1,
   "effectivePolicySnapshot": { …resolveEffectivePublicationPolicy() result… },
@@ -175,7 +173,7 @@ vk-export-<yyyymmdd>-<slug>/
 New (slice-focused), plus MC-26..MC-33 extensions:
 
 - `tests/publication/vk-vertical-slice.test.ts` — VK channel→variant creation, readiness, effective policy sources, VK mode defaults (ASSISTED), internal limits (INTERNAL_POLICY).
-- `tests/publication/policy-resolver.test.ts` — brand → project → channel precedence, nullable overrides, VK slice defaults, HIGH_RISK (MC-35), safety restrictions.
+- `tests/publication/policy-resolver.test.ts` — system → project → channel precedence, nullable settings, VK slice defaults, HIGH_RISK (MC-35), safety restrictions.
 - `tests/publication/vk-mock-adapter.test.ts` — capabilities UNSUPPORTED_CAPABILITY, success/transient/permanent/rate_limit (MC-23), idempotency (MC-25), status sync (MC-22).
 - `tests/publication/vk-export.test.ts` — package files, rights manifest in metadata, safety label.
 - `tests/publication/test-run-cleanup.test.ts` — MC-32 extension (new tables cleanup, VK global capabilities remain).
@@ -187,7 +185,7 @@ New (slice-focused), plus MC-26..MC-33 extensions:
 
 ## 11. TestRun cleanup
 
-`cleanupTestRunData` — add deleteMany: `channelContentVariants`, `imageRightsManifests`, `remotePublications`, `brandPublicationPolicies` (testRunId non-null), `projectPublicationPolicies` (testRunId non-null), `publicationPolicyHistories` (testRunId non-null), `channelDeliveryPolicies` (testRunId non-null).
+`cleanupTestRunData` — add deleteMany: `channelContentVariants`, `imageRightsManifests`, `remotePublications`, `projectPublicationPolicies` (testRunId non-null), `publicationPolicyHistories` (testRunId non-null), `channelDeliveryPolicies` (testRunId non-null).
 
 ## 12. Rollback protocol (Decision #5)
 

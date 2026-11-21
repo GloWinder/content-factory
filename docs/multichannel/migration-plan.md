@@ -21,14 +21,14 @@ Production data changed: **no**.
 - подтвердить platform unknowns;
 - подтвердить UX и validation profiles;
 - не менять Prisma.
-- планируемый переход к общему Brand: `Brand` → `BrandVersion` → `BrandPublicationPolicy` → `Projects` (Decision #7); в текущей реализации — один BrandProfile на Project, общая Brand entity не создаётся.
+- текущая связь в `prisma/schema.prisma`: `Project.brandProfile = BrandProfile?`, `BrandProfile.projectId @unique`; `BrandVersion[]` — история версий одного профиля;
+- будущий migration path (только при подтверждённом сценарии «один бренд → несколько проектов»): `Brand` → `BrandVersion` → `BrandPublicationPolicy` → `Projects`; сейчас Project = одна рабочая область бренда, BrandProfile = паспорт бренда, общая Brand entity не создаётся, publication policy живёт в `ProjectPublicationPolicy`.
 
 ## 3. Phase 1 — Additive schema
 
 Добавить:
 
-- `BrandPublicationPolicy` (1:1 to existing BrandProfile per environment; добавить `approvedBy`, `approvalReason`, `confirmation`, `approvedAt` для владельца policy — Decision #1);
-- `ProjectPublicationPolicy`;
+- `ProjectPublicationPolicy` (общие настройки проекта; nullable = INHERIT от System default; ownership-поля `updatedBy/approvedBy/approvalReason/confirmation/approvedAt` — Decision #1);
 - `ChannelDeliveryPolicy` + Channel policy overrides;
 - `ChannelContentVariant` + `contentRisk`;
 - `PlatformCapability`;
@@ -76,12 +76,11 @@ Backfill не должен менять ArticleVersion и содержимое �
 ## 4.1 Phase 2.5 — Policy backfill
 
 1. Создать system default policy (in code/seeds, not per project copy).
-2. Для каждого существующего BrandProfile создать BrandPublicationPolicy с безопасными defaults.
-3. Для каждого Project создать ProjectPublicationPolicy с `inheritsBrandPolicy=true`; не копировать значения бренда.
-4. Для каждого Channel создать ChannelDeliveryPolicy/overrides только если есть явные настройки; иначе null/inherit.
-5. Записать PublicationPolicyHistory с источником и версией.
-6. Проверить resolver: project без override наследует brand default, project с override не меняется при изменении brand.
-7. Не включать AUTOMATIC.
+2. Для каждого Project создать ProjectPublicationPolicy: поля = null (INHERIT от System default); не копировать System default физически.
+3. Для каждого Channel создать ChannelDeliveryPolicy/overrides только если есть явные настройки; иначе null/inherit.
+4. Записать PublicationPolicyHistory с источником и версией.
+5. Проверить resolver: project без настроек наследует System default; project с настройкой не меняется при изменении System default.
+6. Не включать AUTOMATIC.
 
 ## 5. Phase 3 — Adapter abstraction
 
@@ -190,8 +189,8 @@ Feature flags не заменяют permissions/readiness.
 
 - WordPress existing publications сохранены;
 - backfill counts совпадают;
-- project без override наследует Brand default;
-- project с override не меняется при изменении Brand default;
+- project без настроек наследует System default;
+- project с настройкой не меняется при изменении System default;
 - channel override не ослабляет system safety;
 - variant links корректны;
 - remote snapshots созданы;
@@ -199,7 +198,7 @@ Feature flags не заменяют permissions/readiness.
 - STAGING не публикует реально;
 - PRODUCTION auto-publish off;
 - PRODUCTION AUTOMATIC — только после exact confirmation phrase + записи (Decision #1, #3);
-- brand/project policy ownership recorded (Decision #1);
+- project policy ownership recorded (Decision #1);
 - HIGH_RISK — AUTOMATIC запрещён изменениями migration (Decision #2);
 - internal limits enforced as INTERNAL_POLICY (Decision #6);
 - TestRun cleanup удаляет новые test rows;

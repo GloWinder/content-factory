@@ -207,23 +207,24 @@ notes
 
 ```text
 System default
-→ BrandPublicationPolicy (existing BrandProfile)
 → ProjectPublicationPolicy
 → Channel overrides
 ```
 
-- nullable override = `INHERIT`;
-- brand default не копируется в проект;
-- project override не меняется при изменении brand default;
+- nullable-поле = `INHERIT` от System default;
+- System default не копируется в проект;
+- явные настройки проекта не меняются при изменении System default;
 - channel override не может ослабить system safety;
 - resolver `resolveEffectivePublicationPolicy()` возвращает значение и источник каждого параметра;
 - effective mode: `DISABLED` / `MANUAL` / `ASSISTED` / `AUTOMATIC`;
 - policy version входит в Publication Job snapshot;
 - изменение policy не меняет уже запущенный Job.
 
+BrandProfile — паспорт бренда проекта; в Prisma `Project.brandProfile = BrandProfile?` и `BrandProfile.projectId @unique` (`prisma/schema.prisma`: `model Project`, `model BrandProfile`), то есть один проект имеет максимум один профиль. `BrandVersion[]` — история версий этого профиля, не набор брендов. Publication policy к бренду не привязывается. В интерфейсе допустимые подписи: «Бренд проекта» / «Паспорт бренда».
+
 Принятые решения (Decision #1):
 
-- владельцы policy: `BrandPublicationPolicy` — ответственный за бренд; `ProjectPublicationPolicy` — администратор проекта; RBAC сейчас через `updatedBy/approvedBy/approvalReason/confirmation/approvedAt` + AuditLog;
+- владелец policy — администратор проекта; RBAC сейчас через `updatedBy/approvedBy/approvalReason/confirmation/approvedAt` + AuditLog;
 - PRODUCTION AUTOMATIC требует exact confirmation phrase + записи подтверждения.
 
 Принятые решения (Decision #6):
@@ -377,7 +378,6 @@ PUBLISH CHANNEL VARIANT: <variantId>:<platform>
 Enable AUTOMATIC:
 
 ```text
-ENABLE BRAND AUTO PUBLISH: <brandId>:<environment>
 ENABLE PROJECT AUTO PUBLISH: <projectId>:<environment>
 ENABLE CHANNEL AUTO PUBLISH: <channelId>:<platform>:<environment>
 ```
@@ -406,7 +406,6 @@ Job snapshot:
 - DeliveryAdapter name/version;
 - Model Routing snapshot;
 - ImageRightsManifest ids/statuses;
-- BrandPublicationPolicy version;
 - ProjectPublicationPolicy version;
 - Channel policy version;
 - effective publication policy and source of each value;
@@ -424,7 +423,7 @@ Idempotency: `dedupeKey` = job type + variant + platform + transport + schedule/
 
 ## 15.2. Policy history и rollback
 
-Каждое изменение policy сохраняет before/after, effective diff, actor, brand/project/channel, environment, reason, confirmation, timestamp и version. Rollback создаёт новую версию, не удаляет историю, не меняет завершённые публикации и выполняющиеся Jobs. Отключение AUTOMATIC всегда доступно.
+Каждое изменение policy сохраняет before/after, effective diff, actor, project/channel, environment, reason, confirmation, timestamp и version. Rollback создаёт новую версию, не удаляет историю, не меняет завершённые публикации и выполняющиеся Jobs. Отключение AUTOMATIC всегда доступно.
 
 ## 16. Model Routing
 

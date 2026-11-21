@@ -28,7 +28,7 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 | Компонент | Решение |
 |---|---|
 | Project/environment | без изменений; TEST/STAGING/PRODUCTION policy |
-| BrandProfile/BrandVersion | существующий бренд-контур; к нему привязывается BrandPublicationPolicy |
+| BrandProfile/BrandVersion | `Project.brandProfile = BrandProfile?`, `BrandProfile.projectId @unique`; `BrandVersion[]` — история одного профиля; UI: «Бренд проекта» / «Паспорт бренда»; publication policy к бренду не привязывается |
 | Channel | расширяется platform/policy/transport/overrides |
 | Article | canonical content без platform-полей |
 | ArticleVersion | immutable source для adaptation |
@@ -47,7 +47,7 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 
 ## 3. Необходимые изменения
 
-1. Additive Prisma schema: BrandPublicationPolicy, ProjectPublicationPolicy, ChannelDeliveryPolicy/overrides, ChannelContentVariant, PlatformCapability, ImageRightsManifest, RemotePublication, PublicationPolicyHistory, Publication links, Job policy/delivery snapshot.
+1. Additive Prisma schema: ProjectPublicationPolicy, ChannelDeliveryPolicy/overrides, ChannelContentVariant, PlatformCapability, ImageRightsManifest, RemotePublication, PublicationPolicyHistory, Publication links, Job policy/delivery snapshot.
 2. DeliveryAdapter interface с explicit capabilities.
 3. WordPress adapter wrapper; mock adapters для VK/DZEN/OK.
 4. Adaptation taskType и Job `CHANNEL_ADAPTATION`.
@@ -60,7 +60,7 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 11. Per-channel delivery policy вместо глобального auto-publish.
 12. Environment policy: TEST MOCK (MANUAL default), STAGING MOCK/EXPORT (ASSISTED), PRODUCTION MANUAL (Decision #3).
 13. HIGH_RISK: AUTOMATIC запрещён, STRICT + fact-check + human approval, нельзя понизить автоматически (Decision #2).
-14. Publication policy ownership: brand vs project (Decision #1).
+14. Publication policy ownership: администратор проекта (Decision #1).
 15. Internal limits as INTERNAL_POLICY: project 10/day, channel 3/day, minimum interval 60 min (Decision #6).
 16. VK POST first vertical slice: VK transports MOCK/EXPORT, VK API deferred (Decision #4).
 
@@ -68,14 +68,13 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 
 ```text
 System default
-→ BrandPublicationPolicy (existing BrandProfile)
 → ProjectPublicationPolicy
 → Channel overrides
 ```
 
-- nullable override = INHERIT;
-- brand default не копируется в проект;
-- project override не меняется при изменении brand default;
+- nullable-поле = INHERIT от System default;
+- System default не копируется в проект;
+- явные настройки проекта не меняются при изменении System default;
 - channel override не может ослабить system safety;
 - `resolveEffectivePublicationPolicy()` возвращает значение, источник, inheritance chain, blocking rules и allowed actions;
 - effective mode: DISABLED / MANUAL / ASSISTED / AUTOMATIC;
@@ -90,8 +89,7 @@ System default
 |---|---|
 | ChannelContentVariant | platform/format adaptation |
 | ChannelDeliveryPolicy | per-channel transport/mode/autopublish |
-| BrandPublicationPolicy | brand-level publication defaults |
-| ProjectPublicationPolicy | project overrides / inheritance |
+| ProjectPublicationPolicy | project-level publication settings / inheritance from System default |
 | PublicationPolicyHistory | before/after/source/rollback history |
 | PlatformCapability | versioned limits/recommendations/unknown |
 | ImageRightsManifest | rights source of truth |
@@ -114,8 +112,8 @@ System default
 | Duplicate remote publish | idempotencyKey + RemotePublication unique |
 | Слишком широкий publisher | SYSTEM_SERVICE без browser/shell/CMS API |
 | Потеря фактов при адаптации | fact-check + validation profiles + STRICT |
-| Brand default скопирован в проект | inheritance by reference + nullable override |
-| Project override потерян при изменении бренда | explicit override precedence + tests |
+| System default скопирован в проект | inheritance by reference + nullable setting |
+| Project настройки потеряны при изменении System default | explicit setting precedence + tests |
 | Channel override ослабляет safety | system safety restrictions cannot be weakened |
 | Policy drift между Job и UI | effective policy snapshot + policy version в Job |
 
@@ -144,7 +142,7 @@ System default
 - mock adapters не делают network calls;
 - TestRun cleanup удаляет test rows;
 - platform capability без sourceUrl/verifiedAt не может быть HARD_LIMIT;
-- brand/project/channel overrides не могут ослабить system safety restrictions;
+- project/channel overrides не могут ослабить system safety restrictions;
 - DISABLED/MANUAL/ASSISTED/AUTOMATIC разрешаются только effective policy resolver;
 - policy snapshot фиксируется в Job до запуска.
 
@@ -176,22 +174,15 @@ System default
 ## 10. Вопросы, требующие решения пользователя
 
 1. Официальные источники platform limits: какие документы считать authority для WordPress/DZEN/VK/OK?
-2. VK: нужен ли API transport в первом implementation или достаточно EXPORT/MOCK?
-3. OK: есть ли подтверждённый official widget/API для MEDIATOPIC?
-4. DZEN: export-only или browser-assisted с human login?
-5. Какие каналы могут иметь AUTOMATIC publish после review?
-6. Кто утверждает variant: один reviewer или role-based approval?
-7. Нужен ли отдельный `RemotePublication` сразу или transitional externalId достаточно?
-8. Какие image licenses допустимы по умолчанию?
-9. Нужен ли `PLATFORM_TREND_RESEARCH` в следующем этапе или позже?
-10. Какой retention для remote responses и rights manifests?
-11. Нужны ли разные default policies для TEST/STAGING/PRODUCTION внутри одного бренда?
-12. Какие HIGH_RISK темы должны быть жёстко зафиксированы в system policy?
-13. Какие каналы могут первыми использовать AUTOMATIC в PRODUCTION после review?
-14. Какой минимальный interval междуVK-публикациями (VK rate limits ещё не подтверждены)?
-15. Retention для RemotePublication snapshots — принят.
-14. Должен ли rollback policy восстанавливать только policy или также расписание/каналы?
-15. Какие лимиты публикаций на день считать внутренней политикой, пока platform limits неизвестны?
+2. OK: есть ли подтверждённый official widget/API для MEDIATOPIC?
+3. DZEN: export-only или browser-assisted с human login?
+4. Какие каналы могут первыми использовать AUTOMATIC в PRODUCTION после review?
+5. Кто утверждает variant: один reviewer или role-based approval?
+6. Нужен ли отдельный `RemotePublication` сразу или transitional externalId достаточно?
+7. Какие image licenses допустимы по умолчанию?
+8. Нужен ли `PLATFORM_TREND_RESEARCH` в следующем этапе или позже?
+9. Какой retention для remote responses и rights manifests?
+10. Какой минимальный interval между VK-публикациями (VK rate limits ещё не подтверждены; старт — INTERNAL_POLICY 60 мин)?
 
 ## 11. Статус
 
