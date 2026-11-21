@@ -1,0 +1,195 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-11-22",
+  "task": "P0 finding validation (validation-only)",
+  "reviewBranch": "review/p0-finding-validation",
+  "baselineBranch": "main",
+  "baselineCommit": "985bb27810533123bb486630138d0ef116e63e2b",
+  "auditSource": {
+    "branch": "review/kimi-architecture-audit",
+    "commit": "8ddd9b2",
+    "findingsFile": "docs/reviews/kimi-findings.json",
+    "importedIntoThisBranch": false
+  },
+  "environment": {
+    "next": "16.4.6",
+    "frameworkBehaviorVerifiedFrom": "node_modules/next/dist (not from model memory)"
+  },
+  "verificationCommands": [
+    { "command": "npm run typecheck", "result": "pass", "detail": "tsc --noEmit, no errors" },
+    { "command": "npm run lint", "result": "pass", "detail": "eslint ., no findings" },
+    { "command": "npm test", "result": "pass", "detail": "vitest run: 32 files / 246 tests passed" },
+    { "command": "npm run build", "result": "pass", "detail": "next build (Turbopack): compiled successfully; Next.js 16.4.6; experiments: serverActions" }
+  ],
+  "notCoveredByVerification": "The four findings are security/architecture defects; the green test suite does not exercise them. Passing commands are recorded as facts only, not as proof of absence.",
+  "findings": [
+    {
+      "originalFindingId": "KA-001",
+      "originalTitle": "UI/server actions не имеют аутентификации и реального actor",
+      "originalSeverity": "CRITICAL",
+      "validationStatus": "CONFIRMED",
+      "severityAfterValidation": "CRITICAL",
+      "confidence": "HIGH",
+      "evidence": [
+        "src/lib/action-result.ts:42-81 — runAction(name, fn): только try/catch, logger и маппинг StaleStatusError/ZodError; проверки сессии/Bearer/лимита нет. Все Server Actions идут через него.",
+        "src/lib/project.ts:4,10-13,20-32 — ACTIVE_PROJECT_COOKIE 'cf_project'; getActiveProjectId/getDefaultProject берут проект из cookie, иначе первый проект (findFirst, :27); проверки владельца/прав нет.",
+        "src/lib/audit.ts:22 — recordAudit: actor = input.actor ?? 'local-user'; src/lib/audit.ts:46 — recordStatusChange: то же. Реальный actor никогда не подставляется.",
+        "src/actions/publications.ts:577,611 — в publish-пути actor/confirmedBy жёстко 'local-user'.",
+        "next.config.ts:1-12 — только reactStrictMode и experimental.serverActions.bodySizeLimit '2mb'; нет auth, нет serverActions.allowedOrigins.",
+        "package.json:7,9 — 'dev': 'next dev', 'start': 'next start' без -H/--hostname.",
+        "node_modules/next/dist/cli/next-dev.js:303-305 — комментарий: default host не задаётся, чтобы не ломать установки, слушающие другие интерфейсы.",
+        "node_modules/next/dist/server/lib/start-server.js:251 — server.listen(port, hostname): при hostname === undefined Node слушает все интерфейсы (0.0.0.0/::), т.е. LAN по умолчанию.",
+        "node_modules/next/dist/docs/01-app/02-guides/server-actions.md:78,82,87-89 — 'Treat every action as an untrusted entry point'; CSRF сравнивает Origin↔Host и ПРОПУСКАЕТ запрос без Origin с warning; framework-защита не заменяет app-level authenticate/authorize.",
+        "src/lib/api-auth.ts:7-34 — authorizeApiRequest (Bearer, timingSafeEqual) применяется к /api (напр. src/app/api/images/[id]/route.ts:35,58), но Server Actions его НЕ вызывают.",
+        "docs/architecture.md:313 — утверждение 'Локальный HTTP API, доступный только с localhost' кодом не обеспечивается (bind по умолчанию — все интерфейсы)."
+      ],
+      "affectedSymbols": [
+        "runAction (src/lib/action-result.ts)",
+        "getActiveProjectId, getDefaultProject, ACTIVE_PROJECT_COOKIE (src/lib/project.ts)",
+        "recordAudit, recordStatusChange (src/lib/audit.ts)",
+        "buildPublishConfirm flow: publishCmsPublicationAction, scheduleCmsPublicationAction, createCmsDraftAction (src/actions/publications.ts)",
+        "authorizeApiRequest (src/lib/api-auth.ts) — существует, но не применяется к actions",
+        "next.config.ts serverActions block"
+      ],
+      "currentExploitability": "HIGH в конфигурации по умолчанию: next dev/start слушают все интерфейсы (LAN-достижимость), проверки прав нет, журнал пишет 'local-user'; ограничивает только хостовый firewall. В строго loopback+firewall сценарии — LOW.",
+      "futureExploitability": "CRITICAL при tunnel/reverse-proxy/публикации наружу: полный неавторизованный контроль над mutations (контент, публикации, jobs, настройки моделей).",
+      "minimalBeforeMock": "Не выставлять наружу по умолчанию: bind на loopback (127.0.0.1) или строгий opt-in флаг для не-loopback. Требовать общий токен/сессию для всех мутирующих Server Actions по образцу authorizeApiRequest. Писать реальный actor вместо 'local-user'.",
+      "requiredBeforeRealPublish": "Единая локальная сессия/actor-модель с project-scoped авторизацией на границе actions/API; AuditLog пишет actor сессии; binding по умолчанию loopback либо явный документированный флаг; документация о доступе соответствует коду.",
+      "tests": [
+        "Мутация Server Action без токена/сессии отклоняется (в т.ч. при сетевом доступе).",
+        "Cookie cf_project не даёт доступ к чужому проекту.",
+        "AuditLog/StatusHistory содержат actor сессии, а не 'local-user'.",
+        "Наружу (не-loopback) по умолчанию сервер не слушает без явного разрешения."
+      ],
+      "blockers": [
+        "Продуктовое решение о модели доступа (одна локальная сессия vs loopback-only) не зафиксировано.",
+        "Изменение поведения требует явного решения владельца — в этой задаче код не менялся."
+      ]
+    },
+    {
+      "originalFindingId": "KA-002",
+      "originalTitle": "Импорт изображения fetch-ит произвольный URL без проверки адреса и размера потока",
+      "originalSeverity": "CRITICAL",
+      "validationStatus": "CONFIRMED",
+      "severityAfterValidation": "HIGH",
+      "confidence": "HIGH",
+      "severityRationale": "Код-дефект подтверждён полностью (нет allowlist/private-IP/redirect/timeout/magic-bytes). Понижено CRITICAL→HIGH, потому что единственная точка с пользовательским URL (api/images/[id]/route.ts:97) требует Bearer-токена — это не анонимный SSRF.",
+      "evidence": [
+        "src/app/api/images/[id]/route.ts:15-23 — bodySchema: sourceUrl/imageUrl валидируются только z.string().trim().url().",
+        "src/app/api/images/[id]/route.ts:93 — downloadUrl = parsed.data.imageUrl ?? parsed.data.sourceUrl.",
+        "src/app/api/images/[id]/route.ts:97 — await fetch(downloadUrl): нет allowlist хостов, нет блокировки loopback/private/link-local, нет политики редиректов, нет таймаута.",
+        "src/app/api/images/[id]/route.ts:99 — extension по заголовку content-type (без magic bytes).",
+        "src/app/api/images/[id]/route.ts:101-102 — Buffer.from(await response.arrayBuffer()) затем проверка > 15 МБ: лимит после полной буферизации (память/диск DoS).",
+        "src/app/api/images/[id]/route.ts:35,58 — authorizeApiRequest (Bearer) обязателен → не анонимно.",
+        "src/actions/images.ts:94 — fetch(`${settings.baseUrl}/images/generations`) без таймаута (baseUrl из настроек).",
+        "src/actions/images.ts:126 — fetch(first.url): first.url возвращает провайдер изображений, проверок адреса и таймаута нет; вызывается из Server Action.",
+        "Для контраста таймаут есть у CMS/моделей: src/lib/cms/wordpress.ts:62,65 (AbortSignal.timeout), src/lib/model-configuration.ts:165,179, src/lib/model-diagnostics.ts:102,110."
+      ],
+      "affectedSymbols": [
+        "POST handler (src/app/api/images/[id]/route.ts)",
+        "bodySchema (src/app/api/images/[id]/route.ts)",
+        "generateForImage (src/actions/images.ts)",
+        "WordpressCmsAdapter.request (src/lib/cms/wordpress.ts) — уже с таймаутом, как ориентир"
+      ],
+      "currentExploitability": "MEDIUM: нужен действующий Bearer-токен (или скомпрометированный/сговорившийся провайдер для images.ts:126); при наличии — доступ к loopback/metadata/внутренним сервисам и сохранение ответа как 'изображения'.",
+      "futureExploitability": "HIGH: мультиканальность добавляет новые download/import точки; без центрального safeFetch каждая станет отдельным SSRF.",
+      "minimalBeforeMock": "Центральный safeFetch для импорта: только http/https; блок loopback/private/link-local/multicast; перепроверка DNS и ре-валидация после каждого редиректа (redirect: 'manual'); AbortSignal.timeout; потоковый лимит размера ДО буферизации; проверка magic bytes; re-encode.",
+      "requiredBeforeRealPublish": "Единый безопасный downloader последовательно применён к CMS, провайдеру изображений и research; per-host allowlist для URL, возвращённых провайдером; карантин/миграция ранее сохранённых внешних URL.",
+      "tests": [
+        "Отклонение loopback и 169.254.169.254.",
+        "Отклонение редиректа на внутренний адрес (redirect: manual + ре-валидация).",
+        "Таймаут и лимит срабатывают до полной буферизации.",
+        "Подмена content-type не проходит (magic bytes).",
+        "URL от провайдера изображений проверяется тем же safeFetch."
+      ],
+      "blockers": [
+        "Не зафиксирована сетевая политика (dns-rebinding, allowlist, redirect policy).",
+        "В задаче ничего не реализовывалось; нужны отдельное решение и миграция старых URL."
+      ]
+    },
+    {
+      "originalFindingId": "KA-003",
+      "originalTitle": "Удалённый вызов публикации выполняется до атомарного захвата статуса и idempotency",
+      "originalSeverity": "HIGH",
+      "validationStatus": "CONFIRMED",
+      "severityAfterValidation": "HIGH",
+      "confidence": "HIGH",
+      "evidence": [
+        "src/actions/publications.ts:54 — stalePublicationStatus: проверка expectedStatus ВНЕ транзакции.",
+        "src/actions/publications.ts:519-664 — publishCmsPublicationAction: stale :535-536 → readiness :549-559 → pre-publish getStatus :561-580 → REMOTE :582 adapter.publish → транзакция :596-620 с updateMany({ where: { id, status: expectedStatus || status } }) и throw StaleStatusError при count===0 (:615-619).",
+        "src/actions/publications.ts:417 — scheduleCmsPublicationAction: REMOTE :455 adapter.schedule → транзакция :458-481 (тот же updateMany/StaleStatusError).",
+        "src/actions/publications.ts:188 — createCmsDraftAction: REMOTE :248 adapter.createDraft → транзакция :284; частичная идемпотентность через findBySlug :250-271 (при ошибке находит существующий черновик).",
+        "prisma/schema.prisma:1002-1035 — Publication: нет idempotencyKey, нет in-flight статуса.",
+        "src/lib/statuses.ts:221-251 — PUBLICATION_STATUSES/TRANSITIONS без publishing/scheduling; updateMany фильтрует по прежнему статусу.",
+        "prisma/schema.prisma:1064-1085,1095 — у Job есть attempts/maxAttempts/dedupeKey/lockedBy/lockedAt/heartbeatAt и @@unique([projectId, dedupeKey]), но publish/schedule их не используют (синхронные Server Actions)."
+      ],
+      "affectedSymbols": [
+        "publishCmsPublicationAction (src/actions/publications.ts)",
+        "scheduleCmsPublicationAction (src/actions/publications.ts)",
+        "createCmsDraftAction (src/actions/publications.ts)",
+        "stalePublicationStatus (src/actions/publications.ts)",
+        "canTransitionPublication, PUBLICATION_STATUSES (src/lib/statuses.ts)",
+        "Publication (prisma/schema.prisma)"
+      ],
+      "currentExploitability": "MEDIUM: нужны конкурентные вызовы; реалистично при двойном клике, ретрае, двух вкладках, авто-сценариях. В локальном однопользовательском режиме — реже.",
+      "futureExploitability": "HIGH: реальная доставка и многоканальность делают конкурентность нормой → дубли remote-вызовов и ложные StaleStatusError после факта.",
+      "minimalBeforeMock": "Атомарно захватывать намерение ДО remote-вызова: updateMany({ where: { id, status: expectedStatus } }, { status: 'publishing'|'scheduling' }) и при count===0 сразу вернуть stale, не вызывая адаптер. Добавить уникальный idempotencyKey/dedupe для publish/schedule/createDraft.",
+      "requiredBeforeRealPublish": "Операционная запись/lease с idempotencyKey и уникальным ограничением; remote-вызов только после успешного захвата; reconciliation при crash.",
+      "tests": [
+        "Promise.all двух publish-вызовов: один remote-вызов, один stale, один audit-след.",
+        "Двойной createCmsDraft не создаёт дубликат.",
+        "Двойной schedule: один remote-вызов.",
+        "Уникальность idempotencyKey (повтор = no-op)."
+      ],
+      "blockers": [
+        "Нужно схемное решение (in-flight статус и/или уникальный idempotencyKey, операционная запись).",
+        "Изменение схемы/миграции вне рамок этой задачи — не применялось."
+      ]
+    },
+    {
+      "originalFindingId": "KA-004",
+      "originalTitle": "Publish error marks failed без reconciliation remoteId/remoteStatus",
+      "originalSeverity": "HIGH",
+      "validationStatus": "CONFIRMED",
+      "severityAfterValidation": "HIGH",
+      "confidence": "HIGH",
+      "evidence": [
+        "src/actions/publications.ts:582-593 — при !published.ok сразу prisma.publication.update({ status: 'failed', ... }) и actionFail; getStatus/findBySlug в ветке ошибки нет, remoteStatus/remoteId не проверяются.",
+        "src/actions/publications.ts:561-580 — единственная reconciliation (adapter.getStatus → при 'publish' запись published) стоит ДО adapter.publish, т.е. срабатывает только при СЛЕДУЮЩЕЙ попытке.",
+        "src/lib/statuses.ts:262 — статус 'waiting-user' существует для Job, но publish-путь dead-letter/waiting-user элемент не создаёт.",
+        "src/actions/publications.ts:250-271 — в draft-пути есть findBySlug-компенсация; в publish — аналога нет."
+      ],
+      "affectedSymbols": [
+        "publishCmsPublicationAction (src/actions/publications.ts)",
+        "JOB_STATUSES waiting-user (src/lib/statuses.ts)"
+      ],
+      "currentExploitability": "MEDIUM: проявляется при таймауте/сетевой ошибке ПОСЛЕ успешного remote-вызова; ложный 'failed' при фактически опубликованной записи.",
+      "futureExploitability": "HIGH: реальные интеграции и webhooks увеличивают окно рассинхрона и риск неверного статуса/audit.",
+      "minimalBeforeMock": "На ошибке publish вызывать getStatus/findBySlug до записи статуса: при подтверждённом 'publish' писать published; при неизвестном состоянии — отдельный waiting-user/reconcile статус вместо 'failed'.",
+      "requiredBeforeRealPublish": "Recovery-протокол: reconcile → idempotent retry → Operator Inbox/dead-letter → ручной override с подтверждением; фиксировать reconcileReason.",
+      "tests": [
+        "Таймаут после remote success: локальный статус не 'failed' (published или waiting-user/reconcile).",
+        "Remote published + local failed: reconciler переводит в published.",
+        "Dead-letter item создаётся при неизвестном remote-состоянии.",
+        "Повторный retry не дублирует публикацию."
+      ],
+      "blockers": [
+        "Нужен recovery-протокол и (возможно) поля failStatusCode/reconcileReason — схемные изменения вне рамок задачи.",
+        "В задаче не проектировалось и не реализовывалось."
+      ],
+      "note": "Риск ДУБЛИРУЮЩЕЙ публикации частично смягчён pre-publish getStatus (:561-580), который идемпотентен для повторного publish по тому же externalId. Остаточный дефект: ложный 'failed', отсутствие автоматической сверки, пробел в audit trail."
+    }
+  ],
+  "summary": {
+    "total": 4,
+    "confirmed": 4,
+    "partiallyConfirmed": 0,
+    "notConfirmed": 0,
+    "notApplicableYet": 0,
+    "insufficientEvidence": 0,
+    "severityChanges": [
+      { "findingId": "KA-002", "from": "CRITICAL", "to": "HIGH", "reason": "Bearer-гейт: не анонимный SSRF" }
+    ]
+  },
+  "waitingFor": "P0_FINDING_VALIDATION_REVIEW"
+}
