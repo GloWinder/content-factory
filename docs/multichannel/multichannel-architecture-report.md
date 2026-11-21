@@ -28,7 +28,8 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 | Компонент | Решение |
 |---|---|
 | Project/environment | без изменений; TEST/STAGING/PRODUCTION policy |
-| Channel | расширяется platform/policy/transport |
+| BrandProfile/BrandVersion | существующий бренд-контур; к нему привязывается BrandPublicationPolicy |
+| Channel | расширяется platform/policy/transport/overrides |
 | Article | canonical content без platform-полей |
 | ArticleVersion | immutable source для adaptation |
 | Publication | центральный delivery lifecycle |
@@ -46,7 +47,7 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 
 ## 3. Необходимые изменения
 
-1. Additive Prisma schema: ChannelDeliveryPolicy, ChannelContentVariant, PlatformCapability, ImageRightsManifest, RemotePublication, Publication links, Job snapshot.
+1. Additive Prisma schema: BrandPublicationPolicy, ProjectPublicationPolicy, ChannelDeliveryPolicy/overrides, ChannelContentVariant, PlatformCapability, ImageRightsManifest, RemotePublication, PublicationPolicyHistory, Publication links, Job policy/delivery snapshot.
 2. DeliveryAdapter interface с explicit capabilities.
 3. WordPress adapter wrapper; mock adapters для VK/DZEN/OK.
 4. Adaptation taskType и Job `CHANNEL_ADAPTATION`.
@@ -59,12 +60,35 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 11. Per-channel delivery policy вместо глобального auto-publish.
 12. Environment policy: TEST MOCK, STAGING MOCK/EXPORT, PRODUCTION MANUAL.
 
+## 3.1. Policy inheritance и resolver
+
+```text
+System default
+→ BrandPublicationPolicy (existing BrandProfile)
+→ ProjectPublicationPolicy
+→ Channel overrides
+```
+
+- nullable override = INHERIT;
+- brand default не копируется в проект;
+- project override не меняется при изменении brand default;
+- channel override не может ослабить system safety;
+- `resolveEffectivePublicationPolicy()` возвращает значение, источник, inheritance chain, blocking rules и allowed actions;
+- effective mode: DISABLED / MANUAL / ASSISTED / AUTOMATIC;
+- policy version входит в Job snapshot;
+- изменение policy не меняет уже запущенный Job.
+
+Подробно: `publication-policy-inheritance.md`.
+
 ## 4. Новые сущности
 
 | Сущность | Роль |
 |---|---|
 | ChannelContentVariant | platform/format adaptation |
 | ChannelDeliveryPolicy | per-channel transport/mode/autopublish |
+| BrandPublicationPolicy | brand-level publication defaults |
+| ProjectPublicationPolicy | project overrides / inheritance |
+| PublicationPolicyHistory | before/after/source/rollback history |
 | PlatformCapability | versioned limits/recommendations/unknown |
 | ImageRightsManifest | rights source of truth |
 | RemotePublication | remote identity/status snapshot |
@@ -86,6 +110,10 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 | Duplicate remote publish | idempotencyKey + RemotePublication unique |
 | Слишком широкий publisher | SYSTEM_SERVICE без browser/shell/CMS API |
 | Потеря фактов при адаптации | fact-check + validation profiles + STRICT |
+| Brand default скопирован в проект | inheritance by reference + nullable override |
+| Project override потерян при изменении бренда | explicit override precedence + tests |
+| Channel override ослабляет safety | system safety restrictions cannot be weakened |
+| Policy drift между Job и UI | effective policy snapshot + policy version в Job |
 
 ## 6. Platform unknowns
 
@@ -113,7 +141,10 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 - все mutations — expectedStatus/version + AuditLog;
 - mock adapters не делают network calls;
 - TestRun cleanup удаляет test rows;
-- platform capability без sourceUrl/verifiedAt не может быть HARD_LIMIT.
+- platform capability без sourceUrl/verifiedAt не может быть HARD_LIMIT;
+- brand/project/channel overrides не могут ослабить system safety restrictions;
+- DISABLED/MANUAL/ASSISTED/AUTOMATIC разрешаются только effective policy resolver;
+- policy snapshot фиксируется в Job до запуска.
 
 ## 8. Этапы реализации
 
@@ -151,6 +182,11 @@ WordPress остаётся одним из DeliveryAdapter. `Publication` сох
 8. Какие image licenses допустимы по умолчанию?
 9. Нужен ли `PLATFORM_TREND_RESEARCH` в следующем этапе или позже?
 10. Какой retention для remote responses и rights manifests?
+11. Кто владелец BrandPublicationPolicy: владелец бренда или администратор проекта?
+12. Какие HIGH_RISK темы должны быть жёстко зафиксированы в system policy?
+13. Нужны ли разные default policies для TEST/STAGING/PRODUCTION внутри одного бренда?
+14. Должен ли rollback policy восстанавливать только policy или также расписание/каналы?
+15. Какие лимиты публикаций на день считать внутренней политикой, пока platform limits неизвестны?
 
 ## 11. Статус
 

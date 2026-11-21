@@ -26,13 +26,16 @@ Production data changed: **no**.
 
 Добавить:
 
-- `ChannelDeliveryPolicy`;
-- `ChannelContentVariant`;
+- `BrandPublicationPolicy` (1:1 to existing BrandProfile per environment);
+- `ProjectPublicationPolicy`;
+- `ChannelDeliveryPolicy` + Channel policy overrides;
+- `ChannelContentVariant` + `contentRisk`;
 - `PlatformCapability`;
 - `ImageRightsManifest`;
 - `RemotePublication`;
+- `PublicationPolicyHistory`;
 - поля Publication: `channelId`, `channelContentVariantId`, `articleVersionId`, `platform`, `format`, `transport`, `deliveryAdapter`, `deliveryAdapterVersion`, `deliveryMode`, `idempotencyKey`, `failureCode`, `failureMessage`, `remotePublicationId`;
-- `Job.deliverySnapshotJson`.
+- `Job` delivery/policy snapshot fields.
 
 Не удалять:
 
@@ -68,6 +71,16 @@ Dry-run:
 7. Повторить dry-run и сравнить counts.
 
 Backfill не должен менять ArticleVersion и содержимое статьи.
+
+## 4.1 Phase 2.5 — Policy backfill
+
+1. Создать system default policy (in code/seeds, not per project copy).
+2. Для каждого существующего BrandProfile создать BrandPublicationPolicy с безопасными defaults.
+3. Для каждого Project создать ProjectPublicationPolicy с `inheritsBrandPolicy=true`; не копировать значения бренда.
+4. Для каждого Channel создать ChannelDeliveryPolicy/overrides только если есть явные настройки; иначе null/inherit.
+5. Записать PublicationPolicyHistory с источником и версией.
+6. Проверить resolver: project без override наследует brand default, project с override не меняется при изменении brand.
+7. Не включать AUTOMATIC.
 
 ## 5. Phase 3 — Adapter abstraction
 
@@ -163,6 +176,9 @@ Feature flags не заменяют permissions/readiness.
 
 - WordPress existing publications сохранены;
 - backfill counts совпадают;
+- project без override наследует Brand default;
+- project с override не меняется при изменении Brand default;
+- channel override не ослабляет system safety;
 - variant links корректны;
 - remote snapshots созданы;
 - TEST mock не делает network;

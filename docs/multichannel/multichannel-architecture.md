@@ -43,7 +43,7 @@ ArticleVersion
 
 ### Роль
 
-Хранит адаптированный материал для одной площадки и одного формата. Не является новой статьёй и не заменяет ArticleVersion.
+Хранит адаптированный материал для одной площадки и одного формата. Не является новой статьёй и не заменяет ArticleVersion. Содержит `contentRisk` (`STANDARD`/`SENSITIVE`/`HIGH_RISK`) для effective policy resolver.
 
 ### Инварианты
 
@@ -191,7 +191,7 @@ notes
 - platform;
 - default format(s);
 - allowed transports;
-- delivery mode `MANUAL` / `ASSISTED` / `AUTOMATIC`;
+- delivery mode `DISABLED` / `MANUAL` / `ASSISTED` / `AUTOMATIC`;
 - `autopublishEnabled`;
 - schedule window;
 - retry/rate limit policy;
@@ -200,6 +200,28 @@ notes
 - version/testRunId.
 
 Политика не является глобальным toggle. `AUTOMATIC` в PRODUCTION выключен по умолчанию.
+
+## 6.1. Publication policy inheritance
+
+Политика публикации разрешается по цепочке:
+
+```text
+System default
+→ BrandPublicationPolicy (existing BrandProfile)
+→ ProjectPublicationPolicy
+→ Channel overrides
+```
+
+- nullable override = `INHERIT`;
+- brand default не копируется в проект;
+- project override не меняется при изменении brand default;
+- channel override не может ослабить system safety;
+- resolver `resolveEffectivePublicationPolicy()` возвращает значение и источник каждого параметра;
+- effective mode: `DISABLED` / `MANUAL` / `ASSISTED` / `AUTOMATIC`;
+- policy version входит в Publication Job snapshot;
+- изменение policy не меняет уже запущенный Job.
+
+Подробно: [`publication-policy-inheritance.md`](publication-policy-inheritance.md).
 
 ## 7. Publication и RemotePublication
 
@@ -212,7 +234,7 @@ notes
 - `articleVersionId`;
 - `platform`, `format`;
 - `transport`, `deliveryAdapter`, `deliveryAdapterVersion`;
-- `deliveryMode` (`MANUAL`/`ASSISTED`/`AUTOMATIC`);
+- `deliveryMode` (`DISABLED`/`MANUAL`/`ASSISTED`/`AUTOMATIC`);
 - `idempotencyKey`;
 - `failureCode`, `failureMessage`;
 - `attempt`, `maxAttempts`;
@@ -321,11 +343,11 @@ Pixel-perfect не обещается без официального preview.
 
 ## 13. Environments and publication modes
 
-| Environment | Allowed transports | Default mode |
+| Environment | Allowed transports | Allowed modes |
 |---|---|---|
-| TEST | MOCK | MANUAL/ASSISTED simulation |
-| STAGING | MOCK, EXPORT | MANUAL/ASSISTED |
-| PRODUCTION | real configured transport only | MANUAL; AUTOMATIC off |
+| TEST | MOCK | DISABLED/MANUAL/ASSISTED; AUTOMATIC только как mock simulation |
+| STAGING | MOCK, EXPORT | DISABLED/MANUAL/ASSISTED; real publish запрещён |
+| PRODUCTION | real configured transport only | MANUAL by default; AUTOMATIC after explicit enable |
 
 `AUTOMATIC` требует channel policy + readiness + rights + no blocking findings + budget + schedule + audit snapshot + confirmation policy.
 
@@ -337,13 +359,15 @@ Manual publish:
 PUBLISH CHANNEL VARIANT: <variantId>:<platform>
 ```
 
-PRODUCTION auto-publish enable:
+Enable AUTOMATIC:
 
 ```text
-ENABLE AUTO PUBLISH: <channelId>:<platform>
+ENABLE BRAND AUTO PUBLISH: <brandId>:<environment>
+ENABLE PROJECT AUTO PUBLISH: <projectId>:<environment>
+ENABLE CHANNEL AUTO PUBLISH: <channelId>:<platform>:<environment>
 ```
 
-Disable auto-publish logs only.
+Disable AUTOMATIC logs only, immediately blocks new publish Jobs, and pauses waiting Jobs where safe. A running Job is not unsafely interrupted.
 
 ## 15. Job types and snapshot
 
@@ -367,9 +391,25 @@ Job snapshot:
 - DeliveryAdapter name/version;
 - Model Routing snapshot;
 - ImageRightsManifest ids/statuses;
-- environment/testRunId.
+- BrandPublicationPolicy version;
+- ProjectPublicationPolicy version;
+- Channel policy version;
+- effective publication policy and source of each value;
+- readiness snapshot;
+- environment/testRunId;
+- confirmation and schedule intent.
+
+Изменение policy после старта Job не меняет уже сохранённый snapshot.
 
 Idempotency: `dedupeKey` = job type + variant + platform + transport + schedule/publish intent. Retry only for transient errors; permanent errors stop.
+
+## 15.1. Rate limits и schedule
+
+До создания publish Job проверяются project/channel daily limits, minimum interval, allowed time window, scheduledAt, transport capabilities, уже запланированные Jobs и idempotency key. При лимите Job не создаётся, а в Operator Inbox появляется причина и следующий допустимый момент, если он известен. Platform rate limits не выдумываются.
+
+## 15.2. Policy history и rollback
+
+Каждое изменение policy сохраняет before/after, effective diff, actor, brand/project/channel, environment, reason, confirmation, timestamp и version. Rollback создаёт новую версию, не удаляет историю, не меняет завершённые публикации и выполняющиеся Jobs. Отключение AUTOMATIC всегда доступно.
 
 ## 16. Model Routing
 

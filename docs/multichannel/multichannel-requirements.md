@@ -33,7 +33,7 @@ ArticleVersion
 
 Адаптированная версия материала для одной площадки и одного формата.
 
-Поля: `id`, `projectId`, `articleId`, `articleVersionId`, `channelId`, `platform`, `format`, `title`, `body`, `excerpt`, `cta`, `hashtagsJson`, `mediaManifestJson`, `inputFingerprint`, `adaptationVersion`, `status`, `approvedAt`, `approvedBy`, `scheduledAt`, `publishedAt`, `remoteId`, `remoteUrl`, `failureCode`, `failureMessage`, `testRunId`, `version`, timestamps.
+Поля: `id`, `projectId`, `articleId`, `articleVersionId`, `channelId`, `platform`, `format`, `contentRisk`, `title`, `body`, `excerpt`, `cta`, `hashtagsJson`, `mediaManifestJson`, `inputFingerprint`, `adaptationVersion`, `status`, `approvedAt`, `approvedBy`, `scheduledAt`, `publishedAt`, `remoteId`, `remoteUrl`, `failureCode`, `failureMessage`, `testRunId`, `version`, timestamps.
 
 Статусы: `NOT_ADAPTED`, `ADAPTING`, `DRAFT`, `AWAITING_REVIEW`, `APPROVED`, `SCHEDULED`, `PUBLISHING`, `PUBLISHED`, `FAILED`, `OUTDATED`, `UNPUBLISHED`.
 
@@ -137,7 +137,8 @@ CHANNEL_CONTENT_ADAPTATION
 - transport configured;
 - environment policy passed;
 - scheduled time valid;
-- variant is not OUTDATED.
+- variant is not OUTDATED;
+- отсутствуют блокирующие findings.
 
 При изменении ArticleVersion все связанные непубликованные варианты становятся `OUTDATED`; опубликованные не изменяются; создаётся Inbox item для повторной адаптации.
 
@@ -180,32 +181,108 @@ Preview явно показывает: это имитация, platform, format
 
 Не утверждать pixel-perfect без официального preview.
 
-## 13. Контуры публикации
+## 13. Режимы публикации
 
-Режимы: `MANUAL`, `ASSISTED`, `AUTOMATIC`.
+Поддержать:
+
+- `DISABLED` — адаптация и preview разрешены; удалённый draft/publish запрещены;
+- `MANUAL` — человек подтверждает конкретный ChannelContentVariant;
+- `ASSISTED` — система создаёт draft/export, финальную публикацию выполняет человек;
+- `AUTOMATIC` — публикация только после readiness и policy gates.
+
+Один глобальный переключатель «Автопубликация: да/нет» запрещён. Настройка живёт в иерархии brand → project → channel.
 
 По умолчанию:
 
-- TEST — только MOCK;
-- STAGING — MOCK или EXPORT;
-- PRODUCTION — MANUAL; AUTOMATIC выключен.
+- TEST — только MOCK; real publishing запрещён;
+- STAGING — максимум ASSISTED; MOCK/EXPORT; real publishing запрещён;
+- PRODUCTION — MANUAL; AUTOMATIC только после явного включения.
 
-Настройка отдельно по каждому Channel. Автопубликация требует:
+## 14. Иерархия политики
 
-- `channel.autopublishEnabled`;
-- `APPROVED` variant;
-- readiness passed;
-- transport configured;
-- rights passed;
-- no blocking findings;
-- budget passed;
-- schedule valid;
-- audit snapshot;
-- confirmation policy fulfilled.
+```text
+System default
+→ Brand default
+→ Project override
+→ Channel override
+```
 
-Один глобальный auto-publish toggle запрещён.
+Наиболее конкретная настройка имеет приоритет. Brand default не копируется физически в проекты; проект без override наследует изменения бренда. Проект с override не меняется при изменении Brand default. Системные safety restrictions нельзя ослабить настройками.
 
-## 14. Подтверждения
+Подробно: [`publication-policy-inheritance.md`](publication-policy-inheritance.md).
+
+## 15. BrandPublicationPolicy
+
+Привязать к существующему `BrandProfile`, не создавать второй brand-контур. Поля:
+
+`id`, `brandProfileId`, `environment`, `defaultMode`, `allowedPlatformsJson`, `blockedPlatformsJson`, `schedulingAllowed`, `autopublishAllowed`, `requireHumanApproval`, `requiredReviewProfile`, `requireFactCheck`, `requireContentCritic`, `requireImageRights`, `blockUnknownImageRights`, `blockHighRiskContent`, `maxPublicationsPerDay`, `maxPublicationsPerChannelPerDay`, `allowedTimeWindowsJson`, `minimumIntervalMinutes`, `rollbackPolicy`, `version`, timestamps, `updatedBy`.
+
+## 16. ProjectPublicationPolicy
+
+Поля:
+
+`id`, `projectId`, `environment`, `inheritsBrandPolicy`, `modeOverride`, `allowedPlatformsOverrideJson`, `blockedPlatformsOverrideJson`, `schedulingAllowedOverride`, `autopublishAllowedOverride`, `requireHumanApprovalOverride`, `requiredReviewProfileOverride`, `requireFactCheckOverride`, `requireContentCriticOverride`, `requireImageRightsOverride`, `blockUnknownImageRightsOverride`, `blockHighRiskContentOverride`, `maxPublicationsPerDayOverride`, `maxPublicationsPerChannelPerDayOverride`, `allowedTimeWindowsOverrideJson`, `minimumIntervalMinutesOverride`, `version`, timestamps, `updatedBy`.
+
+Nullable override = `INHERIT`. Не дублировать nullable override отдельным boolean-флагом для каждого значения.
+
+## 17. Channel policy override
+
+Для Channel:
+
+- `publicationModeOverride`;
+- `schedulingAllowedOverride`;
+- `autopublishAllowedOverride`;
+- `requireHumanApprovalOverride`;
+- `reviewProfileOverride`;
+- `requireFactCheckOverride`;
+- `requireContentCriticOverride`;
+- `requireImageRightsOverride`;
+- `maxPublicationsPerDayOverride`;
+- `allowedTimeWindowsOverrideJson`;
+- `minimumIntervalMinutesOverride`;
+- `policyVersion`.
+
+Channel override не может:
+
+- разрешить real publishing в TEST/STAGING;
+- обойти blocking findings;
+- обойти обязательные image rights;
+- включить неподдерживаемый transport;
+- отключить обязательное подтверждение для HIGH_RISK, если оно задано system policy.
+
+## 18. Effective Publication Policy Resolver
+
+Сервис `resolveEffectivePublicationPolicy()` получает environment, brandProfile, project, channel, platform, format, contentRisk, readiness, transport capabilities.
+
+Возвращает:
+
+- effective mode;
+- значение каждого параметра;
+- источник каждого значения;
+- inheritance chain;
+- blocking rules;
+- reasons;
+- required confirmations;
+- policy version;
+- draft/schedule/real-publish allowed.
+
+Пример:
+
+```text
+publicationMode: AUTOMATIC, source: PROJECT_OVERRIDE
+requireImageRights: true, source: BRAND_DEFAULT
+realPublishingAllowed: false, source: ENVIRONMENT_TEST_RESTRICTION
+```
+
+## 19. Контентный риск
+
+Уровни: `STANDARD`, `SENSITIVE`, `HIGH_RISK`.
+
+На этом этапе — ручное указание, deterministic project rules и будущая отдельная классификация. Автоматическую LLM-классификацию без тестов не добавлять.
+
+Для `HIGH_RISK` по умолчанию: AUTOMATIC запрещён, обязательны fact-check, STRICT review и human approval.
+
+## 20. Подтверждения
 
 Ручная публикация:
 
@@ -213,15 +290,17 @@ Preview явно показывает: это имитация, platform, format
 PUBLISH CHANNEL VARIANT: <variantId>:<platform>
 ```
 
-В PRODUCTION включение auto-publish:
+Включение AUTOMATIC:
 
 ```text
-ENABLE AUTO PUBLISH: <channelId>:<platform>
+ENABLE BRAND AUTO PUBLISH: <brandId>:<environment>
+ENABLE PROJECT AUTO PUBLISH: <projectId>:<environment>
+ENABLE CHANNEL AUTO PUBLISH: <channelId>:<platform>:<environment>
 ```
 
-Отключение auto-publish не требует опасного подтверждения, но журналируется.
+Отключение AUTOMATIC не требует опасной фразы, но журналируется, немедленно запрещает новые publish Jobs и переводит ожидающие Jobs в PAUSED, где безопасно. Выполняющийся Job не прерывается небезопасно.
 
-## 15. Jobs
+## 21. Jobs
 
 Новые job types:
 
@@ -233,9 +312,27 @@ ENABLE AUTO PUBLISH: <channelId>:<platform>
 - `CHANNEL_STATUS_SYNC`;
 - `CHANNEL_ANALYTICS_SYNC`.
 
-Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferenceProfile, PlatformCapabilities, DeliveryAdapter version, Model Routing, ImageRightsManifest, environment.
+Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferenceProfile, PlatformCapabilities, DeliveryAdapter version, Model Routing, ImageRightsManifest, BrandPublicationPolicy version, ProjectPublicationPolicy version, Channel policy version, effective publication policy, источник каждого policy value, readiness, environment, confirmation, schedule. Изменение policy не меняет уже запущенный Job.
 
-## 16. Preference Learning
+## 22. Rate limits и расписание
+
+До создания Publication Job проверить project/channel daily limits, minimum interval, allowed time window, scheduledAt, provider capabilities, уже запланированные Jobs и idempotency key.
+
+При лимите: не создавать Job, создать Operator Inbox item с причиной и следующим допустимым временем, если известно. Platform rate limits не выдумывать.
+
+## 23. История и rollback
+
+Каждое изменение publication policy сохраняет before/after, effective diff, actor, brand/project/channel, environment, reason, confirmation, timestamp и version.
+
+Rollback:
+
+- создаёт новую версию;
+- не удаляет историю;
+- не меняет завершённые публикации;
+- не меняет выполняющиеся Jobs задним числом;
+- отключение AUTOMATIC всегда остаётся доступным.
+
+## 24. Preference Learning
 
 Новая система не создаётся. Добавить HumanPreferenceEvent types:
 
@@ -251,7 +348,7 @@ Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferencePro
 
 Профиль может учитывать platform, format, audience, articleType, taskType. Новые предпочтения не применяются без существующего approval flow.
 
-## 17. AI detector
+## 25. AI detector
 
 Не добавлять AI detector как блокирующую проверку.
 
@@ -264,7 +361,7 @@ Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferencePro
 
 На этом этапе внешний detector не интегрируется.
 
-## 18. Темы и тренды площадок
+## 26. Темы и тренды площадок
 
 Следующий этап: `PLATFORM_TREND_RESEARCH`.
 
@@ -272,7 +369,7 @@ Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferencePro
 
 Недоступные API не имитируются. Сейчас — только архитектурное описание и task type proposal.
 
-## 19. Web UX
+## 27. Web UX
 
 Интерфейс должен предусматривать:
 
@@ -285,13 +382,15 @@ Job snapshot: ArticleVersion, ChannelContentVariant, BrandVersion, PreferencePro
 - scheduling;
 - ручной publish;
 - настройку auto-publish;
-- историю, ошибки, remote status.
+- историю, ошибки, remote status;
+- настройки «Публикация и автоматизация» с вкладками Бренд / Проект / Каналы / Effective Policy / Расписание / Ограничения / История;
+- показ источника каждого effective policy value.
 
 Основной сценарий новичка: создать проект → заполнить бренд → добавить канал → выбрать тему → запустить подготовку → проверить статью → выбрать площадку → получить вариант → проверить preview и изображения → подтвердить публикацию.
 
 Не добавлять «одну кнопку полного автомата» до architecture review.
 
-## 20. Mock adapters
+## 28. Mock adapters
 
 Mock design для WordPress, VK, Дзен, ОК. Mock должен:
 
@@ -303,30 +402,13 @@ Mock design для WordPress, VK, Дзен, ОК. Mock должен:
 - моделировать transient/permanent error и rate limit;
 - не выполнять network calls.
 
-## 21. Обязательные тесты
+## 29. Обязательные тесты
 
-- одна статья → несколько вариантов;
-- разные форматы одной площадки;
-- независимые статусы;
-- ArticleVersion change → OUTDATED;
-- rights UNKNOWN блокирует auto-publish;
-- attribution сохраняется;
-- TEST только MOCK;
-- STAGING не публикует реально;
-- PRODUCTION требует подтверждение;
-- auto-publish отдельно по каналу;
-- capability validation;
-- unsupported action запрещена;
-- mock remote status;
-- transient/permanent failure;
-- retry policy;
-- idempotency;
-- Job snapshot;
-- Preference events;
-- TestRun cleanup;
-- AuditLog.
+Test plan содержит **33 теста**: variants/format/statuses, OUTDATED, policy inheritance brand → project → channel, override precedence, environment restrictions, PRODUCTION confirmation, human approval, image rights, HIGH_RISK, rate limits/time windows/minimum interval, adapter capabilities, mock status sync, transient/permanent errors, retry/idempotency, Job snapshot, policy immutability for running Job, disable AUTOMATIC, policy history source, rollback, Preference events, TestRun cleanup, AuditLog.
 
-## 22. Вне scope первого этапа
+Полный список: [`test-plan.md`](test-plan.md).
+
+## 30. Вне scope первого этапа
 
 - реальные VK/OK API;
 - браузерная авторизация Дзена;
@@ -338,7 +420,7 @@ Mock design для WordPress, VK, Дзен, ОК. Mock должен:
 - реальные публикации;
 - новые image providers.
 
-## 23. Критерий готовности архитектуры
+## 31. Критерий готовности архитектуры
 
 - один publication contour;
 - явные adapter capabilities и platform unknowns;

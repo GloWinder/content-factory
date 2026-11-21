@@ -16,6 +16,14 @@
 
 Мультиканальные сущности должны оставаться project-scoped.
 
+### BrandProfile и BrandVersion
+
+`BrandProfile` — project-scoped бренд-профиль (`projectId @unique`): бизнес, аудитория, tone of voice, CMS, частота публикаций, approval workflow, restricted topics.
+
+`BrandVersion` — версия бренд-снимка (`projectId`, `version`, `snapshot`, `markdown`, `actor`, `changeNote`). Версия фиксирует состояние бренда, но не содержит publication policy.
+
+В текущей модели нет `BrandPublicationPolicy`, `ProjectPublicationPolicy` и channel policy override. Их нельзя подменять настройками в `Setting` без явной модели и resolver.
+
 ### Channel
 
 `Channel` уже существует, но фактически не участвует в публикации:
@@ -234,6 +242,7 @@ Publication actions используют `expectedStatus`; role/model configurat
 | Компонент | Переиспользование |
 |---|---|
 | Project/environment | граница данных и политика TEST/STAGING/PRODUCTION |
+| BrandProfile/BrandVersion | существующий бренд-контур; к нему привязать BrandPublicationPolicy |
 | Channel | расширить platform/transport/policy, не создавать второй Channel |
 | Article | canonical content |
 | ArticleVersion | immutable source для adaptation |
@@ -252,18 +261,21 @@ Publication actions используют `expectedStatus`; role/model configurat
 
 ## 6. Что требует расширения
 
-1. `Channel`: platform, transport, delivery mode, autopublish policy, format set, environment policy.
-2. `ChannelContentVariant`: адаптированный контент, version, fingerprint, status, approval, schedule, remote identity, failure.
-3. `DeliveryAdapter`: capabilities, draft/schedule/publish/status/update/unpublish, explicit unsupported operations.
-4. `PlatformCapabilities`: versioned limits/recommendations/policy/unknown.
-5. `ImageRightsManifest`: rights source of truth.
-6. `Publication`: link to variant/channel/articleVersion, delivery mode/transport/adapter version, idempotency key.
-7. `RemotePublication`: remote identity snapshot, separated from local Publication lifecycle.
-8. `Job`: channel delivery snapshot and new job types.
-9. Readiness: Channel Variant Readiness and validation profiles.
-10. UI: channels, variants, preview, rights review, scheduling, publish, auto-publish, history.
-11. Preference event types and platform/format scope.
-12. TestRun cleanup for new tables.
+1. `BrandPublicationPolicy`: brand default mode, platforms, approvals, rights, HIGH_RISK, rate limits.
+2. `ProjectPublicationPolicy`: nullable overrides + `inheritsBrandPolicy`.
+3. `Channel`: platform, transport, delivery mode overrides, autopublish policy, format set, environment policy, rate limits.
+4. `ChannelContentVariant`: адаптированный контент, contentRisk, version, fingerprint, status, approval, schedule, remote identity, failure.
+5. `DeliveryAdapter`: capabilities, draft/schedule/publish/status/update/unpublish, explicit unsupported operations.
+6. `PlatformCapabilities`: versioned limits/recommendations/policy/unknown.
+7. `ImageRightsManifest`: rights source of truth.
+8. `Publication`: link to variant/channel/articleVersion, delivery mode/transport/adapter version, idempotency key.
+9. `RemotePublication`: remote identity snapshot, separated from local Publication lifecycle.
+10. `PublicationPolicyHistory`: before/after/source/rollback.
+11. `Job`: channel delivery and policy snapshot, new job types.
+12. Readiness: Channel Variant Readiness and validation profiles.
+13. UI: channels, variants, preview, rights review, scheduling, publish, auto-publish, effective policy, history.
+14. Preference event types and platform/format scope.
+15. TestRun cleanup for new tables.
 
 ## 7. Какие дубли нельзя создавать
 
@@ -279,6 +291,29 @@ Publication actions используют `expectedStatus`; role/model configurat
 - Нельзя делать `ArticleVersion` mutable под площадку.
 - Нельзя смешивать canonical Article content и platform variant в одном поле.
 
-## 8. Вывод
+## 8. Что уже защищено тестами
+
+| Защита | Где |
+|---|---|
+| Article status transitions | `tests/statuses.test.ts` |
+| Publication transition guard (`draft → pending_confirmation → ready_to_publish`, без прыжка в published) | `tests/statuses.test.ts` |
+| Job transition guard | `tests/statuses.test.ts` |
+| Article readiness (brief, SEO, images, Critic, TEST productionReady) | `tests/readiness.test.ts`, `tests/content-critic.test.ts` |
+| Publication readiness (draft/preview/production/testRun) | `tests/readiness.test.ts` |
+| Image production readiness (stock license, screenshot source, test placeholder) | `tests/readiness.test.ts` |
+| WordPress publish/update confirmation phrase | `tests/cms.test.ts` |
+| WordPress draft/publish/status adapter behavior | `tests/cms.test.ts` |
+| CMS secret not echoed in error | `tests/cms.test.ts` |
+| Job dedupe key for CMS | `tests/jobs.test.ts` |
+| Publication input/confirmation schema | `tests/validation.test.ts` |
+| Preference PRODUCTION approval confirmation | `tests/preference-learning.integration.test.ts` |
+| Model routing PRODUCTION confirmation | `tests/model-routing.test.ts` |
+| SYSTEM_SERVICE publisher without model | `tests/local-stabilization.test.ts`, `tests/model-routing.test.ts` |
+| TestRun cleanup removes test data | `tests/preference-learning.integration.test.ts`, `tests/token-efficiency.integration.test.ts` |
+| AuditLog does not contain full prompt | `tests/token-efficiency.integration.test.ts` |
+
+Эти тесты являются regression baseline: мультиканальные изменения не должны ослаблять существующие publication guards.
+
+## 9. Вывод
 
 Текущий WordPress-контур уже содержит правильные строительные блоки: Publication lifecycle, readiness, Job, AuditLog, TestRun, expectedStatus/version, Model Routing, Preference Learning и Token Efficiency. Мультиканальность должна быть расширением этих сущностей, а не вторым publication-контуром.

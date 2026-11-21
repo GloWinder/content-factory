@@ -4,6 +4,72 @@
 // Existing models Project, Channel, Article, ArticleVersion, Publication,
 // ImageAsset, Job, TestRun are omitted except for proposed patch comments.
 
+model BrandPublicationPolicy {
+  id                              String   @id @default(cuid())
+  brandProfileId                  String
+  environment                     String   @default("TEST")
+  defaultMode                     String   @default("MANUAL")
+  allowedPlatformsJson            String   @default("[]")
+  blockedPlatformsJson            String   @default("[]")
+  schedulingAllowed               Boolean  @default(true)
+  autopublishAllowed              Boolean  @default(false)
+  requireHumanApproval            Boolean  @default(true)
+  requiredReviewProfile           String   @default("STANDARD")
+  requireFactCheck                Boolean  @default(true)
+  requireContentCritic            Boolean  @default(true)
+  requireImageRights              Boolean  @default(true)
+  blockUnknownImageRights         Boolean  @default(true)
+  blockHighRiskContent            Boolean  @default(true)
+  maxPublicationsPerDay           Int?
+  maxPublicationsPerChannelPerDay Int?
+  allowedTimeWindowsJson          String?
+  minimumIntervalMinutes          Int?
+  rollbackPolicy                  String?
+  version                         Int      @default(1)
+  testRunId                       String?
+  createdBy                       String   @default("local-user")
+  updatedBy                       String   @default("local-user")
+  createdAt                       DateTime @default(now())
+  updatedAt                       DateTime @updatedAt
+
+  @@unique([brandProfileId, environment])
+  @@index([environment, defaultMode])
+  @@index([testRunId])
+}
+
+model ProjectPublicationPolicy {
+  id                                    String   @id @default(cuid())
+  projectId                             String
+  environment                           String   @default("TEST")
+  inheritsBrandPolicy                   Boolean  @default(true)
+  modeOverride                          String?
+  allowedPlatformsOverrideJson          String?
+  blockedPlatformsOverrideJson          String?
+  schedulingAllowedOverride             Boolean?
+  autopublishAllowedOverride            Boolean?
+  requireHumanApprovalOverride          Boolean?
+  requiredReviewProfileOverride         String?
+  requireFactCheckOverride              Boolean?
+  requireContentCriticOverride          Boolean?
+  requireImageRightsOverride            Boolean?
+  blockUnknownImageRightsOverride       Boolean?
+  blockHighRiskContentOverride          Boolean?
+  maxPublicationsPerDayOverride         Int?
+  maxPublicationsPerChannelPerDayOverride Int?
+  allowedTimeWindowsOverrideJson        String?
+  minimumIntervalMinutesOverride        Int?
+  version                               Int      @default(1)
+  testRunId                             String?
+  createdBy                             String   @default("local-user")
+  updatedBy                             String   @default("local-user")
+  createdAt                             DateTime @default(now())
+  updatedAt                             DateTime @updatedAt
+
+  @@unique([projectId, environment])
+  @@index([environment, modeOverride])
+  @@index([testRunId])
+}
+
 model ChannelDeliveryPolicy {
   id                    String   @id @default(cuid())
   projectId             String
@@ -12,13 +78,25 @@ model ChannelDeliveryPolicy {
   platform              String
   allowedFormats        String   @default("[]")
   allowedTransports     String   @default("[]")
-  deliveryMode          String   @default("MANUAL") // MANUAL | ASSISTED | AUTOMATIC
+  deliveryMode          String   @default("MANUAL") // DISABLED | MANUAL | ASSISTED | AUTOMATIC
   autopublishEnabled    Boolean  @default(false)
+  schedulingAllowed     Boolean  @default(true)
+  requireHumanApproval  Boolean  @default(true)
   requiredProfile       String   @default("STANDARD") // LIGHT | STANDARD | STRICT
+  requireFactCheck      Boolean  @default(true)
+  requireContentCritic  Boolean  @default(true)
+  requireImageRights    Boolean  @default(true)
+  blockUnknownImageRights Boolean @default(true)
+  blockHighRiskContent  Boolean  @default(true)
+  maxPublicationsPerDay Int?
+  maxPublicationsPerChannelPerDay Int?
+  allowedTimeWindowsJson String?
+  minimumIntervalMinutes Int?
   scheduleWindowJson    String?
   retryPolicyJson       String?
   confirmationPolicyJson String?
   settingsJson          String?
+  policyVersion         Int      @default(1)
   status                String   @default("ACTIVE")
   version               Int      @default(1)
   testRunId             String?
@@ -40,6 +118,7 @@ model ChannelContentVariant {
   channelId           String
   platform            String // WORDPRESS | DZEN | VK | OK
   format              String // ARTICLE | POST | LINK_POST | MEDIATOPIC
+  contentRisk         String    @default("STANDARD") // STANDARD | SENSITIVE | HIGH_RISK
   title               String
   body                String    @default("")
   excerpt             String?
@@ -156,6 +235,40 @@ model RemotePublication {
   @@index([testRunId])
 }
 
+model PublicationPolicyHistory {
+  id              String   @id @default(cuid())
+  projectId       String
+  environment     String
+  scopeType       String // SYSTEM | BRAND | PROJECT | CHANNEL
+  scopeId         String?
+  beforeJson      String?
+  afterJson       String?
+  effectiveDiffJson String?
+  actor           String   @default("local-user")
+  reason          String?
+  confirmation    String?
+  version         Int
+  testRunId       String?
+  createdAt       DateTime @default(now())
+
+  @@index([projectId, environment, createdAt])
+  @@index([scopeType, scopeId])
+  @@index([testRunId])
+}
+
+// ---------------------------------------------------------------------------
+// PATCH: existing BrandProfile
+// Add relation:
+//   publicationPolicies BrandPublicationPolicy[]
+// Keep BrandProfile as the single brand model; do not create a second Brand.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Project
+// Add relation:
+//   publicationPolicy ProjectPublicationPolicy?
+// ---------------------------------------------------------------------------
+
 // ---------------------------------------------------------------------------
 // PATCH: existing Publication
 // Add:
@@ -187,9 +300,20 @@ model RemotePublication {
 // ---------------------------------------------------------------------------
 // PATCH: existing Channel
 // Add:
-//   platformKey           String?
-//   defaultFormatsJson    String @default("[]")
-//   status                String @default("planned") // already exists
+//   platformKey                    String?
+//   defaultFormatsJson             String @default("[]")
+//   publicationModeOverride        String?
+//   schedulingAllowedOverride      Boolean?
+//   autopublishAllowedOverride     Boolean?
+//   requireHumanApprovalOverride   Boolean?
+//   reviewProfileOverride          String?
+//   requireFactCheckOverride       Boolean?
+//   requireContentCriticOverride   Boolean?
+//   requireImageRightsOverride     Boolean?
+//   maxPublicationsPerDayOverride  Int?
+//   allowedTimeWindowsOverrideJson String?
+//   minimumIntervalMinutesOverride Int?
+//   policyVersion                  Int @default(1)
 // Relations:
 //   deliveryPolicies      ChannelDeliveryPolicy[]
 //   variants              ChannelContentVariant[]
@@ -209,9 +333,16 @@ model RemotePublication {
 // ---------------------------------------------------------------------------
 // PATCH: existing Job
 // Add:
-//   deliverySnapshotJson String?
-//   variantId            String?
-//   channelId            String?
+//   deliverySnapshotJson         String?
+//   variantId                    String?
+//   channelId                    String?
+//   brandPolicyVersion           Int?
+//   projectPolicyVersion         Int?
+//   channelPolicyVersion         Int?
+//   effectivePolicySnapshotJson  String?
+//   contentRisk                  String?
+//   confirmationSnapshotJson     String?
+//   scheduleSnapshotJson         String?
 // Indexes:
 //   @@index([variantId])
 //   @@index([channelId, status])
@@ -224,5 +355,8 @@ model RemotePublication {
 //   ImageRightsManifest
 //   RemotePublication
 //   ChannelDeliveryPolicy (test-scoped rows only)
+//   BrandPublicationPolicy (test-scoped rows only)
+//   ProjectPublicationPolicy (test-scoped rows only)
+//   PublicationPolicyHistory (test-scoped rows only)
 // Do not delete global PlatformCapability rows without testRunId.
 // ---------------------------------------------------------------------------

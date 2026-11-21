@@ -50,7 +50,7 @@
 1. **Канал** — name, platform, URL, audience, status.
 2. **Форматы** — ARTICLE/POST/MEDIATOPIC, capability-gated.
 3. **Transport** — API/EXPORT/BROWSER_ASSISTED/MOCK.
-4. **Политика** — MANUAL/ASSISTED/AUTOMATIC, autopublish, schedule window.
+4. **Политика** — DISABLED/MANUAL/ASSISTED/AUTOMATIC, autopublish, schedule window.
 5. **Environment** — TEST/STAGING/PRODUCTION.
 6. **Ограничения** — PlatformCapabilities с kind/source/verifiedAt/unknown.
 7. **История** — AuditLog и remote status.
@@ -60,6 +60,37 @@
 ```text
 ENABLE AUTO PUBLISH: <channelId>:<platform>
 ```
+
+## 3.1 Настройки → Публикация и автоматизация
+
+Вкладки:
+
+1. **Бренд** — default policy, environment, allowed platforms, scheduling, autopublish, approval, review profile, rights, HIGH_RISK, rate limits, history.
+2. **Проект** — «Наследовать политику бренда», effective values, источник каждого значения, override, diff от бренда.
+3. **Каналы** — platform/transport/effective mode/source/overrides/readiness requirements/scheduling/rate limits/last publication/last error.
+4. **Effective Policy** — итоговая цепочка и blocked rules.
+5. **Расписание** — time windows, minimum interval, daily limits.
+6. **Ограничения** — system safety restrictions, platform unknowns.
+7. **История** — before/after, actor, reason, confirmation, rollback.
+
+Главный экран показывает:
+
+```text
+Режим проекта: AUTOMATIC
+Источник: PROJECT_OVERRIDE
+
+Проверка изображений: обязательна
+Источник: BRAND_DEFAULT
+
+HIGH_RISK: только вручную
+Источник: SYSTEM_RESTRICTION
+
+VK: AUTOMATIC
+Дзен: ASSISTED
+ОК: DISABLED
+```
+
+Brand default не копируется в проект. Project override не меняется при изменении Brand default. Channel override не может ослабить system safety.
 
 ## 4. Вкладка «Варианты» в статье
 
@@ -170,11 +201,19 @@ Manual publish confirmation:
 PUBLISH CHANNEL VARIANT: <variantId>:<platform>
 ```
 
-Auto-publish:
+AUTOMATIC enable:
 
-- отдельный toggle на Channel;
+```text
+ENABLE BRAND AUTO PUBLISH: <brandId>:<environment>
+ENABLE PROJECT AUTO PUBLISH: <projectId>:<environment>
+ENABLE CHANNEL AUTO PUBLISH: <channelId>:<platform>:<environment>
+```
+
+AUTOMATIC:
+
+- отдельный policy на Brand/Project/Channel;
 - PRODUCTION confirmation;
-- выключение журналируется;
+- выключение журналируется и блокирует новые publish Jobs;
 - глобального toggle нет.
 
 ## 9. История и ошибки
@@ -194,14 +233,19 @@ Auto-publish:
 
 1. Создать проект.
 2. Заполнить бренд.
-3. Добавить канал.
-4. Выбрать тему.
-5. Запустить подготовку материала.
-6. Проверить статью.
-7. Выбрать площадку.
-8. Получить адаптированный вариант.
-9. Проверить preview и изображения.
-10. Подтвердить публикацию.
+3. Добавить один или несколько каналов.
+4. Настроить политику публикации бренда.
+5. При необходимости переопределить её в проекте.
+6. При необходимости переопределить её в канале.
+7. Выбрать тему.
+8. Подготовить основную статью.
+9. Выбрать целевые площадки.
+10. Создать адаптированные варианты.
+11. Проверить preview.
+12. Выбрать изображения.
+13. Проверить права.
+14. Подтвердить или запланировать публикацию.
+15. Отслеживать независимый статус каждой площадки.
 
 ## 11. Чего не делать
 

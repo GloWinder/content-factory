@@ -58,6 +58,8 @@ Verification: official limits are **not** confirmed in this phase.
 
 Для неизвестных числовых лимитов использовать `value = null`, `kind = UNKNOWN`.
 
+Обязательное ограничение площадки (`HARD_LIMIT`) и рекомендуемая длина/структура (`RECOMMENDED_RANGE`) — **отдельные записи**. Нельзя хранить рекомендацию как hard limit и нельзя выводить рекомендацию из обязательного ограничения без источника.
+
 ## 4. Platform / format / transport matrix
 
 | Platform | Format | API | BROWSER_ASSISTED | EXPORT | MOCK | Статус |
