@@ -1,0 +1,333 @@
+// PROPOSAL ONLY — NOT APPLIED
+// Multichannel publishing schema proposal.
+// Do not run `prisma migrate` against this file.
+// Existing models Project, Channel, Article, ArticleVersion, Publication,
+// ImageAsset, Job, TestRun are omitted except for proposed patch comments.
+
+model ProjectPublicationPolicy {
+  // Project = одна контентная рабочая область одного бренда.
+  // Policy не привязывается к BrandProfile; nullable-поле = INHERIT от System default.
+  // Owner: администратор проекта (Decision #1).
+  id                              String   @id @default(cuid())
+  projectId                       String
+  environment                     String   @default("TEST")
+  defaultMode                     String?
+  autopublishAllowed              Boolean?
+  requireHumanApproval            Boolean?
+  requiredReviewProfile           String?
+  requireFactCheck                Boolean?
+  requireContentCritic            Boolean?
+  requireImageRights              Boolean?
+  blockUnknownImageRights         Boolean?
+  blockHighRiskContent            Boolean?
+  maxPublicationsPerDay           Int?
+  maxPublicationsPerChannelPerDay Int?
+  allowedTimeWindowsJson          String?
+  minimumIntervalMinutes          Int?
+  version                         Int      @default(1)
+  testRunId                       String?
+  createdBy                       String   @default("local-user")
+  updatedBy                       String   @default("local-user")
+  approvedBy                      String?
+  approvalReason                  String?
+  confirmation                    String?
+  approvedAt                      DateTime?
+  createdAt                       DateTime @default(now())
+  updatedAt                       DateTime @updatedAt
+
+  @@unique([projectId, environment])
+  @@index([environment, defaultMode])
+  @@index([testRunId])
+}
+
+model ChannelDeliveryPolicy {
+  // VK slice defaults (Decision #4): formats ["POST"], transports ["MOCK", "EXPORT"], mode default "ASSISTED".
+  id                    String   @id @default(cuid())
+  projectId             String
+  channelId             String
+  environment           String   @default("TEST")
+  platform              String
+  allowedFormats        String   @default("[]")
+  allowedTransports     String   @default("[]")
+  deliveryMode          String   @default("MANUAL") // DISABLED | MANUAL | ASSISTED | AUTOMATIC
+  autopublishEnabled    Boolean  @default(false)
+  schedulingAllowed     Boolean  @default(true)
+  requireHumanApproval  Boolean  @default(true)
+  requiredProfile       String   @default("STANDARD") // LIGHT | STANDARD | STRICT
+  requireFactCheck      Boolean  @default(true)
+  requireContentCritic  Boolean  @default(true)
+  requireImageRights    Boolean  @default(true)
+  blockUnknownImageRights Boolean @default(true)
+  blockHighRiskContent  Boolean  @default(true)
+  maxPublicationsPerDay Int?
+  maxPublicationsPerChannelPerDay Int?
+  allowedTimeWindowsJson String?
+  minimumIntervalMinutes Int?
+  scheduleWindowJson    String?
+  retryPolicyJson       String?
+  confirmationPolicyJson String?
+  settingsJson          String?
+  policyVersion         Int      @default(1)
+  status                String   @default("ACTIVE")
+  version               Int      @default(1)
+  testRunId             String?
+  createdBy             String   @default("local-user")
+  updatedBy             String   @default("local-user")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([channelId, environment])
+  @@index([projectId, platform, environment])
+  @@index([testRunId])
+}
+
+model ChannelContentVariant {
+  id                  String    @id @default(cuid())
+  projectId           String
+  articleId           String
+  articleVersionId    String
+  channelId           String
+  platform            String // WORDPRESS | DZEN | VK | OK
+  format              String // ARTICLE | POST | LINK_POST | MEDIATOPIC
+  contentRisk         String    @default("STANDARD") // STANDARD | SENSITIVE | HIGH_RISK
+  title               String
+  body                String    @default("")
+  excerpt             String?
+  cta                 String?
+  hashtagsJson        String    @default("[]")
+  mediaManifestJson   String    @default("[]")
+  inputFingerprint    String
+  adaptationVersion   Int       @default(1)
+  status              String    @default("NOT_ADAPTED")
+  approvedAt          DateTime?
+  approvedBy          String?
+  scheduledAt         DateTime?
+  publishedAt         DateTime?
+  remoteId            String?
+  remoteUrl           String?
+  failureCode         String?
+  failureMessage      String?
+  testRunId           String?
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  publications        Publication[]
+  remotePublications  RemotePublication[]
+  rightsManifests     ImageRightsManifest[]
+
+  @@unique([articleVersionId, channelId, platform, format])
+  @@index([projectId, status])
+  @@index([channelId, status])
+  @@index([articleId])
+  @@index([testRunId])
+}
+
+model PlatformCapability {
+  id          String    @id @default(cuid())
+  platform    String
+  format      String
+  capability  String
+  value       String?
+  valueType   String    @default("NULL") // NUMBER | STRING | BOOLEAN | JSON | NULL
+  kind        String    @default("UNKNOWN") // HARD_LIMIT | RECOMMENDED_RANGE | INTERNAL_POLICY | UNKNOWN
+  sourceUrl   String?
+  verifiedAt  DateTime?
+  confidence  String    @default("UNKNOWN") // HIGH | MEDIUM | LOW | UNKNOWN
+  notes       String?
+  version     Int       @default(1)
+  testRunId   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([platform, format, capability, version])
+  @@index([platform, format, kind])
+  @@index([testRunId])
+}
+
+model ImageRightsManifest {
+  id                    String    @id @default(cuid())
+  projectId             String
+  imageAssetId          String
+  variantId             String?
+  sourceUrl             String?
+  originalSourceUrl     String?
+  sourceType            String    @default("UNKNOWN") // GENERATED | UPLOADED | STOCK | SCREENSHOT | TEST_PLACEHOLDER | CLIPBOARD
+  author                String?
+  license               String?
+  licenseUrl            String?
+  commercialUseAllowed  Boolean?
+  derivativesAllowed    Boolean?
+  attributionRequired   Boolean   @default(false)
+  attributionText       String?
+  watermarkDetected     Boolean?
+  logoDetected          Boolean?
+  personalDataRisk      Boolean?
+  rightsStatus          String    @default("UNKNOWN") // ALLOWED | ATTRIBUTION_REQUIRED | REVIEW_REQUIRED | REJECTED | UNKNOWN
+  checkedAt             DateTime?
+  checkedBy             String?
+  notes                 String?
+  version               Int       @default(1)
+  testRunId             String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  variant ChannelContentVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([imageAssetId, version])
+  @@index([projectId, rightsStatus])
+  @@index([variantId])
+  @@index([testRunId])
+}
+
+model RemotePublication {
+  id              String    @id @default(cuid())
+  projectId       String
+  publicationId   String    @unique
+  variantId       String?
+  platform        String
+  remoteId        String
+  remoteUrl       String?
+  remoteStatus    String?
+  remoteVersion   String?
+  lastSyncedAt    DateTime?
+  responseJson    String?
+  rawStatusJson   String?
+  deletedAt       DateTime?
+  testRunId       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  variant ChannelContentVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, platform, remoteId])
+  @@index([projectId, remoteStatus])
+  @@index([variantId])
+  @@index([testRunId])
+}
+
+model PublicationPolicyHistory {
+  id              String   @id @default(cuid())
+  projectId       String
+  environment     String
+  scopeType       String // SYSTEM | PROJECT | CHANNEL
+  scopeId         String?
+  beforeJson      String?
+  afterJson       String?
+  effectiveDiffJson String?
+  actor           String   @default("local-user")
+  reason          String?
+  confirmation    String?
+  version         Int
+  testRunId       String?
+  createdAt       DateTime @default(now())
+
+  @@index([projectId, environment, createdAt])
+  @@index([scopeType, scopeId])
+  @@index([testRunId])
+}
+
+// ---------------------------------------------------------------------------
+// PATCH: existing BrandProfile
+// No changes: BrandProfile stays the brand passport of the project.
+// Publication policy lives in ProjectPublicationPolicy; do not add brand policy.
+// BrandVersion continues to store BrandProfile history.
+// Future migration path (only if "one brand -> many projects" is confirmed):
+//   Brand -> BrandVersion -> BrandPublicationPolicy -> Projects.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Project
+// Add relation:
+//   publicationPolicy ProjectPublicationPolicy?
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Publication
+// Add:
+//   channelId              String?
+//   channelContentVariantId String?
+//   articleVersionId      String?
+//   platform              String?
+//   format                String?
+//   transport             String?
+//   deliveryAdapter       String?
+//   deliveryAdapterVersion String?
+//   deliveryMode          String @default("MANUAL")
+//   idempotencyKey        String?
+//   failureCode           String?
+//   failureMessage        String?
+//   attempt               Int @default(0)
+//   maxAttempts           Int @default(3)
+//   remotePublicationId   String? @unique
+// Relations:
+//   channel, channelContentVariant, articleVersion, remotePublication
+// Indexes:
+//   @@index([channelId, status])
+//   @@index([channelContentVariantId])
+//   @@index([projectId, idempotencyKey])
+// Keep for compatibility:
+//   provider, channel, externalId, externalUrl, remoteStatus, responseJson
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Channel
+// Add:
+//   platformKey                    String?
+//   defaultFormatsJson             String @default("[]")
+//   publicationModeOverride        String?
+//   schedulingAllowedOverride      Boolean?
+//   autopublishAllowedOverride     Boolean?
+//   requireHumanApprovalOverride   Boolean?
+//   reviewProfileOverride          String?
+//   requireFactCheckOverride       Boolean?
+//   requireContentCriticOverride   Boolean?
+//   requireImageRightsOverride     Boolean?
+//   maxPublicationsPerDayOverride  Int?
+//   allowedTimeWindowsOverrideJson String?
+//   minimumIntervalMinutesOverride Int?
+//   policyVersion                  Int @default(1)
+// Relations:
+//   deliveryPolicies      ChannelDeliveryPolicy[]
+//   variants              ChannelContentVariant[]
+//   publications          Publication[]
+// Keep:
+//   platform String? as legacy/base value
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing ImageAsset
+// Add relation:
+//   rightsManifests ImageRightsManifest[]
+// Keep:
+//   sourceType, sourceUrl, license, status, productionReady
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: existing Job
+// Add:
+//   deliverySnapshotJson         String?
+//   variantId                    String?
+//   channelId                    String?
+//   projectPolicyVersion         Int?
+//   channelPolicyVersion         Int?
+//   effectivePolicySnapshotJson  String?
+//   contentRisk                  String?
+//   confirmationSnapshotJson     String?
+//   scheduleSnapshotJson         String?
+// Indexes:
+//   @@index([variantId])
+//   @@index([channelId, status])
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// PATCH: TestRun cleanup
+// Add deleteMany by testRunId for:
+//   ChannelContentVariant
+//   ImageRightsManifest
+//   RemotePublication
+//   ChannelDeliveryPolicy (test-scoped rows only)
+//   ProjectPublicationPolicy (test-scoped rows only)
+//   PublicationPolicyHistory (test-scoped rows only)
+// Do not delete global PlatformCapability rows without testRunId.
+// ---------------------------------------------------------------------------
