@@ -30,6 +30,14 @@ export const PREFERENCE_EVENT_TYPES = [
   "MODEL_VARIANT_REJECTED",
   "ROUTING_ACCEPTED",
   "ROUTING_REJECTED",
+  "CHANNEL_VARIANT_SELECTED",
+  "CHANNEL_VARIANT_REJECTED",
+  "CHANNEL_VARIANT_EDITED",
+  "CHANNEL_VARIANT_APPROVED",
+  "CHANNEL_FORMAT_SELECTED",
+  "CHANNEL_TITLE_SELECTED",
+  "CHANNEL_CTA_SELECTED",
+  "CHANNEL_IMAGE_SELECTED",
 ] as const;
 
 export type PreferenceEventType = (typeof PREFERENCE_EVENT_TYPES)[number];
@@ -66,6 +74,14 @@ export const PREFERENCE_EVENT_LABELS: Record<PreferenceEventType, string> = {
   MODEL_VARIANT_REJECTED: "Вариант модели отклонён",
   ROUTING_ACCEPTED: "Routing принят",
   ROUTING_REJECTED: "Routing отклонён",
+  CHANNEL_VARIANT_SELECTED: "Вариант канала выбран",
+  CHANNEL_VARIANT_REJECTED: "Вариант канала отклонён",
+  CHANNEL_VARIANT_EDITED: "Вариант канала изменён",
+  CHANNEL_VARIANT_APPROVED: "Вариант канала утверждён",
+  CHANNEL_FORMAT_SELECTED: "Формат канала выбран",
+  CHANNEL_TITLE_SELECTED: "Заголовок канала выбран",
+  CHANNEL_CTA_SELECTED: "CTA канала выбран",
+  CHANNEL_IMAGE_SELECTED: "Изображение канала выбрано",
 };
 
 export const PREFERENCE_SOURCES = [

@@ -322,3 +322,148 @@ export const STATUS_GROUP_LABELS: Record<StatusMeta["group"], string> = {
   release: "Релиз",
   archive: "Архив",
 };
+
+// --- Мультиканальная публикация: варианты контента канала (VK POST) ---
+
+export const CHANNEL_VARIANT_STATUSES = [
+  "DRAFT",
+  "AWAITING_REVIEW",
+  "APPROVED",
+  "EXPORTED",
+  "PUBLISHING",
+  "PUBLISHED",
+  "FAILED",
+  "OUTDATED",
+] as const;
+
+export type ChannelVariantStatus = (typeof CHANNEL_VARIANT_STATUSES)[number];
+
+export const CHANNEL_VARIANT_STATUS_META: Record<
+  ChannelVariantStatus,
+  { label: string; description: string }
+> = {
+  DRAFT: {
+    label: "Черновик",
+    description: "Вариант адаптации создан, но ещё не отправлен на проверку.",
+  },
+  AWAITING_REVIEW: {
+    label: "На проверке",
+    description: "Вариант ожидает человеческого утверждения.",
+  },
+  APPROVED: {
+    label: "Утверждён",
+    description: "Вариант утверждён и готов к экспорту или mock-публикации.",
+  },
+  EXPORTED: {
+    label: "Экспортирован",
+    description: "Пакет экспорта сформирован. Это НЕ публикация.",
+  },
+  PUBLISHING: {
+    label: "Публикуется",
+    description: "Идёт mock-публикация.",
+  },
+  PUBLISHED: {
+    label: "Опубликован (mock)",
+    description: "Mock-публикация зафиксирована локально.",
+  },
+  FAILED: {
+    label: "Ошибка",
+    description: "Доставка завершилась ошибкой.",
+  },
+  OUTDATED: {
+    label: "Устарел",
+    description: "Исходная версия статьи изменилась, вариант требует переадаптации.",
+  },
+};
+
+export const CHANNEL_VARIANT_TRANSITIONS: Record<
+  ChannelVariantStatus,
+  readonly ChannelVariantStatus[]
+> = {
+  DRAFT: ["AWAITING_REVIEW", "OUTDATED"],
+  AWAITING_REVIEW: ["APPROVED", "DRAFT", "OUTDATED"],
+  APPROVED: ["EXPORTED", "PUBLISHING", "DRAFT", "OUTDATED"],
+  EXPORTED: ["PUBLISHING", "APPROVED", "OUTDATED"],
+  PUBLISHING: ["PUBLISHED", "FAILED", "OUTDATED"],
+  PUBLISHED: ["OUTDATED"],
+  FAILED: ["DRAFT", "AWAITING_REVIEW", "PUBLISHING"],
+  OUTDATED: ["DRAFT", "AWAITING_REVIEW"],
+};
+
+export function isChannelVariantStatus(value: string): value is ChannelVariantStatus {
+  return (CHANNEL_VARIANT_STATUSES as readonly string[]).includes(value);
+}
+
+export function canTransitionChannelVariant(from: string, to: string): boolean {
+  if (!isChannelVariantStatus(from) || !isChannelVariantStatus(to)) return false;
+  return CHANNEL_VARIANT_TRANSITIONS[from].includes(to);
+}
+
+export const IMAGE_RIGHTS_STATUSES = [
+  "ALLOWED",
+  "ATTRIBUTION_REQUIRED",
+  "REVIEW_REQUIRED",
+  "REJECTED",
+  "UNKNOWN",
+] as const;
+
+export type ImageRightsStatus = (typeof IMAGE_RIGHTS_STATUSES)[number];
+
+export const IMAGE_RIGHTS_STATUS_META: Record<
+  ImageRightsStatus,
+  { label: string; description: string }
+> = {
+  ALLOWED: {
+    label: "Разрешено",
+    description: "Права подтверждены, использование разрешено.",
+  },
+  ATTRIBUTION_REQUIRED: {
+    label: "Нужна атрибуция",
+    description: "Использование разрешено при указании автора/источника.",
+  },
+  REVIEW_REQUIRED: {
+    label: "Требует проверки",
+    description: "Статус прав неоднозначен, нужна проверка человеком.",
+  },
+  REJECTED: {
+    label: "Отклонено",
+    description: "Использование запрещено.",
+  },
+  UNKNOWN: {
+    label: "Неизвестно",
+    description: "Права ещё не проверялись.",
+  },
+};
+
+export function isImageRightsStatus(value: string): value is ImageRightsStatus {
+  return (IMAGE_RIGHTS_STATUSES as readonly string[]).includes(value);
+}
+
+export const PUBLICATION_MODES = ["DISABLED", "MANUAL", "ASSISTED", "AUTOMATIC"] as const;
+export type PublicationMode = (typeof PUBLICATION_MODES)[number];
+
+export const PUBLICATION_MODE_META: Record<
+  PublicationMode,
+  { label: string; description: string }
+> = {
+  DISABLED: {
+    label: "Выключено",
+    description: "Автоматическая публикация запрещена.",
+  },
+  MANUAL: {
+    label: "Вручную",
+    description: "Каждая публикация запускается и подтверждается вручную.",
+  },
+  ASSISTED: {
+    label: "С участием",
+    description: "Система готовит публикацию, человек подтверждает каждый шаг.",
+  },
+  AUTOMATIC: {
+    label: "Автоматически",
+    description: "Публикация по расписанию. В TEST — только mock-имитация.",
+  },
+};
+
+export function isPublicationMode(value: string): value is PublicationMode {
+  return (PUBLICATION_MODES as readonly string[]).includes(value);
+}

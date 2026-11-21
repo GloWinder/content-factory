@@ -1,7 +1,10 @@
 import { z } from "zod";
 import {
   ARTICLE_STATUSES,
+  CHANNEL_VARIANT_STATUSES,
+  IMAGE_RIGHTS_STATUSES,
   IMAGE_STATUSES,
+  PUBLICATION_MODES,
   RESEARCH_STATUSES,
   TOPIC_STATUSES,
 } from "@/lib/statuses";
@@ -38,6 +41,22 @@ const optionalDate = z.preprocess(
 );
 
 const priority = z.coerce.number().int().min(1, "Приоритет от 1 до 5.").max(5, "Приоритет от 1 до 5.");
+
+const optionalSwitch = z.preprocess(
+  (value) => {
+    if (value === null || value === undefined || value === "") return undefined;
+    if (typeof value === "boolean") return value;
+    if (value === "on" || value === "true" || value === "1") return true;
+    if (value === "off" || value === "false" || value === "0") return false;
+    return value;
+  },
+  z.boolean().optional(),
+);
+
+const optionalPositiveInt = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.coerce.number().int().min(0).max(10080).optional(),
+);
 
 export const projectSchema = z.object({
   name: requiredText("название проекта", 120),
@@ -1242,4 +1261,144 @@ export const opportunityCardSchema = z.object({
   possibleMaterial: optionalText(1000),
   possibleOffer: optionalText(1000),
   openQuestions: optionalText(5000),
+});
+
+// --- Мультиканальная публикация: VK POST (MOCK/EXPORT) ---
+
+export const channelVariantCreateSchema = z.object({
+  articleId: requiredText("статья", 100),
+  articleVersionId: requiredText("версия статьи", 100),
+  channelId: requiredText("канал", 100),
+  title: optionalText(500),
+  body: optionalText(50_000),
+  excerpt: optionalText(2000),
+  cta: optionalText(500),
+  hashtagsJson: optionalText(5000),
+});
+
+export const channelVariantUpdateSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  expectedStatus: optionalText(40),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  title: optionalText(500),
+  body: optionalText(50_000),
+  excerpt: optionalText(2000),
+  cta: optionalText(500),
+  hashtagsJson: optionalText(5000),
+});
+
+export const channelVariantTransitionSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  expectedStatus: optionalText(40),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  toStatus: z.enum(CHANNEL_VARIANT_STATUSES),
+  note: optionalText(1000),
+});
+
+export const channelVariantMockPublishSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  expectedStatus: optionalText(40),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  confirmation: optionalText(500),
+  mode: z.enum(["success", "transient", "permanent", "rate_limit"]).default("success"),
+});
+
+export const channelVariantExportSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  expectedStatus: optionalText(40),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  confirmation: optionalText(500),
+});
+
+export const channelVariantStatusSyncSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  expectedStatus: optionalText(40),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+});
+
+export const publicationPolicySchema = z.object({
+  environment: z.enum(ENVIRONMENTS),
+  defaultMode: z.enum(PUBLICATION_MODES),
+  autopublishAllowed: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  requireHumanApproval: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(true),
+  requiredReviewProfile: optionalText(160),
+  requireFactCheck: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  requireContentCritic: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  requireImageRights: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(true),
+  blockUnknownImageRights: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(true),
+  blockHighRiskContent: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(true),
+  maxPublicationsPerDay: z.coerce.number().int().min(0).max(1000),
+  maxPublicationsPerChannelPerDay: z.coerce.number().int().min(0).max(1000),
+  allowedTimeWindowsJson: optionalText(2000),
+  minimumIntervalMinutes: z.coerce.number().int().min(0).max(10080),
+});
+
+export const channelPublicationOverrideSchema = z.object({
+  channelId: requiredText("канал", 100),
+  publicationModeOverride: optionalText(40),
+  autopublishAllowedOverride: z
+    .preprocess(
+      (value) => (value === "" || value === null || value === undefined ? undefined : value),
+      z.preprocess(
+        (value) => value === "on" || value === "true" || value === "1",
+        z.boolean().optional(),
+      ),
+    )
+    .optional(),
+  requireHumanApprovalOverride: z
+    .preprocess(
+      (value) => (value === "" || value === null || value === undefined ? undefined : value),
+      z.preprocess(
+        (value) => value === "on" || value === "true" || value === "1",
+        z.boolean().optional(),
+      ),
+    )
+    .optional(),
+  reviewProfileOverride: optionalText(160),
+  requireFactCheckOverride: optionalSwitch,
+  requireContentCriticOverride: optionalSwitch,
+  requireImageRightsOverride: optionalSwitch,
+  maxPublicationsPerDayOverride: optionalPositiveInt,
+  allowedTimeWindowsOverrideJson: optionalText(2000),
+  minimumIntervalMinutesOverride: optionalPositiveInt,
+});
+
+export const imageRightsManifestSchema = z.object({
+  imageAssetId: requiredText("изображение", 100),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  sourceUrl: optionalText(2000),
+  originalSourceUrl: optionalText(2000),
+  sourceType: optionalText(80),
+  author: optionalText(200),
+  license: optionalText(160),
+  licenseUrl: optionalText(2000),
+  commercialUseAllowed: optionalSwitch,
+  derivativesAllowed: optionalSwitch,
+  attributionRequired: optionalSwitch,
+  attributionText: optionalText(2000),
+  watermarkDetected: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  logoDetected: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  personalDataRisk: z
+    .preprocess((value) => value === "on" || value === "true" || value === "1", z.boolean())
+    .default(false),
+  rightsStatus: z.enum(IMAGE_RIGHTS_STATUSES).default("UNKNOWN"),
+  notes: optionalText(3000),
 });
