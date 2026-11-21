@@ -1,0 +1,8 @@
+A	docs/multichannel/vk-mock-implementation-plan.md
+A	prisma/migrations/20261121195624_vk_mock_vertical_slice/migration.sql
+M	prisma/schema.prisma
+M	src/lib/job-types.ts
+M	src/lib/preference-types.ts
+M	src/lib/statuses.ts
+M	src/lib/test-run-service.ts
+M	src/lib/validation.ts

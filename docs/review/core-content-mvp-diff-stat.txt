@@ -1,0 +1,9 @@
+ docs/multichannel/vk-mock-implementation-plan.md   |  180 ++
+ .../migration.sql                                  |  201 ++
+ prisma/schema.prisma                               | 2814 ++++++++++----------
+ src/lib/job-types.ts                               |   15 +
+ src/lib/preference-types.ts                        |   16 +
+ src/lib/statuses.ts                                |  145 +
+ src/lib/test-run-service.ts                        |    3 +
+ src/lib/validation.ts                              |  159 ++
+ 8 files changed, 2200 insertions(+), 1333 deletions(-)
