@@ -140,6 +140,44 @@ export const nicheFindByKeywordsSchema = z.object({
   language: z.string().trim().max(20).default("ru-RU"),
 });
 
+// --- Направления: поиск по ключевым словам ---
+
+export const directionFindByKeywordsSchema = z.object({
+  keywords: requiredText("ключевые слова", 10_000),
+  excludedKeywords: optionalText(10_000),
+  audience: optionalText(500),
+  product: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  resultLimit: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" && value.trim() === ""
+          ? undefined
+          : value,
+      z.coerce.number().int().min(1).max(50).default(10),
+    ),
+});
+
+// --- Темы: поиск по ключевым словам ---
+
+export const topicFindByKeywordsSchema = z.object({
+  keywords: requiredText("ключевые слова", 10_000),
+  excludedKeywords: optionalText(10_000),
+  audience: optionalText(500),
+  product: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  resultLimit: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" && value.trim() === ""
+          ? undefined
+          : value,
+      z.coerce.number().int().min(1).max(50).default(10),
+    ),
+});
+
 export const nicheSelectSchema = z.object({
   nicheId: requiredText("ниша", 100),
 });
