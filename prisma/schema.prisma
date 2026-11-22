@@ -150,6 +150,11 @@ model ResearchRun {
   startedAt   DateTime?
   completedAt DateTime?
   notes       String?
+  // Утверждение исследования человеком (не статус: статусная модель не содержит approved).
+  approvedAt             DateTime?
+  approvedBy             String?
+  approvalFingerprint    String?
+  readinessSnapshotJson  String?
   testRunId   String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt

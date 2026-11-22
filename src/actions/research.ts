@@ -5,7 +5,8 @@ import { recordAudit, recordStatusChange } from "@/lib/audit";
 import { actionFail, actionOk, formToObject, parseWith, runAction, type ActionState } from "@/lib/action-result";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { canTransitionResearch, RESEARCH_STATUS_META, isArticleStatus, RESEARCH_STATUSES, RESEARCH_TRANSITIONS, type ResearchStatus } from "@/lib/statuses";
+import { canTransitionResearch, RESEARCH_STATUS_META, isArticleStatus } from "@/lib/statuses";
+import { evaluateResearchReadiness } from "@/lib/research-readiness";
 import { researchRunSchema, seedQuerySchema } from "@/lib/validation";
 
 export async function createResearchRunAction(
@@ -140,58 +141,20 @@ export async function transitionResearchAction(
   });
 }
 
-/***
- * Оценивает готовность исследования.
- * Возвращает ready/blockingReasons/missingData на основе правил:
- * - Topic выбрана (есть selectedAt у ниши)
- * - Research существует и завершен со статусом approved
- * - Обязательные разделы заполнены или UNKNOWN
- * - Внешние FACT имеют Sources
- * - critical unsupported Claims отсутствуют
- * - данные не маскируются синтетическими числами
- *
- * TODO: полная реализация будет использовать данные из БД (topic, claims, sources).
- * Пока что возвращает базовый чек-лист на основе доступных полей researchRun.
- */
-export async function evaluateResearchReadiness({
+export async function evaluateResearchReadinessAction({
   projectId,
   researchId,
 }: {
   projectId: string;
   researchId: string;
-}): Promise<{
-  ready: boolean;
-  checks: string[];
-  blockingReasons: string[];
-  missingData: string[];
-  unsupportedClaims: string[];
-  requiredNextActions: string[];
-  inputFingerprint: string;
-}> {
-  const checks: string[] = [];
-  const blockingReasons: string[] = [];
-  const missingData: string[] = [];
-  const unsupportedClaims: string[] = [];
-  const requiredNextActions: string[] = [];
-
-  // TODO: полная реализация будет использовать данные из БД
-  // Пока что возвращаем базовый шаблон
-  const fingerprint = `${projectId}:${researchId}`;
-
-  return {
-    ready: false,
-    checks: ["Topic selected", "Research exists", "Mandatory sections completed", "External FACT have Sources", "Critical unsupported Claims absent"],
-    blockingReasons: [],
-    missingData: [],
-    unsupportedClaims: [],
-    requiredNextActions: [],
-    inputFingerprint: fingerprint,
-  };
+}) {
+  return evaluateResearchReadiness({ projectId, researchId });
 }
 
 /***
- * «Утвердить исследование»: сохраняет actor, timestamp, fingerprint,
- * readiness snapshot в AuditLog. Меняет статус на "approved".
+ * «Утвердить исследование»: проверяет готовность, сохраняет actor, timestamp,
+ * fingerprint и снимок готовности в nullable-поля ResearchRun и AuditLog.
+ * Статус исследования не меняется: RESEARCH_STATUSES не содержит approved.
  */
 export async function approveResearchAction(
   _prev: ActionState,
@@ -200,39 +163,50 @@ export async function approveResearchAction(
   return runAction("research.approve", async () => {
     const project = await getDefaultProject();
     const researchRunId = String(formData.get("researchRunId") ?? "");
+    const note = String(formData.get("note") ?? "").trim() || null;
+
+    if (!researchRunId) return actionFail("Не указано исследование.");
 
     const run = await prisma.researchRun.findFirst({
       where: { id: researchRunId, projectId: project.id },
+      select: { id: true, name: true, status: true },
     });
     if (!run) return actionFail("Исследование не найдено.");
+    if (run.status === "archived") return actionFail("Архивное исследование нельзя утвердить.");
 
-    // Оцениваем готовность
     const readiness = await evaluateResearchReadiness({
       projectId: project.id,
       researchId: run.id,
     });
 
     if (!readiness.ready) {
+      const reasons = [...readiness.blockingReasons];
+      if (reasons.length === 0) {
+        reasons.push(...readiness.checks.filter((check) => !check.ok).map((check) => check.label));
+      }
       return actionFail(
-        `Исследование не готово к утверждению. Блокеры: ${readiness.blockingReasons.join(", ")}.`,
+        `Исследование не готово к утверждению. Блокеры: ${reasons.join("; ")}.`,
       );
     }
 
-    // Меняем статус на approved
+    const approvedAt = new Date();
     await prisma.$transaction(async (tx) => {
       await tx.researchRun.update({
         where: { id: run.id },
         data: {
-          status: "approved",
-          completedAt: new Date(),
+          approvedAt,
+          approvedBy: "local-user",
+          approvalFingerprint: readiness.inputFingerprint,
+          readinessSnapshotJson: JSON.stringify(readiness),
         },
       });
       await recordStatusChange(tx, {
         projectId: project.id,
         entityType: "researchRun",
         entityId: run.id,
-        toStatus: "approved",
-        note: "Исследование утверждено через веб-интерфейс",
+        fromStatus: run.status,
+        toStatus: run.status,
+        note: note ?? "Исследование утверждено человеком",
       });
       await recordAudit(tx, {
         projectId: project.id,
@@ -241,19 +215,74 @@ export async function approveResearchAction(
         entityId: run.id,
         summary: `Исследование «${run.name}» утверждено`,
         details: {
-          approvedAt: new Date().toISOString(),
+          approvedAt: approvedAt.toISOString(),
+          approvedBy: "local-user",
           fingerprint: readiness.inputFingerprint,
-          readiness: readiness,
+          note,
+          readiness: {
+            ready: readiness.ready,
+            checks: readiness.checks,
+            missingData: readiness.missingData,
+            unsupportedClaims: readiness.unsupportedClaims,
+          },
         },
       });
     });
 
     revalidatePath("/content/workspace");
+    revalidatePath("/research");
     revalidatePath(`/research/${run.id}`);
     revalidatePath("/");
 
-    return actionOk(
-      `Исследование «${run.name}» утверждено. Готово: ${readiness.ready}.`,
-    );
+    return actionOk(`Исследование «${run.name}» утверждено.`);
   });
 }
+
+/***
+ * Снимает утверждение исследования (refusal). Используется, если данные
+ * изменились или человек передумал. Ничего не удаляет, только обнуляет поля.
+ */
+export async function revokeResearchApprovalAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("research.approve.revoke", async () => {
+    const project = await getDefaultProject();
+    const researchRunId = String(formData.get("researchRunId") ?? "");
+    const reason = String(formData.get("reason") ?? "").trim() || null;
+
+    const run = await prisma.researchRun.findFirst({
+      where: { id: researchRunId, projectId: project.id },
+      select: { id: true, name: true, approvedAt: true },
+    });
+    if (!run) return actionFail("Исследование не найдено.");
+    if (!run.approvedAt) return actionFail("Исследование ещё не утверждено.");
+
+    await prisma.$transaction(async (tx) => {
+      await tx.researchRun.update({
+        where: { id: run.id },
+        data: {
+          approvedAt: null,
+          approvedBy: null,
+          approvalFingerprint: null,
+          readinessSnapshotJson: null,
+        },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "research.approve.revoke",
+        entityType: "researchRun",
+        entityId: run.id,
+        summary: `Утверждение исследования «${run.name}» снято`,
+        details: { reason, previousApprovedAt: run.approvedAt?.toISOString() ?? null },
+      });
+    });
+
+    revalidatePath("/content/workspace");
+    revalidatePath("/research");
+    revalidatePath(`/research/${run.id}`);
+    revalidatePath("/");
+    return actionOk(`Утверждение исследования «${run.name}» снято.`);
+  });
+}
+

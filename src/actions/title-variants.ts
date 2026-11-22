@@ -14,10 +14,38 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { uniqueTopicSlug } from "@/lib/slugs";
 import {
+  titleVariantArchiveSchema,
+  titleVariantCreateSchema,
   titleVariantGenerateSchema,
   titleVariantRejectSchema,
   titleVariantSelectSchema,
 } from "@/lib/validation";
+
+const TITLE_MIN_LENGTH = 15;
+const TITLE_MAX_LENGTH = 120;
+
+/***
+ * Детерминированные проверки заголовка (без модели):
+ * длина, пустота, дубликаты с точностью до регистра и пробелов.
+ */
+function checkTitleText(
+  title: string,
+  existing: string[],
+): { ok: true } | { ok: false; error: string } {
+  const normalized = title.trim().replace(/\s+/g, " ");
+  if (normalized.length < TITLE_MIN_LENGTH) {
+    return { ok: false, error: `Заголовок короче ${TITLE_MIN_LENGTH} символов.` };
+  }
+  if (normalized.length > TITLE_MAX_LENGTH) {
+    return { ok: false, error: `Заголовок длиннее ${TITLE_MAX_LENGTH} символов.` };
+  }
+  const lower = normalized.toLowerCase();
+  if (existing.some((item) => item.trim().toLowerCase() === lower)) {
+    return { ok: false, error: "Такой заголовок уже есть у этой темы." };
+  }
+  return { ok: true };
+}
+
 
 function revalidateTopic(topicId: string) {
   revalidatePath("/topics");
@@ -207,6 +235,15 @@ export async function selectTitleVariantAction(
       include: { topic: true },
     });
     if (!variant) return actionFail("Вариант не найден.");
+    if (variant.status === "ARCHIVED") return actionFail("Архивный вариант нельзя выбрать.");
+    if (
+      parsed.data.expectedStatus &&
+      parsed.data.expectedStatus !== variant.status
+    ) {
+      return actionFail(
+        `Вариант уже изменил статус: ожидалось «${parsed.data.expectedStatus}», сейчас «${variant.status}». Обновите страницу.`,
+      );
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.titleVariant.updateMany({
@@ -281,5 +318,145 @@ export async function rejectTitleVariantAction(
 
     revalidateTopic(variant.topicId);
     return actionOk(`Вариант «${variant.title}» отклонён.`);
+  });
+}
+
+/***
+ * Ручное создание варианта заголовка. Source = USER_CREATED,
+ * детерминированные проверки (длина, дубликат), без вызова модели.
+ */
+export async function createTitleVariantManualAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("titleVariant.createManual", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(titleVariantCreateSchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+
+    const topic = await prisma.topic.findFirst({
+      where: { id: parsed.data.topicId, projectId: project.id },
+      select: { id: true, title: true, status: true },
+    });
+    if (!topic) return actionFail("Тема не найдена.");
+    if (topic.status === "archived") return actionFail("Для архивной темы варианты не создаются.");
+
+    const existing = await prisma.titleVariant.findMany({
+      where: { topicId: topic.id, status: { not: "ARCHIVED" } },
+      select: { title: true },
+    });
+    const check = checkTitleText(
+      parsed.data.title,
+      existing.map((variant) => variant.title),
+    );
+    if (!check.ok) return actionFail(check.error);
+
+    const created = await prisma.titleVariant.create({
+      data: {
+        projectId: project.id,
+        topicId: topic.id,
+        title: parsed.data.title.trim().replace(/\s+/g, " "),
+        slug: await uniqueTopicSlug(project.id, parsed.data.title),
+        angle: parsed.data.angle ?? null,
+        rationale: parsed.data.rationale ?? null,
+        source: "USER_CREATED",
+        status: "PROPOSED",
+        generationReason: "MANUAL",
+        testRunId: project.activeTestRunId ?? null,
+      },
+    });
+    await prisma.$transaction(async (tx) => {
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "titleVariant.createManual",
+        entityType: "titleVariant",
+        entityId: created.id,
+        summary: `Вручную создан вариант заголовка «${created.title}» для темы «${topic.title}»`,
+      });
+    });
+
+    revalidateTopic(topic.id);
+    return actionOk(`Вариант «${created.title}» создан.`);
+  });
+}
+
+/***
+ * Архивирование варианта (мягкое скрытие, не удаление).
+ * Выбранный вариант архивировать нельзя — сначала выберите другой.
+ */
+export async function archiveTitleVariantAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("titleVariant.archive", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(titleVariantArchiveSchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+
+    const variant = await prisma.titleVariant.findFirst({
+      where: { id: parsed.data.variantId, projectId: project.id },
+      select: { id: true, topicId: true, title: true, status: true },
+    });
+    if (!variant) return actionFail("Вариант не найден.");
+    if (variant.status === "SELECTED") {
+      return actionFail("Выбранный вариант нельзя архивировать — сначала выберите другой.");
+    }
+    if (variant.status === "ARCHIVED") return actionFail("Вариант уже в архиве.");
+
+    await prisma.$transaction(async (tx) => {
+      await tx.titleVariant.update({
+        where: { id: variant.id },
+        data: { status: "ARCHIVED" },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "titleVariant.archive",
+        entityType: "titleVariant",
+        entityId: variant.id,
+        summary: `Архивирован вариант заголовка «${variant.title}»`,
+        details: { reason: parsed.data.reason ?? null },
+      });
+    });
+
+    revalidateTopic(variant.topicId);
+    return actionOk(`Вариант «${variant.title}» архивирован.`);
+  });
+}
+
+/***
+ * Возврат архивного варианта в PROPOSED (восстановление).
+ */
+export async function restoreTitleVariantAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("titleVariant.restore", async () => {
+    const project = await getDefaultProject();
+    const variantId = String(formData.get("variantId") ?? "");
+    if (!variantId) return actionFail("Не указан вариант.");
+
+    const variant = await prisma.titleVariant.findFirst({
+      where: { id: variantId, projectId: project.id },
+      select: { id: true, topicId: true, title: true, status: true },
+    });
+    if (!variant) return actionFail("Вариант не найден.");
+    if (variant.status !== "ARCHIVED") return actionFail("Восстановить можно только архивный вариант.");
+
+    await prisma.$transaction(async (tx) => {
+      await tx.titleVariant.update({
+        where: { id: variant.id },
+        data: { status: "PROPOSED", rejectedAt: null },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "titleVariant.restore",
+        entityType: "titleVariant",
+        entityId: variant.id,
+        summary: `Восстановлен из архива вариант заголовка «${variant.title}»`,
+      });
+    });
+
+    revalidateTopic(variant.topicId);
+    return actionOk(`Вариант «${variant.title}» восстановлен.`);
   });
 }

@@ -218,9 +218,23 @@ export const titleVariantGenerateSchema = z.object({
 export const titleVariantSelectSchema = z.object({
   variantId: requiredText("вариант", 100),
   note: optionalText(2000),
+  // Ожидаемый статус варианта: защита от параллельного выбора.
+  expectedStatus: optionalText(40),
 });
 
 export const titleVariantRejectSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  reason: optionalText(2000),
+});
+
+export const titleVariantCreateSchema = z.object({
+  topicId: requiredText("тема", 100),
+  title: requiredText("заголовок", 250),
+  angle: optionalText(2000),
+  rationale: optionalText(2000),
+});
+
+export const titleVariantArchiveSchema = z.object({
   variantId: requiredText("вариант", 100),
   reason: optionalText(2000),
 });
