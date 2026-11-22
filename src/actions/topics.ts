@@ -270,6 +270,7 @@ export async function updateTopicAction(
 
     revalidatePath("/topics");
     revalidatePath(`/topics/${topic.id}`);
+    revalidatePath("/content/workspace");
     revalidatePath("/");
     return actionOk("Тема обновлена.");
   });
@@ -595,6 +596,7 @@ export async function requestTopicResearchAction(
     });
 
     revalidatePath(`/topics/${topic.id}`);
+    revalidatePath("/content/workspace");
     return actionOk(`Задание на исследование создано: ${job.id}.`);
   });
 }
