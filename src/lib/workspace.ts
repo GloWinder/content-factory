@@ -83,7 +83,7 @@ export type WorkspaceSnapshot = {
 };
 
 export async function computeWorkspace(projectId: string): Promise<WorkspaceSnapshot> {
-  const [niches, directions, topics, briefs, articles, titleVariants] = await Promise.all([
+  const [niches, directions, topics, briefs, articles, titleVariants, selectedTitlesData, briefApprovals] = await Promise.all([
     prisma.niche.findMany({
       where: { projectId },
       select: { status: true, selectedAt: true },
@@ -103,15 +103,23 @@ export async function computeWorkspace(projectId: string): Promise<WorkspaceSnap
     }),
     prisma.brief.findMany({
       where: { projectId },
-      select: { status: true },
+      select: { status: true, approvedAt: true },
     }),
     prisma.article.findMany({
       where: { projectId },
-      select: { status: true },
+      select: { status: true, workflowJson: true, markdown: true },
     }),
     prisma.titleVariant.findMany({
       where: { projectId },
       select: { status: true },
+    }),
+    prisma.titleVariant.findMany({
+      where: { projectId, status: "SELECTED" },
+      select: { id: true },
+    }),
+    prisma.brief.findMany({
+      where: { projectId, approvedAt: { not: null } },
+      select: { id: true },
     }),
   ]);
 
@@ -124,12 +132,32 @@ export async function computeWorkspace(projectId: string): Promise<WorkspaceSnap
   const draftDirections = count(directions, (status) => status === "draft");
   const approvedTopics = count(topics, (status) => status === "approved" || status === "briefed" || status === "in_progress" || status === "published");
   const researchedTopics = topics.filter((topic) => topic.targetQuery && (topic.frequency !== null || topic.serpSummary));
-  const selectedTitles = count(titleVariants, (status) => status === "SELECTED");
+  const selectedTitles = selectedTitlesData.length;
+  const approvedBriefs = briefApprovals.length;
   const readyBriefs = count(briefs, (status) => status === "ready" || status === "approved");
   const anyBrief = briefs.length;
   const draftedArticles = count(articles, (status) => ["draft", "fact-check", "seo-review", "content-critic", "human-review", "images"].includes(status));
   const checkedArticles = count(articles, (status) => ["human-review", "images", "approved", "cms-draft", "scheduled", "published"].includes(status));
   const approvedArticles = count(articles, (status) => ["approved", "cms-draft", "scheduled", "published"].includes(status));
+
+  // Контур статьи: считаем по workflowJson (coreMvp), без LLM.
+  let factChecked = 0;
+  let editedAccepted = 0;
+  let criticPassed = 0;
+  for (const article of articles) {
+    if (!article.workflowJson) continue;
+    let core: { factCheck?: { blockingCount: number }; humanEditing?: { status: string }; finalApproval?: unknown } | undefined;
+    try {
+      const parsed = JSON.parse(article.workflowJson) as { coreMvp?: typeof core };
+      core = parsed.coreMvp;
+    } catch {
+      continue;
+    }
+    if (!core) continue;
+    if (core.factCheck && core.factCheck.blockingCount === 0) factChecked += 1;
+    if (core.humanEditing?.status === "ACCEPTED") editedAccepted += 1;
+    if (core.finalApproval) criticPassed += 1;
+  }
 
   const steps: WorkspaceStep[] = [];
 
@@ -216,19 +244,23 @@ export async function computeWorkspace(projectId: string): Promise<WorkspaceSnap
   // 6. ТЗ
   pushStep(
     "brief",
-    readyBriefs > 0,
+    approvedBriefs > 0,
     approvedTopics > 0,
     approvedTopics === 0 ? ["ТЗ создаётся только из утверждённой темы."] : [],
-    anyBrief > 0 && readyBriefs === 0 ? ["ТЗ есть, но ещё ждёт эксперта или не готово."] : [],
-    { total: briefs.length, ready: readyBriefs },
+    approvedBriefs === 0 && anyBrief > 0
+      ? ["ТЗ есть, но не утверждено человеком — черновик не собрать."]
+      : readyBriefs > 0 && approvedBriefs === 0
+        ? ["Готовые ТЗ ждут утверждения."]
+        : [],
+    { total: briefs.length, ready: readyBriefs, approved: approvedBriefs },
   );
 
   // 7. Черновик
   pushStep(
     "draft",
     draftedArticles > 0 || approvedArticles > 0,
-    readyBriefs > 0,
-    readyBriefs === 0 ? ["Сначала нужно готовое ТЗ."] : [],
+    approvedBriefs > 0,
+    approvedBriefs === 0 ? ["Сначала нужно утверждённое ТЗ."] : [],
     [],
     { total: articles.length, draft: draftedArticles },
   );
@@ -236,13 +268,20 @@ export async function computeWorkspace(projectId: string): Promise<WorkspaceSnap
   // 8. Проверки
   pushStep(
     "checks",
-    approvedArticles > 0,
+    factChecked > 0 && editedAccepted > 0,
     draftedArticles > 0,
     draftedArticles === 0 && approvedArticles === 0 ? ["Сначала создайте черновик."] : [],
-    draftedArticles > 0 && checkedArticles === 0
-      ? ["Черновики не прошли факт-чек и редактуру."]
-      : [],
-    { inReview: draftedArticles, checked: checkedArticles },
+    draftedArticles > 0 && factChecked === 0
+      ? ["Черновики не прошли факт-чек."]
+      : editedAccepted === 0 && draftedArticles > 0
+        ? ["Редактура ещё не принята ни на одной статье."]
+        : [],
+    {
+      inReview: draftedArticles,
+      factChecked,
+      editedAccepted,
+      checked: checkedArticles,
+    },
   );
 
   // 9. Готовый материал
@@ -252,7 +291,7 @@ export async function computeWorkspace(projectId: string): Promise<WorkspaceSnap
     draftedArticles > 0,
     [],
     approvedArticles === 0 && draftedArticles > 0 ? ["Ни одна статья ещё не утверждена."] : [],
-    { approved: approvedArticles },
+    { approved: approvedArticles, pipelineApproved: criticPassed },
   );
 
   const doneCount = steps.filter((step) => step.status === "done").length;

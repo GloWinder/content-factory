@@ -732,6 +732,8 @@ export default async function SettingsPage() {
                         {setting.key === "wordstat.manual_login" &&
                           "Вход в Яндекс ID выполняет человек в браузере."}
                         {setting.key === "app.timezone" && "Часовой пояс отображения дат."}
+                        {setting.key === "content.workflow_mode" &&
+                          "Режим контура: SEMI_AUTOMATIC — одна кнопка «Проверить и улучшить статью» (факт-чек → редактура → Critic); MANUAL — каждое действие отдельно. Утверждения в обоих режимах только вручную."}
                       </div>
                     </div>
                     <span className="chip !text-[9px]">
