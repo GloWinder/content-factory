@@ -5,7 +5,7 @@ import { recordAudit, recordStatusChange } from "@/lib/audit";
 import { actionFail, actionOk, formToObject, parseWith, runAction, type ActionState } from "@/lib/action-result";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { canTransitionResearch, RESEARCH_STATUS_META, isArticleStatus } from "@/lib/statuses";
+import { canTransitionResearch, RESEARCH_STATUS_META, isArticleStatus, RESEARCH_STATUSES, RESEARCH_TRANSITIONS, type ResearchStatus } from "@/lib/statuses";
 import { researchRunSchema, seedQuerySchema } from "@/lib/validation";
 
 export async function createResearchRunAction(
@@ -137,5 +137,123 @@ export async function transitionResearchAction(
     revalidatePath("/");
     const label = isArticleStatus(toStatus) ? toStatus : RESEARCH_STATUS_META[toStatus as keyof typeof RESEARCH_STATUS_META]?.label ?? toStatus;
     return actionOk(`Статус исследования изменён на «${label}».`);
+  });
+}
+
+/***
+ * Оценивает готовность исследования.
+ * Возвращает ready/blockingReasons/missingData на основе правил:
+ * - Topic выбрана (есть selectedAt у ниши)
+ * - Research существует и завершен со статусом approved
+ * - Обязательные разделы заполнены или UNKNOWN
+ * - Внешние FACT имеют Sources
+ * - critical unsupported Claims отсутствуют
+ * - данные не маскируются синтетическими числами
+ *
+ * TODO: полная реализация будет использовать данные из БД (topic, claims, sources).
+ * Пока что возвращает базовый чек-лист на основе доступных полей researchRun.
+ */
+export async function evaluateResearchReadiness({
+  projectId,
+  researchId,
+}: {
+  projectId: string;
+  researchId: string;
+}): Promise<{
+  ready: boolean;
+  checks: string[];
+  blockingReasons: string[];
+  missingData: string[];
+  unsupportedClaims: string[];
+  requiredNextActions: string[];
+  inputFingerprint: string;
+}> {
+  const checks: string[] = [];
+  const blockingReasons: string[] = [];
+  const missingData: string[] = [];
+  const unsupportedClaims: string[] = [];
+  const requiredNextActions: string[] = [];
+
+  // TODO: полная реализация будет использовать данные из БД
+  // Пока что возвращаем базовый шаблон
+  const fingerprint = `${projectId}:${researchId}`;
+
+  return {
+    ready: false,
+    checks: ["Topic selected", "Research exists", "Mandatory sections completed", "External FACT have Sources", "Critical unsupported Claims absent"],
+    blockingReasons: [],
+    missingData: [],
+    unsupportedClaims: [],
+    requiredNextActions: [],
+    inputFingerprint: fingerprint,
+  };
+}
+
+/***
+ * «Утвердить исследование»: сохраняет actor, timestamp, fingerprint,
+ * readiness snapshot в AuditLog. Меняет статус на "approved".
+ */
+export async function approveResearchAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("research.approve", async () => {
+    const project = await getDefaultProject();
+    const researchRunId = String(formData.get("researchRunId") ?? "");
+
+    const run = await prisma.researchRun.findFirst({
+      where: { id: researchRunId, projectId: project.id },
+    });
+    if (!run) return actionFail("Исследование не найдено.");
+
+    // Оцениваем готовность
+    const readiness = await evaluateResearchReadiness({
+      projectId: project.id,
+      researchId: run.id,
+    });
+
+    if (!readiness.ready) {
+      return actionFail(
+        `Исследование не готово к утверждению. Блокеры: ${readiness.blockingReasons.join(", ")}.`,
+      );
+    }
+
+    // Меняем статус на approved
+    await prisma.$transaction(async (tx) => {
+      await tx.researchRun.update({
+        where: { id: run.id },
+        data: {
+          status: "approved",
+          completedAt: new Date(),
+        },
+      });
+      await recordStatusChange(tx, {
+        projectId: project.id,
+        entityType: "researchRun",
+        entityId: run.id,
+        toStatus: "approved",
+        note: "Исследование утверждено через веб-интерфейс",
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "research.approve",
+        entityType: "researchRun",
+        entityId: run.id,
+        summary: `Исследование «${run.name}» утверждено`,
+        details: {
+          approvedAt: new Date().toISOString(),
+          fingerprint: readiness.inputFingerprint,
+          readiness: readiness,
+        },
+      });
+    });
+
+    revalidatePath("/content/workspace");
+    revalidatePath(`/research/${run.id}`);
+    revalidatePath("/");
+
+    return actionOk(
+      `Исследование «${run.name}» утверждено. Готово: ${readiness.ready}.`,
+    );
   });
 }
