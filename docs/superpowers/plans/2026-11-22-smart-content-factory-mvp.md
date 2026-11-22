@@ -1,20 +1,19 @@
 # Smart Content Factory MVP — implementation plan
 
-> **Plan status:** PREPARED / BLOCKED until `waitingFor = SIMPLE_UX_MANUAL_REVIEW` is explicitly accepted. No implementation task may start until gate cleared and clean-worktree/status is revalidated.
+> **Plan status:** IMPLEMENTATION APPROVED. `SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION`; `SIMPLE UX MANUAL REVIEW = DEFERRED`; `SMART CONTENT FACTORY IMPLEMENTATION = APPROVED_TO_START`. This does not mean final UX acceptance.
 
 **Goal:** Extend the accepted CORE CONTENT/SIMPLE UX workflow into a controlled Factory: evidence-honest topic opportunities, competitor gap analysis, distinct concepts, per-concept article variants, channel-aware review, comparison and Markdown—reusing existing research/content/gates/model infrastructure.
 
-**Architecture:** `docs/smart-content-factory/architecture.md`. Worktree/branch: `C:\Users\ADMIN\Desktop\content-factory-smart-factory` / `feature/smart-content-factory-mvp`, base `906f32968d11e2863337a12f1fe5d09137136f90`. All implementation items gated on UX acceptance.
+**Architecture:** `docs/smart-content-factory/architecture.md`. Worktree/branch: `C:\Users\ADMIN\Desktop\content-factory-smart-factory` / `feature/smart-content-factory-mvp`, base `906f32968d11e2863337a12f1fe5d09137136f90`; documentation HEAD at start `74a5d3b5f7871cc0b54051f082de09f3d00ddf57`. Implementation items may proceed on approval; final SIMPLE UX manual review remains deferred.
 
 **Scope:** No rewrite/duplication of Project/Topic/Research/Source/Claim/ArticleVersion/Fact-check/Human Editing/Critic/approval/Jobs/routing/tracing/usage/budget/preferences. No external calls in Safe E2E. No publication, Analyzer, automatic policy correction, legal ad determination or real integrations where not configured.
 
-## Gate 0 — revalidation (before any code)
+## Gate 0 — completed revalidation and deeper read-only audit
 
-1. Obtain user confirmation that SIMPLE UX manual acceptance is complete. If not, do not code.
-2. Run `git status --short`, `git branch --show-current`, `git rev-parse HEAD`, `git worktree list`; confirm current branch is `feature/smart-content-factory-mvp`, base is accepted SIMPLE UX HEAD, worktree is clean, protected worktrees not checked out for editing.
-3. Run full read-only schema/migrations/provider audit. Inspect every remaining field/relation for Project/Channel/Topic/Wordstat/Research/Source/Claim/Competitor/Brief/Article/Version/Job/model traces/usage/budget/TestRun and existing seed/config/test cleanup. Document actual runtime integrations before asserting REAL status.
-4. Read relevant installed Next.js docs under `node_modules/next/dist/docs/` before any Next API/UI changes.
-5. Refine architecture/plan and migration strategy based on evidence. Preserve user’s explicit requirements and gate rules.
+1. Reconfirmed clean status, correct branch, HEAD `74a5d3b`, ancestry includes `906f329`, and protected worktree heads unchanged. SIMPLE UX base accepted for continuation; manual review deferred.
+2. Continue full read-only schema/migrations/provider audit. Inspect remaining fields/relations and configuration/test cleanup before schema mutations; never report REAL retrieval without runtime evidence.
+3. Read relevant installed Next.js docs under `node_modules/next/dist/docs/` before Next API/UI changes.
+4. Refine architecture/plan and migration strategy based on evidence, without pausing for routine milestone approvals.
 
 ## Milestone A — pure contracts, source statuses and channel profiles (TDD)
 

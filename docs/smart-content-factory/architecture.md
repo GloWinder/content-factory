@@ -6,7 +6,7 @@
 
 ## Gate и исходная точка
 
-Архитектура описывает реализацию поверх `feature/core-content-simple-ux` HEAD `906f329`. SIMPLE UX на этом base ещё ожидает ручной приёмки. До её принятия разрешены только аудит/документы; любые кодовые, schema, migration, UI или production-flow изменения запрещены. При снятии gate перед первым edit заново проверить Git status/branch/HEAD/worktrees и убедиться в чистоте отдельного worktree `feature/smart-content-factory-mvp`.
+`906f329` принят как техническая база: `SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION`; `SIMPLE UX MANUAL REVIEW = DEFERRED`; `SMART CONTENT FACTORY IMPLEMENTATION = APPROVED_TO_START`. Это не означает финальную пользовательскую приёмку SIMPLE UX. Factory реализуется в отдельном worktree. Если оболочку нужно поправить ради основного пути, изменение остаётся здесь и выделяется отдельным commit; UX worktree/branch не изменять.
 
 ## Пользовательский сценарий
 
@@ -145,6 +145,6 @@ Future Analyzer recommendations need evidence, confidence, sample size, expected
 
 Analyzer/statistical learning, publication analytics, automation maturity, autonomous publish: DEFERRED. Publication: NOT_IMPLEMENTED in Factory. External retrieval/model capabilities are only `REAL` after real configured provider calls with provenance; a schema/API interface alone is INTERFACE_ONLY, fixture provider is FIXTURE_ONLY. Never present uncollected/fixture data as market truth.
 
-## Decision pending
+## Implementation authorization
 
-Implementation starts only after explicit manual acceptance of SIMPLE UX and a fresh clean-worktree check. Then perform schema/migration/provider deep audit (including all relevant models, migrations, configuration and scripts), refine this architecture/plan if evidence changes it, run TDD and implement in the new worktree. No code has been modified by this architecture document.
+Implementation is approved to start on `feature/smart-content-factory-mvp` after the requested clean state/ancestry/worktree check. Manual SIMPLE UX review stays deferred and is not implied by this authorization. Before schema changes, perform the remaining field/migration/provider deep audit and refine the plan with evidence; then proceed through vertical slices and TDD. Do not modify protected worktrees.

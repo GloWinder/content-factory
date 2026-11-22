@@ -9,7 +9,7 @@
 
 Это не пустой проект и не основание строить второй workflow. Большая часть доменных сущностей и безопасных бизнес-контуров уже существует. Завод следует собирать поверх них, а не параллельно им.
 
-Однако исходная SIMPLE UX итерация на audit base ещё не принята человеком: отчёт `docs/ux/core-content-ux-implementation-report.md` фиксирует `waitingFor = SIMPLE_UX_MANUAL_REVIEW`. Поэтому этот аудит, архитектура и план подготовлены в отдельном worktree, но реализация продукта заблокирована до принятия SIMPLE UX. Не запускать миграции, не менять Prisma schema/actions/UI и не запускать production-like generation до снятия блокировки.
+Commit `906f329` принят как техническая база продолжения: `SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION`. Это не подтверждает полную ручную приёмку интерфейса: `SIMPLE UX MANUAL REVIEW = DEFERRED`. Реализация Smart Content Factory разрешена: `SMART CONTENT FACTORY IMPLEMENTATION = APPROVED_TO_START`. Если для основного пути потребуется исправление оболочки, оно допустимо только в этом worktree и отдельным commit; защищённая UX ветка не меняется.
 
 ## Состояние репозитория и изоляция
 
@@ -87,4 +87,4 @@
 
 ## Следующий разрешённый шаг
 
-Получить ручное принятие SIMPLE UX (`waitingFor = SIMPLE_UX_MANUAL_REVIEW`). После этого сверить `git status --short`, branch, HEAD и `git worktree list` заново; подтвердить чистый smart-factory worktree и актуальную базу. Только затем перейти к реализации плана `docs/superpowers/plans/2026-11-22-smart-content-factory-mvp.md`.
+Перед началом реализации проверить `git status --short`, branch, HEAD и `git worktree list`; техническая база `906f329` принята для продолжения, ручная приёмка SIMPLE UX остаётся deferred. Исправления SIMPLE оболочки допускаются только в smart-factory worktree, если необходимы для основного пути и выделены отдельным commit.
