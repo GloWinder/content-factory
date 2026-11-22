@@ -6,7 +6,7 @@ import { formatDateTime } from "@/lib/format";
 import { evaluateBriefReadiness } from "@/lib/brief-readiness";
 import { EXPERT_DATA_KINDS, EXPERT_DATA_KIND_META } from "@/lib/environments";
 import { BRIEF_STATUS_META, type BriefStatus } from "@/lib/statuses";
-import { answerExpertQuestionAction, refreshBriefReadinessAction, updateBriefAction } from "@/actions/briefs";
+import { answerExpertQuestionAction, approveBriefAction, refreshBriefReadinessAction, revokeBriefApprovalAction, updateBriefAction } from "@/actions/briefs";
 import { createArticleFromTopicAction } from "@/actions/topics";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { PageHeader, Section, EmptyState } from "@/components/ui";
@@ -556,6 +556,53 @@ export default async function BriefPage({ params }: { params: Promise<{ id: stri
               <p className="mt-2 text-[10px] leading-relaxed text-amber">
                 Статья не создаётся, пока ТЗ не готово. Не хватает: {readiness.missing.join("; ")}.
               </p>
+            )}
+          </Section>
+
+          <Section title="Утверждение ТЗ" description="Только человек утверждает ТЗ перед статьёй">
+            {brief.approvedAt ? (
+              <div className="space-y-2">
+                <div className="rounded-lg border border-lime/25 bg-lime/[0.06] p-3">
+                  <div className="text-[10px] text-lime">
+                    Утверждено {formatDateTime(brief.approvedAt)} · {brief.approvedBy ?? "local-user"}
+                  </div>
+                  {brief.approvalFingerprint && (
+                    <div className="mt-1 font-mono text-[9px] text-fog/50">
+                      fingerprint: {brief.approvalFingerprint}
+                    </div>
+                  )}
+                </div>
+                {!readiness.ok && (
+                  <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-2.5 text-[10px] leading-relaxed text-amber">
+                    Данные изменились после утверждения — снимите утверждение, исправьте и утвердите повторно.
+                  </div>
+                )}
+                <ActionForm
+                  action={revokeBriefApprovalAction}
+                  submitLabel="Снять утверждение"
+                  variant="default"
+                >
+                  <input type="hidden" name="briefId" value={brief.id} />
+                  <input name="reason" className="field" placeholder="Причина снятия (необязательно)" />
+                </ActionForm>
+              </div>
+            ) : readiness.ok ? (
+              <ActionForm
+                action={approveBriefAction}
+                submitLabel="Утвердить ТЗ"
+                variant="primary"
+              >
+                <input type="hidden" name="briefId" value={brief.id} />
+                <input name="note" className="field" placeholder="Комментарий (необязательно)" />
+                <p className="text-[9px] leading-relaxed text-fog/60">
+                  Проверяются: направление, тема, заголовок, исследование, аудитория, готовность ТЗ.
+                  Утверждение фиксируется в журнале аудита.
+                </p>
+              </ActionForm>
+            ) : (
+              <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-3 text-[10px] leading-relaxed text-amber">
+                Утверждение заблокировано, пока ТЗ не готово: {readiness.missing.join("; ")}.
+              </div>
             )}
           </Section>
 

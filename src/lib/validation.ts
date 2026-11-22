@@ -239,6 +239,11 @@ export const titleVariantArchiveSchema = z.object({
   reason: optionalText(2000),
 });
 
+export const briefRevokeApprovalSchema = z.object({
+  briefId: requiredText("ТЗ", 100),
+  reason: optionalText(2000),
+});
+
 export const topicSchema = z.object({
   title: requiredText("название темы", 250),
   directionId: optionalId,

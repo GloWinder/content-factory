@@ -612,6 +612,11 @@ model Brief {
   forbiddenClaims      String?
   readinessJson        String?
   readyAt              DateTime?
+  // Утверждение ТЗ человеком: снимок готовности + fingerprint для инвалидации.
+  approvedAt            DateTime?
+  approvedBy            String?
+  approvalFingerprint   String?
+  approvalSnapshotJson  String?
   goal                 String?
   targetAudience       String?
   keyPoints            String?
