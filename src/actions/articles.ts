@@ -696,3 +696,62 @@ export async function transitionArticleAction(
     return actionOk(`Статус статьи изменён на «${label}».`);
   });
 }
+
+export async function restoreArticleVersionAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("article.version.restore", async () => {
+    const project = await getDefaultProject();
+    const versionId = String(formData.get("versionId") ?? "");
+    const version = await prisma.articleVersion.findFirst({
+      where: { id: versionId, article: { projectId: project.id } },
+      include: { article: true },
+    });
+    if (!version) return actionFail("Версия не найдена.");
+    if (["published", "archived"].includes(version.article.status)) {
+      return actionFail("Опубликованную или архивную статью нельзя откатывать.");
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const aggregate = await tx.articleVersion.aggregate({
+        where: { articleId: version.articleId },
+        _max: { version: true },
+      });
+      const nextVersion = (aggregate._max.version ?? 0) + 1;
+      await tx.article.update({
+        where: { id: version.articleId },
+        data: {
+          title: version.title,
+          markdown: version.markdown,
+          excerpt: excerptFromMarkdown(version.markdown),
+          readingTime: estimateReadingTime(version.markdown),
+        },
+      });
+      await tx.articleVersion.create({
+        data: {
+          articleId: version.articleId,
+          version: nextVersion,
+          title: version.title,
+          markdown: version.markdown,
+          status: version.article.status,
+          changeNote: `Восстановлено из версии v${version.version}`,
+        },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "article.version.restore",
+        entityType: "article",
+        entityId: version.articleId,
+        summary: `Статья «${version.article.title}» откачена к версии v${version.version} (создана v${nextVersion})`,
+        details: { sourceVersion: version.version, newVersion: nextVersion },
+      });
+    });
+
+    revalidatePath(`/articles/${version.articleId}`);
+    revalidatePath("/articles");
+    revalidatePath("/content/workspace");
+    revalidatePath("/");
+    return actionOk(`Восстановлена версия v${version.version} статьи «${version.title}».`);
+  });
+}

@@ -24,6 +24,16 @@ import {
   updateTopicScoreAction,
   updateTopicAction,
 } from "@/actions/topics";
+import {
+  generateTitleVariantsAction,
+  rejectTitleVariantAction,
+  selectTitleVariantAction,
+} from "@/actions/title-variants";
+import {
+  TITLE_VARIANT_STATUS_LABELS,
+  TITLE_VARIANT_STATUS_TONES,
+  TITLE_VARIANT_SOURCE_LABELS,
+} from "@/lib/title-variants";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { PageHeader, Section, StatusBadge, Priority, EmptyState, KeyValue } from "@/components/ui";
 
@@ -57,6 +67,7 @@ export default async function TopicDetailPage({
       keywordCluster: { select: { id: true, name: true } },
       brief: { include: { expertAnswers: { orderBy: { createdAt: "asc" } } } },
       articles: { orderBy: { updatedAt: "desc" } },
+      titleVariants: { orderBy: [{ status: "asc" }, { createdAt: "asc" }] },
     },
   });
 

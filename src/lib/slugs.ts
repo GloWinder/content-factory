@@ -51,3 +51,13 @@ export async function uniqueDirectionSlug(projectId: string, name: string) {
     return Boolean(found);
   });
 }
+
+export async function uniqueNicheSlug(projectId: string, name: string) {
+  return uniqueSlug(slugify(name), async (slug) => {
+    const found = await prisma.niche.findUnique({
+      where: { projectId_slug: { projectId, slug } },
+      select: { id: true },
+    });
+    return Boolean(found);
+  });
+}

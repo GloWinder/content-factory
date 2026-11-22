@@ -17,11 +17,13 @@ import {
   approveArticleAction,
   autosaveArticleAction,
   resolveArticleCommentAction,
+  restoreArticleVersionAction,
   returnArticleAction,
   saveArticleAction,
   transitionArticleAction,
 } from "@/actions/articles";
 import { ActionButton, ActionForm } from "@/components/action-form";
+import { CopyButton } from "@/components/copy-button";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { PageHeader, Section, StatusBadge, EmptyState, KeyValue } from "@/components/ui";
 
@@ -597,6 +599,17 @@ export default async function ArticleDetailPage({
           </Section>
 
           <Section title="Версии" description={`${article.versions.length} последних версий`} id="versions">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <a
+                href={`/api/articles/${article.id}/markdown`}
+                download={`${article.slug}.md`}
+                className="btn !px-2.5 !py-1.5 !text-[11px]"
+              >
+                Скачать Markdown (.md)
+              </a>
+              <CopyButton value={article.markdown} label="Скопировать Markdown" />
+            </div>
+
             <form method="get" className="mb-3 rounded-lg border border-line-soft bg-ink/30 p-2.5">
               <div className="grid gap-2 sm:grid-cols-2">
                 <div>
@@ -671,10 +684,22 @@ export default async function ArticleDetailPage({
                     <span className="text-[9px] text-fog/60">{formatRelative(version.createdAt)}</span>
                   </div>
                   <div className="mt-1 text-[10px] text-fog-2">{version.changeNote ?? "Без комментария"}</div>
-                  <div className="mt-1 flex gap-2 font-mono text-[9px] text-fog/50">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[9px] text-fog/50">
                     <span>{countWords(version.markdown)} слов</span>
                     <span>·</span>
                     <span>{version.status}</span>
+                    {!["published", "archived"].includes(article.status) &&
+                      version.id !== article.versions[0]?.id && (
+                        <span className="ml-auto">
+                          <ActionButton
+                            action={restoreArticleVersionAction}
+                            fields={{ versionId: version.id }}
+                            label="Восстановить"
+                            variant="ghost"
+                            confirmText={`Восстановить статью из версии v${version.version}? Текущий текст будет сохранён как новая версия.`}
+                          />
+                        </span>
+                      )}
                   </div>
                 </div>
               ))}
