@@ -115,6 +115,12 @@ export const DEFAULT_SETTINGS = [
     description:
       "Веса внутренней оценки приоритизации тем. Сумма должна быть 100%. Оценка не является вероятностью выхода в топ.",
   },
+  {
+    key: "content.workflow_mode",
+    value: "SEMI_AUTOMATIC",
+    description:
+      "Режим контурного пайплайна: MANUAL — каждое действие по кнопке человека; SEMI_AUTOMATIC — после создания черновика рутинные проверки (факт-чек, редактура, критик) запускаются одной кнопкой «Проверить и улучшить статью», но ничего не утверждается без человека.",
+  },
 ] as const;
 
 export type SettingDefault = (typeof DEFAULT_SETTINGS)[number];

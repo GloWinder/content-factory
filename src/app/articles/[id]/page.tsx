@@ -11,6 +11,22 @@ import { getArticleReadiness } from "@/lib/readiness-service";
 import { getCriticSettings } from "@/lib/critic-settings";
 import { buildCriticInput } from "@/lib/content-critic-service";
 import { runCriticAction } from "@/actions/critic";
+import {
+  acceptHumanEditingAction,
+  approveFinalArticleAction,
+  generateArticleDraftAction,
+  getArticlePipelineView,
+  rejectHumanEditingAction,
+  regenerateArticleAction,
+  runArticleFactCheckAction,
+  runArticleCriticAction,
+  runBlockingRevisionAction,
+  runHumanEditingAction,
+  runReviewAndImproveAction,
+  resetArticlePipelineAction,
+  regenerateArticleSectionAction,
+} from "@/actions/content-pipeline";
+import { FACT_CHECK_RUN_VERDICT_LABELS, FACT_CHECK_VERDICT_LABELS, HUMAN_EDITING_MODE_LABELS, HUMAN_EDITING_MODES } from "@/lib/content-pipeline";
 import { CriticReportView } from "@/components/critic-report-view";
 import {
   addArticleCommentAction,
@@ -189,6 +205,26 @@ export default async function ArticleDetailPage({
     },
   ];
   const steps = workflowSteps.length > 0 ? workflowSteps : defaultWorkflow;
+
+  const pipeline = await getArticlePipelineView(project.id, article.id);
+  const pipelineStepTone: Record<string, string> = {
+    DONE: "border-lime/25 bg-lime/[0.06]",
+    READY: "border-cyan/25 bg-cyan/[0.06]",
+    BLOCKED: "border-amber/25 bg-amber/[0.06]",
+    WAITING_USER: "border-violet/25 bg-violet/[0.06]",
+    TODO: "border-line bg-ink/30",
+  };
+  const pipelineStepLabel: Record<string, string> = {
+    DONE: "Готово",
+    READY: "Доступно",
+    BLOCKED: "Заблокировано",
+    WAITING_USER: "Ждёт человека",
+    TODO: "Ожидает",
+  };
+  const editing = pipeline?.core.humanEditing ?? null;
+  const factCheck = pipeline?.core.factCheck ?? null;
+  const revision = pipeline?.core.blockingRevision ?? null;
+  const revisionSections = revision ? pipeline?.core.draft?.sections ?? [] : [];
 
   return (
     <div className="animate-fade-up">
@@ -430,6 +466,325 @@ export default async function ArticleDetailPage({
         </div>
 
         <div className="space-y-5">
+          <Section
+            title="Проверить и улучшить"
+            description={`Режим контура: ${pipeline?.mode ?? "SEMI_AUTOMATIC"}. Одна кнопка запускает факт-чек → редактуру → Critic. Утверждение — всегда вручную.`}
+          >
+            {pipeline && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`chip !text-[9px] ${
+                      pipeline.nextAction
+                        ? "!border-cyan/30 !bg-cyan/10 !text-cyan"
+                        : "!border-lime/30 !bg-lime/10 !text-lime"
+                    }`}
+                  >
+                    {pipeline.nextAction ? "Пайплайн ждёт шага" : "Пайплайн пройден"}
+                  </span>
+                  {pipeline.cost && (
+                    <span className="chip !text-[9px]">
+                      Стоимость:{" "}
+                      {pipeline.cost.status === "KNOWN"
+                        ? `${pipeline.cost.calls} вызов(ов)`
+                        : pipeline.cost.status === "PARTIAL"
+                          ? `частично (${pipeline.cost.calls} из ${pipeline.cost.calls + pipeline.cost.unattributedCalls})`
+                          : "UNKNOWN"}
+                    </span>
+                  )}
+                  {pipeline.core.finalApproval && (
+                    <span className="chip !text-[9px] !border-lime/30 !bg-lime/10 !text-lime">
+                      Утверждено {pipeline.core.finalApproval.at.slice(0, 10)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {pipeline.steps.map((step) => (
+                    <div key={step.key} className={`rounded-lg border p-2.5 ${pipelineStepTone[step.status]}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[11px] font-medium text-fog-2">{step.title}</span>
+                        <span className="font-mono text-[8px] uppercase tracking-wider text-fog/60">
+                          {pipelineStepLabel[step.status]}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[9px] leading-relaxed text-fog/70">{step.detail}</p>
+                      {step.blocking.length > 0 && (
+                        <ul className="mt-1 list-inside list-disc space-y-0.5 text-[9px] text-amber/90">
+                          {step.blocking.map((item, index) => (
+                            <li key={`${item}-${index}`}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {pipeline.cost?.warning && (
+                  <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-2 text-[9px] leading-relaxed text-amber">
+                    {pipeline.cost.warning}
+                  </div>
+                )}
+
+                {!pipeline.core.draft ? (
+                  <ActionForm
+                    action={generateArticleDraftAction}
+                    submitLabel="Сформировать черновик контура"
+                    variant="primary"
+                  >
+                    <input type="hidden" name="articleId" value={article.id} />
+                    <p className="text-[9px] text-fog/60">
+                      Требуется утверждённое ТЗ и утверждённое направление темы.
+                    </p>
+                  </ActionForm>
+                ) : (
+                  <div className="space-y-2">
+                    <ActionForm
+                      action={runReviewAndImproveAction}
+                      submitLabel="Проверить и улучшить статью"
+                      variant="primary"
+                    >
+                      <input type="hidden" name="articleId" value={article.id} />
+                      <p className="text-[9px] text-fog/60">
+                        SEMI_AUTOMATIC: факт-чек → человеческая редактура (BALANCED) → Content Critic.
+                        Ничего не утверждается автоматически.
+                      </p>
+                    </ActionForm>
+                  </div>
+                )}
+              </div>
+            )}
+          </Section>
+
+          {factCheck && (
+            <Section title="Факт-чек" description={`Вердикт: ${FACT_CHECK_RUN_VERDICT_LABELS[factCheck.verdict]}`}>
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="chip !text-[9px]">Подтверждено: {factCheck.counts.SUPPORTED}</span>
+                  <span className="chip !text-[9px]">Частично: {factCheck.counts.PARTIALLY_SUPPORTED}</span>
+                  <span className="chip !text-[9px]">Не подтверждено: {factCheck.counts.UNSUPPORTED}</span>
+                  <span className="chip !text-[9px]">Нужна проверка: {factCheck.counts.NEEDS_REVIEW}</span>
+                  {factCheck.blockingCount > 0 && (
+                    <span className="chip !text-[9px] !border-rose/30 !bg-rose/10 !text-rose">
+                      Блокирующих: {factCheck.blockingCount}
+                    </span>
+                  )}
+                </div>
+                {factCheck.results
+                  .filter((result) => result.verdict !== "SUPPORTED")
+                  .slice(0, 8)
+                  .map((result) => (
+                    <div
+                      key={result.claimId}
+                      className={`rounded-lg border p-2 text-[10px] leading-relaxed ${
+                        result.blocking ? "border-rose/25 bg-rose/[0.06]" : "border-line-soft bg-ink/30"
+                      }`}
+                    >
+                      <div className="text-fog-2">{result.text}</div>
+                      <div className="mt-0.5 text-[9px] text-fog/60">
+                        {FACT_CHECK_VERDICT_LABELS[result.verdict]}
+                        {result.blocking ? " · блокирует пайплайн" : ""} — {result.reason}
+                      </div>
+                      {result.sourceUrl && (
+                        <a
+                          href={result.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-0.5 inline-block text-[9px] text-cyan hover:underline"
+                        >
+                          Источник: {result.sourceTitle ?? result.sourceUrl}
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                <ActionForm
+                  action={runArticleFactCheckAction}
+                  submitLabel="Повторить факт-чек"
+                  variant="default"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                </ActionForm>
+              </div>
+            </Section>
+          )}
+
+          {editing && (
+            <Section
+              title="Человеческая редактура"
+              description={`Режим: ${HUMAN_EDITING_MODE_LABELS[editing.mode]}`}
+            >
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="chip !text-[9px]">
+                    Статус: {editing.status === "ACCEPTED" ? "принята" : editing.status === "REJECTED" ? "отклонена" : "ждёт решения"}
+                  </span>
+                  <span className="chip !text-[9px]">
+                    Правки: +{editing.summary.added}/−{editing.summary.removed}
+                  </span>
+                  <span className="chip !text-[9px]">
+                    Инвариант: {editing.invariant.ok ? "ок" : "нарушен"}
+                  </span>
+                </div>
+                {editing.summary.rules.length > 0 && (
+                  <ul className="list-inside list-disc space-y-0.5 text-[10px] text-fog">
+                    {editing.summary.rules.map((rule, index) => (
+                      <li key={`${rule}-${index}`}>{rule}</li>
+                    ))}
+                  </ul>
+                )}
+                {editing.summary.suggestions.length > 0 && (
+                  <ul className="list-inside list-disc space-y-0.5 text-[10px] text-violet">
+                    {editing.summary.suggestions.map((item, index) => (
+                      <li key={`${item}-${index}`}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+                {editing.status === "PROPOSED" && (
+                  <div className="flex flex-wrap items-start gap-2">
+                    <ActionButton
+                      action={acceptHumanEditingAction}
+                      fields={{ articleId: article.id }}
+                      label="Принять правки"
+                      variant="primary"
+                    />
+                    <ActionButton
+                      action={rejectHumanEditingAction}
+                      fields={{ articleId: article.id }}
+                      label="Отклонить"
+                    />
+                  </div>
+                )}
+                {editing.status !== "PROPOSED" && (
+                  <ActionForm
+                    action={runHumanEditingAction}
+                    submitLabel="Запустить редактуру заново"
+                    variant="default"
+                  >
+                    <input type="hidden" name="articleId" value={article.id} />
+                    <div>
+                      <label className="label" htmlFor="editingMode">
+                        Режим
+                      </label>
+                      <select id="editingMode" name="mode" className="field" defaultValue="BALANCED">
+                        {HUMAN_EDITING_MODES.map((value) => (
+                          <option key={value} value={value}>
+                            {HUMAN_EDITING_MODE_LABELS[value]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </ActionForm>
+                )}
+              </div>
+            </Section>
+          )}
+
+          {revision && (
+            <Section title="Блокирующая доработка" description={`Выполнена ${revision.at.slice(0, 10)} (1 из 1)`}>
+              <div className="space-y-2 text-[10px] leading-relaxed text-fog">
+                <div>Секций правлено: {revision.sections.join(", ") || "—"}</div>
+                <div>Утверждений перепроверено: {revision.claimsRechecked}</div>
+                <div>Critic: {revision.criticReportId ?? "—"}</div>
+                <div className="text-violet">Статья ждёт вашего просмотра (WAITING_USER_REVIEW).</div>
+                {revisionSections.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer text-cyan hover:underline">
+                      Точечная правка секции (после доработки)
+                    </summary>
+                    <ActionForm
+                      action={regenerateArticleSectionAction}
+                      submitLabel="Обновить секцию"
+                      variant="default"
+                      className="mt-2"
+                    >
+                      <input type="hidden" name="articleId" value={article.id} />
+                      <div>
+                        <label className="label" htmlFor="sectionHeading">
+                          Секция
+                        </label>
+                        <select id="sectionHeading" name="heading" className="field">
+                          {revisionSections.map((heading) => (
+                            <option key={heading} value={heading}>
+                              {heading}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <textarea
+                        name="replacement"
+                        className="field min-h-20"
+                        placeholder="Новый текст секции"
+                        required
+                      />
+                    </ActionForm>
+                  </details>
+                )}
+              </div>
+            </Section>
+          )}
+
+          <Section title="Дополнительные действия" description="Редкие операции контура">
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-[10px] text-cyan hover:underline">
+                Показать редкие действия
+              </summary>
+              <div className="space-y-3 pt-2">
+                <ActionForm
+                  action={runHumanEditingAction}
+                  submitLabel="Запустить редактуру"
+                  variant="default"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                  <div>
+                    <label className="label" htmlFor="editingModeExtra">
+                      Режим редактуры
+                    </label>
+                    <select id="editingModeExtra" name="mode" className="field" defaultValue="BALANCED">
+                      {HUMAN_EDITING_MODES.map((value) => (
+                        <option key={value} value={value}>
+                          {HUMAN_EDITING_MODE_LABELS[value]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </ActionForm>
+
+                <ActionForm
+                  action={runArticleCriticAction}
+                  submitLabel="Запустить Content Critic"
+                  variant="default"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                </ActionForm>
+
+                <ActionForm
+                  action={regenerateArticleAction}
+                  submitLabel="Перегенерировать черновик"
+                  variant="default"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                  <input
+                    name="requestedModel"
+                    className="field"
+                    placeholder="Модель (необязательно)"
+                  />
+                  <p className="text-[9px] text-fog/60">
+                    Фактическая модель фиксируется как UNKNOWN, если провайдер её не сообщил.
+                  </p>
+                </ActionForm>
+
+                <ActionForm
+                  action={resetArticlePipelineAction}
+                  submitLabel="Сбросить результаты контура"
+                  variant="default"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                  <input name="reason" className="field" placeholder="Причина сброса (необязательно)" />
+                </ActionForm>
+              </div>
+            </details>
+          </Section>
+
           <Section title="Переход статуса" description="Только разрешённые переходы">
             {nextStatuses.length > 0 ? (
               <ActionForm action={transitionArticleAction} submitLabel="Перевести">
@@ -543,6 +898,38 @@ export default async function ArticleDetailPage({
           </Section>
 
           <Section title="Утверждение" description="Итоговая версия и возврат на доработку">
+            {factCheck && factCheck.stopsPipeline && (
+              <div className="mb-3 rounded-lg border border-rose/25 bg-rose/[0.06] p-3 text-[10px] leading-relaxed text-rose">
+                Пайплайн остановлен факт-чеком: блокирующих утверждений {factCheck.blockingCount}. Разберите их в разделе «Утверждения».
+              </div>
+            )}
+            {latestCritic &&
+              latestCritic.status === "completed" &&
+              latestCritic.overallVerdict !== "PUBLISH" &&
+              !revision && (
+                <details className="mb-3 rounded-lg border border-violet/25 bg-violet/[0.06] p-3">
+                  <summary className="cursor-pointer text-[10px] text-violet hover:underline">
+                    Critic требует доработки ({latestCritic.overallVerdict}) — доступна одна блокирующая доработка
+                  </summary>
+                  <ActionForm
+                    action={runBlockingRevisionAction}
+                    submitLabel="Выполнить блокирующую доработку"
+                    variant="default"
+                    className="mt-2"
+                  >
+                    <input type="hidden" name="articleId" value={article.id} />
+                    <input
+                      name="edits"
+                      className="field font-mono !text-[10px]"
+                      placeholder='[{"heading":"Название секции","replacement":"новый текст секции"}]'
+                      required
+                    />
+                    <p className="text-[9px] text-fog/60">
+                      JSON-массив: секция → новый текст. Затронутые утверждения перепроверяются, Critic перезапускается один раз.
+                    </p>
+                  </ActionForm>
+                </details>
+              )}
             {["human-review", "images"].includes(article.status) ? (
               <ActionForm action={approveArticleAction} submitLabel="Утвердить статью" variant="primary">
                 <input type="hidden" name="articleId" value={article.id} />
@@ -562,6 +949,22 @@ export default async function ArticleDetailPage({
               <p className="text-[11px] text-fog">
                 Утверждение доступно на этапе «Человеческая редактура» или «Изображения».
               </p>
+            )}
+            {pipeline && !pipeline.core.finalApproval && pipeline.nextAction === "final" && (
+              <div className="mt-3 border-t border-line-soft pt-3">
+                <ActionForm
+                  action={approveFinalArticleAction}
+                  submitLabel="Финально утвердить статью"
+                  variant="primary"
+                >
+                  <input type="hidden" name="articleId" value={article.id} />
+                  <input name="note" className="field" placeholder="Комментарий (необязательно)" />
+                  <p className="text-[9px] text-fog/60">
+                    Финальное утверждение требует: факт-чек без блокирующих, обработанную редактуру,
+                    Critic PUBLISH (или выполненную доработку), закрытые комментарии.
+                  </p>
+                </ActionForm>
+              </div>
             )}
             {!["published", "archived"].includes(article.status) && (
               <div className="mt-3 border-t border-line-soft pt-3">
