@@ -17,6 +17,7 @@ import {
   channelProfileFor,
   createArticleConcepts,
   factoryVariantCreationBlocker,
+  factoryContextFromResearch,
   factoryRunBelongsToProject,
   opportunityInputsFromResearch,
   resolveFactoryConceptTopicId,
@@ -1016,7 +1017,24 @@ export async function applyFactoryResearchToOpportunitiesAction(_prev: ActionSta
         channel: run.channel as FactoryChannel,
         primaryGoal: run.primaryGoal as ContentGoal,
       })),
-      selectedOpportunityJson: JSON.stringify({ ...(selected ?? {}), audience, source: "FIXTURE", evidenceStatus: "FIXTURE" }),
+      selectedOpportunityJson: JSON.stringify({
+        ...(selected ?? {}),
+        audience,
+        pain: factoryContextFromResearch({
+          audience,
+          channel: run.channel,
+          contentGoal: run.primaryGoal,
+          findings: research.findings,
+        }).pains[0] || (selected?.pain ?? "Проблема аудитории требует уточнения"),
+        need: factoryContextFromResearch({
+          audience,
+          channel: run.channel,
+          contentGoal: run.primaryGoal,
+          findings: research.findings,
+        }).needs[0] || (selected?.need ?? "Получить понятный ответ и следующий шаг"),
+        source: "FIXTURE",
+        evidenceStatus: "FIXTURE",
+      }),
       status: "TOPICS_READY",
     } });
     revalidatePath("/content/workspace");
