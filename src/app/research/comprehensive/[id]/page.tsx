@@ -7,7 +7,6 @@ import {
   BLOCK_CONTINUE_STEP,
   COMPREHENSIVE_BLOCK_BY_KEY,
   COMPREHENSIVE_BLOCK_STATUS_LABELS,
-  COMPREHENSIVE_COMPLETENESS_LABELS,
   COMPREHENSIVE_DEPTH_LABELS,
   CONFIDENCE_LABELS,
   EVIDENCE_LEVEL_LABELS,
@@ -18,7 +17,7 @@ import {
   resumeComprehensiveAction,
   startFixtureResearchWorkerAction,
 } from "@/actions/comprehensive-research";
-import { resolveResearchDisplayStatus } from "@/lib/research-fixture-worker";
+import { evidenceExplanation, resolveResearchDisplayStatus } from "@/lib/research-fixture-worker";
 import { ActionButton } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { CopyButton } from "@/components/copy-button";
@@ -422,11 +421,7 @@ export default async function ComprehensiveResearchPage({
                             </div>
                           </div>
                           <p className="mt-1 text-[11px] font-medium text-fog-2">
-                            Основание: {finding.evidenceLevel === "FOUND" && finding.dataOrigin === "FIXTURE"
-                              ? "демонстрационный пример подтверждённой находки; реальный источник не запрашивался"
-                              : EVIDENCE_LEVEL_LABELS[finding.evidenceLevel] ?? finding.evidenceLevel}
-                            {" · Источник: "}
-                            {finding.dataOrigin === "FIXTURE" ? "тестовые данные" : finding.dataOrigin}
+                            Основание: {evidenceExplanation(finding.evidenceLevel, finding.dataOrigin).short}
                           </p>
                           {finding.summary && (
                             <p className="mt-1 text-[11px] leading-relaxed text-fog-2">
@@ -440,6 +435,12 @@ export default async function ComprehensiveResearchPage({
                           )}
                           <details className="mt-2">
                             <summary className="min-h-8 cursor-pointer py-1 text-[10px] text-fog">Экспертные подробности</summary>
+                            <p className="mt-2 text-[10px] leading-relaxed text-fog-2">
+                              Подробное объяснение: {evidenceExplanation(finding.evidenceLevel, finding.dataOrigin).detail}
+                            </p>
+                            <div className="mt-1 font-mono text-[9px] text-fog/60">
+                              Evidence Status: {finding.evidenceLevel} · Data Origin: {finding.dataOrigin}
+                            </div>
                             {orderedKeys.length > 0 && (
                               <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
                                 {orderedKeys.map((key) => (
@@ -483,9 +484,11 @@ export default async function ComprehensiveResearchPage({
               {research.findings.length} / {research.maxResults}
             </KeyValue>
             <KeyValue label="Осталось всего">{totalRemaining}</KeyValue>
-            <KeyValue label="Полнота">
-              {COMPREHENSIVE_COMPLETENESS_LABELS[research.researchCompleteness] ??
-                research.researchCompleteness}
+            <KeyValue label="Обработка обязательных блоков">
+              {settled} из {research.blocks.length}, {settled === research.blocks.length ? "завершена" : "в работе"}
+            </KeyValue>
+            <KeyValue label="Полнота исследования рынка">
+              не оценивалась · {research.dataOrigin === "FIXTURE" ? "DEMO_ONLY" : "NOT_EVALUATED"} · реальные источники не запрашивались
             </KeyValue>
             <KeyValue label="Создано">{formatDateTime(research.createdAt)}</KeyValue>
             <KeyValue label="Завершено">{formatDateTime(research.completedAt)}</KeyValue>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  evidenceExplanation,
   fixtureFindingsForBlock,
   isGenericFixtureTitle,
   isHeartbeatStale,
@@ -70,6 +71,33 @@ describe("research fixture worker", () => {
     expect(titles.some((title) => isGenericFixtureTitle(title))).toBe(false);
     expect(findings.every((item) => item.dataOrigin === "FIXTURE")).toBe(true);
     expect(findings.every((item) => typeof item.usefulFor === "string" && item.usefulFor.length > 10)).toBe(true);
+  });
+
+  it("gives each evidence status a distinct demo explanation", () => {
+    const found = evidenceExplanation("FOUND", "FIXTURE");
+    expect(found.short).toContain("Реальный источник не запрашивался");
+    expect(found.detail).toContain("Демонстрационный пример подтверждённой находки");
+
+    for (const level of ["INFERRED", "EXPERT", "UNKNOWN"] as const) {
+      const explanation = evidenceExplanation(level, "FIXTURE");
+      expect(explanation.short + explanation.detail).not.toContain("подтверждённая находка");
+    }
+    expect(evidenceExplanation("INFERRED", "FIXTURE").short).toContain("аналитический вывод");
+    expect(evidenceExplanation("EXPERT", "FIXTURE").detail).not.toContain("опыт владельца");
+    expect(evidenceExplanation("EXPERT", "FIXTURE").short).toContain("экспертная гипотеза");
+    expect(evidenceExplanation("UNKNOWN", "FIXTURE").short).toContain("Данных недостаточно");
+  });
+
+  it("distinguishes EXPERT by data origin without changing provenance", () => {
+    expect(evidenceExplanation("EXPERT", "USER_INPUT").short).toContain("пользователя");
+    expect(evidenceExplanation("EXPERT", "SAVED_PROJECT_DATA").short).toContain("проекта");
+    expect(evidenceExplanation("EXPERT", "MANUAL").short).toContain("вручную");
+    expect(evidenceExplanation("EXPERT", "FIXTURE").short).not.toContain("пользователя");
+  });
+
+  it("separates workflow completion from market research completeness", () => {
+    expect(evidenceExplanation("FOUND", "FIXTURE").marketCompleteness).toBe("DEMO_ONLY");
+    expect(evidenceExplanation("FOUND", "REAL_SOURCE").marketCompleteness).toBe("NOT_EVALUATED");
   });
 
   it("separates evidence status from data origin and market completeness", () => {

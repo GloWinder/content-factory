@@ -93,6 +93,56 @@ export function marketCompletenessFor(dataOrigin: string) {
   return dataOrigin === "FIXTURE" ? "DEMO_ONLY" : "NOT_EVALUATED";
 }
 
+export function evidenceExplanation(evidenceLevel: string, dataOrigin: string) {
+  const marketCompleteness = marketCompletenessFor(dataOrigin);
+  if (dataOrigin === "FIXTURE") {
+    switch (evidenceLevel) {
+      case "FOUND":
+        return {
+          short: "Тестовый пример. Реальный источник не запрашивался.",
+          detail: "Демонстрационный пример подтверждённой находки. Реальный источник не запрашивался.",
+          marketCompleteness,
+        };
+      case "INFERRED":
+        return {
+          short: "Демонстрационный аналитический вывод.",
+          detail: "Демонстрационный аналитический вывод. Реальный источник не запрашивался.",
+          marketCompleteness,
+        };
+      case "EXPERT":
+        return {
+          short: "Демонстрационная экспертная гипотеза.",
+          detail: "Демонстрационная экспертная гипотеза. Она не подтверждена внешним источником.",
+          marketCompleteness,
+        };
+      case "UNKNOWN":
+        return {
+          short: "Данных недостаточно. Требуется проверка.",
+          detail: "Демонстрационный вопрос, по которому данных недостаточно. Требуется проверка по реальным источникам.",
+          marketCompleteness,
+        };
+    }
+  }
+  if (evidenceLevel === "EXPERT") {
+    const short = dataOrigin === "USER_INPUT"
+      ? "Экспертное утверждение пользователя."
+      : dataOrigin === "SAVED_PROJECT_DATA"
+        ? "Экспертное знание проекта."
+        : dataOrigin === "MANUAL"
+          ? "Экспертное утверждение, добавленное вручную."
+          : "Экспертное утверждение.";
+    return { short, detail: short, marketCompleteness };
+  }
+  const realLabels: Record<string, string> = {
+    FOUND: "FOUND — найдено в источнике",
+    INFERRED: "INFERRED — аналитический вывод",
+    EXPERT: "EXPERT — экспертное утверждение",
+    UNKNOWN: "UNKNOWN — данных недостаточно",
+  };
+  const short = realLabels[evidenceLevel] ?? evidenceLevel;
+  return { short, detail: short, marketCompleteness };
+}
+
 const GENERIC_PLACEHOLDERS = new Set([
   "Частотный запрос аудитории", "Похожий запрос", "Сезонный запрос", "Данные не собраны",
   "Повторяющийся заголовок в выдаче", "Пробел в сниппете", "Возможный интент", "Позиция неизвестна",
@@ -203,7 +253,7 @@ export function fixtureFindingsForBlock(
   const limit = Math.max(0, Math.min(blockLimit, remainingTotal));
   return seeds.slice(0, limit).map((seed) => ({
     title: seed.title,
-    summary: `Демонстрационный пример подтверждённой находки. Реальный источник не запрашивался. Аудитория: ${context?.targetAudience ?? "не указана"}.`,
+    summary: "Пример по заданной теме; внешние источники не вызывались.",
     category: blockKey,
     evidenceLevel: seed.evidence,
     sourceUrl: undefined,

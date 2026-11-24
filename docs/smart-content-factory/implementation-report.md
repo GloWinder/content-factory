@@ -19,6 +19,8 @@ RESEARCH CONTEXT PRESERVATION = PASSED.
 FIXTURE CONTENT QUALITY = PASSED.
 EVIDENCE PRESENTATION = PASSED.
 WORKFLOW COMPLETION DISPLAY = PASSED.
+AUDIENCE CONSISTENCY = PASSED.
+CURRENT MANUAL AUDIENCE = «женщины 25–60».
 RESEARCH USER VALUE = READY.
 MARKET RESEARCH COMPLETENESS = DEMO_ONLY.
 FIXTURE-BASED MVP MANUAL REVIEW = READY.
@@ -55,7 +57,9 @@ waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
 
 **Исправление:** `FactoryRun` получил `researchId`; ComprehensiveResearch — `sourceFactoryRunId`, `channel`, `contentGoal`, `dataOrigin`, `marketCompleteness`; ComprehensiveFinding — `dataOrigin`, `usefulFor`. Добавлены действия `startFactoryResearchAction` и `applyFactoryResearchToOpportunitiesAction`: исследование создаётся с контекстом запуска, worker автоматически обрабатывает 7 блоков, находки превращаются в Topic Opportunities и передают боль/потребность в Brief. Fixture-находки теперь предметные (сценарий «рецепты из холодильника»: конкретные запросы, архетипы SERP/конкурентов, боли, потребности, пары боль→решение, пробелы) и детерминированно адаптируются к product/audience/region/channel/contentGoal. Evidence status и Data origin разделены; FOUND+FIXTURE поясняется; market completeness показывает DEMO_ONLY; технические поля перенесены в «Экспертные подробности».
 
-**Browser walkthrough:** создано исследование «Рецепты...» / «женщины 25–55» / Россия → аудитория не изменилась, worker автоматически завершил 7/7, 36 находок, FOUND 6 / INFERRED 19 / EXPERT 10 / UNKNOWN 1, DEMO badge, пояснение «реальный источник не запрашивался», DEMO_ONLY, 0 console errors. Factory path: research из запуска → находки в возможностях → заголовки по выбранной теме → 4 концепции → 2 варианта → Brief с `segment="женщины 25–55"`.
+**Browser walkthrough:** создано исследование «Рецепты...» / «женщины 25–55» / Россия → аудитория не изменилась, worker автоматически завершил 7/7, 36 находок, FOUND 6 / INFERRED 19 / EXPERT 10 / UNKNOWN 1, DEMO badge, DEMO_ONLY, 0 console errors. Factory path: research из запуска → находки в возможностях → заголовки по выбранной теме → 4 концепции → 2 варианта → Brief с исходным `segment="женщины 25–55"`. Затем пользователь вручную изменил аудиторию на «женщины 25–60»; это значение корректно сохранилось в ComprehensiveResearch, на странице исследования, в fixture findings, Topic Opportunities и Brief. Значение 25–60 не нормализовалось и не откатывалось — это ожидаемое ручное изменение, не regression defect.
+
+**Семантика UI пояснений:** FOUND+DEMO — «Демонстрационный пример подтверждённой находки. Реальный источник не запрашивался»; INFERRED+DEMO — «Демонстрационный аналитический вывод. Реальный источник не запрашивался»; EXPERT+DEMO — «Демонстрационная экспертная гипотеза. Она не подтверждена внешним источником»; UNKNOWN+DEMO — «Демонстрационный вопрос, по которому данных недостаточно. Требуется проверка по реальным источникам». EXPERT различается по Data Origin (USER_INPUT / SAVED_PROJECT_DATA / MANUAL / FIXTURE). В SIMPLE UX карточки компактные, полный provenance — в «Экспертных подробностях». Входные данные показывают «Обработка обязательных блоков: 7 из 7, завершена» и «Полнота исследования рынка: не оценивалась · DEMO_ONLY», без формулировки «Полнота: Полное».
 
 ## Блокирующий дефект research worker — устранён
 
