@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSyncExternalStore } from "react";
+import { getStoredUiMode, UI_MODE_STORAGE_KEY, type UiMode } from "@/lib/ui-mode";
 
 const NAV = [
   { href: "/", label: "Главная", icon: "grid" },
@@ -13,6 +15,7 @@ const NAV = [
   { href: "/market", label: "Рынок", icon: "chart" },
   { href: "/opportunities", label: "Матрица", icon: "matrix" },
   { href: "/research", label: "Исследования", icon: "search" },
+  { href: "/research?view=results", label: "Результаты", icon: "file" },
   { href: "/wordstat", label: "Wordstat", icon: "wordstat" },
   { href: "/directions", label: "Направления", icon: "compass" },
   { href: "/topics", label: "Темы статей", icon: "layers" },
@@ -30,6 +33,17 @@ const NAV = [
   { href: "/log", label: "Журнал", icon: "list" },
   { href: "/settings", label: "Настройки", icon: "sliders" },
 ] as const;
+
+const SIMPLE_HREFS = new Set([
+  "/",
+  "/content/workspace",
+  "/projects",
+  "/research",
+  "/research?view=results",
+  "/topics",
+  "/articles",
+  "/settings",
+]);
 
 function Icon({ name, className = "h-4 w-4" }: { name: string; className?: string }) {
   const common = {
@@ -173,58 +187,82 @@ function Icon({ name, className = "h-4 w-4" }: { name: string; className?: strin
 
 export function NavLinks({ mobile = false }: { mobile?: boolean }) {
   const pathname = usePathname();
+  const mode = useSyncExternalStore(
+    (onStoreChange) => {
+      window.addEventListener("core-content-ui-mode-change", onStoreChange);
+      return () => window.removeEventListener("core-content-ui-mode-change", onStoreChange);
+    },
+    () => getStoredUiMode(window.localStorage.getItem(UI_MODE_STORAGE_KEY)),
+    () => "SIMPLE" as UiMode,
+  );
+  const isSimple = mode === "SIMPLE";
+  const primary = isSimple ? NAV.filter((item) => SIMPLE_HREFS.has(item.href)) : NAV;
+  const expert = isSimple ? NAV.filter((item) => !SIMPLE_HREFS.has(item.href)) : [];
+
+  const link = (item: (typeof NAV)[number]) => {
+    const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        className={`group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition ${
+          active
+            ? "bg-lime/10 text-lime shadow-[inset_2px_0_0_var(--color-lime)]"
+            : "text-fog hover:bg-white/[0.04] hover:text-paper"
+        }`}
+      >
+        <Icon name={item.icon} className={`h-4 w-4 ${active ? "text-lime" : "text-fog/70 group-hover:text-fog"}`} />
+        <span>{item.label}</span>
+      </Link>
+    );
+  };
 
   if (mobile) {
     return (
-      <nav className="flex flex-wrap gap-1 pb-1">
-        {NAV.map((item) => {
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition ${
-                active
-                  ? "bg-lime/10 text-lime"
-                  : "text-fog hover:bg-white/5 hover:text-paper"
-              }`}
-            >
-              <Icon name={item.icon} className="h-3.5 w-3.5" />
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
+      <div className="pb-1">
+        <nav className="flex flex-wrap gap-1">
+          {primary.map((item) => {
+            const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition ${
+                  active ? "bg-lime/10 text-lime" : "text-fog hover:bg-white/5 hover:text-paper"
+                }`}
+              >
+                <Icon name={item.icon} className="h-3.5 w-3.5" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        {expert.length > 0 && (
+          <details className="mt-2">
+            <summary className="min-h-10 cursor-pointer py-2 text-xs text-fog">Экспертные инструменты</summary>
+            <nav className="mt-1 flex flex-wrap gap-1">
+              {expert.map((item) => (
+                <Link key={item.href} href={item.href} className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-fog hover:bg-white/5 hover:text-paper">
+                  <Icon name={item.icon} className="h-3.5 w-3.5" />
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </details>
+        )}
+      </div>
     );
   }
 
   return (
-    <nav className="flex flex-col gap-0.5">
-      {NAV.map((item) => {
-        const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={`group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition ${
-              active
-                ? "bg-lime/10 text-lime shadow-[inset_2px_0_0_var(--color-lime)]"
-                : "text-fog hover:bg-white/[0.04] hover:text-paper"
-            }`}
-          >
-            <Icon
-              name={item.icon}
-              className={`h-4 w-4 ${active ? "text-lime" : "text-fog/70 group-hover:text-fog"}`}
-            />
-            <span>{item.label}</span>
-            {item.href === "/publications" && (
-              <span className="ml-auto rounded-full bg-amber/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber">
-                draft
-              </span>
-            )}
-          </Link>
-        );
-      })}
-    </nav>
+    <div className="flex flex-col gap-0.5">
+      <nav className="flex flex-col gap-0.5">{primary.map(link)}</nav>
+      {expert.length > 0 && (
+        <details className="mt-2">
+          <summary className="min-h-10 cursor-pointer rounded-lg px-3 py-2 text-[13px] text-fog">Экспертные инструменты</summary>
+          <nav className="mt-1 flex flex-col gap-0.5">{expert.map(link)}</nav>
+        </details>
+      )}
+    </div>
   );
 }
