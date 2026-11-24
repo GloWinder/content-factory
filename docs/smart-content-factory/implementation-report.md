@@ -13,6 +13,14 @@ SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION.
 SIMPLE UX MANUAL REVIEW = DEFERRED.
 SMART CONTENT FACTORY = PARTIALLY_IMPLEMENTED.
 FIXTURE-BASED MVP = IMPLEMENTED.
+RESEARCH WORKER EXECUTION = PASSED.
+RESEARCH STATE MACHINE = PASSED.
+RESEARCH CONTEXT PRESERVATION = PASSED.
+FIXTURE CONTENT QUALITY = PASSED.
+EVIDENCE PRESENTATION = PASSED.
+WORKFLOW COMPLETION DISPLAY = PASSED.
+RESEARCH USER VALUE = READY.
+MARKET RESEARCH COMPLETENESS = DEMO_ONLY.
 FIXTURE-BASED MVP MANUAL REVIEW = READY.
 SMART CONTENT FACTORY MANUAL REVIEW = READY.
 PRODUCTION READY FACTORY = NOT_IMPLEMENTED.
@@ -40,6 +48,14 @@ waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
 - **A. FIXTURE-BASED MVP MANUAL REVIEW** — IMPLEMENTED/READY. Все обязательные критерии §18 плана подтверждены browser-проходом, Safe E2E (48 проверок), build и 326 unit/integration tests. Отсутствие реальных Wordstat/SERP/competitor retrieval, model credentials и публикации не блокирует этот уровень: источники честно маркируются, fixture не выдаётся за реальные данные.
 - **B. MODEL-BACKED DEVELOPMENT FLOW** — NOT_IMPLEMENTED. Factory использует детерминированные снимки и существующий deterministic draft pipeline; отдельный opt-in model-backed script с реальными вызовами не создан.
 - **C. PRODUCTION READY FACTORY** — NOT_IMPLEMENTED. Требуются реальные acquisition-интеграции, model-backed generation с трассировкой стоимости и production-grade мониторинг; Analyzer и публикация остаются последующими итерациями плана.
+
+## Контекст и качество fixture-находок — исправлено
+
+**Корневые причины:** (1) factory-запуск не создавал `ComprehensiveResearch` и не передавал `targetAudience`/Channel/Content Goal в исследование; (2) fixture worker генерировал абстрактные placeholder-названия без использования `productService`, аудитории, региона и канала; (3) evidence status FOUND и data origin FIXTURE не были разделены, а `researchCompleteness=COMPLETE` показывался как «Полнота: Полное»; (4) технические поля payload/sourceUrl/blockKey отображались на первом уровне UI.
+
+**Исправление:** `FactoryRun` получил `researchId`; ComprehensiveResearch — `sourceFactoryRunId`, `channel`, `contentGoal`, `dataOrigin`, `marketCompleteness`; ComprehensiveFinding — `dataOrigin`, `usefulFor`. Добавлены действия `startFactoryResearchAction` и `applyFactoryResearchToOpportunitiesAction`: исследование создаётся с контекстом запуска, worker автоматически обрабатывает 7 блоков, находки превращаются в Topic Opportunities и передают боль/потребность в Brief. Fixture-находки теперь предметные (сценарий «рецепты из холодильника»: конкретные запросы, архетипы SERP/конкурентов, боли, потребности, пары боль→решение, пробелы) и детерминированно адаптируются к product/audience/region/channel/contentGoal. Evidence status и Data origin разделены; FOUND+FIXTURE поясняется; market completeness показывает DEMO_ONLY; технические поля перенесены в «Экспертные подробности».
+
+**Browser walkthrough:** создано исследование «Рецепты...» / «женщины 25–55» / Россия → аудитория не изменилась, worker автоматически завершил 7/7, 36 находок, FOUND 6 / INFERRED 19 / EXPERT 10 / UNKNOWN 1, DEMO badge, пояснение «реальный источник не запрашивался», DEMO_ONLY, 0 console errors. Factory path: research из запуска → находки в возможностях → заголовки по выбранной теме → 4 концепции → 2 варианта → Brief с `segment="женщины 25–55"`.
 
 ## Блокирующий дефект research worker — устранён
 
