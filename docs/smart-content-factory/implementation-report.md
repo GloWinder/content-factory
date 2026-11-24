@@ -13,6 +13,14 @@ SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION.
 SIMPLE UX MANUAL REVIEW = DEFERRED.
 SMART CONTENT FACTORY = PARTIALLY_IMPLEMENTED.
 FIXTURE-BASED MVP = IMPLEMENTED.
+RESEARCH SIMPLE UX = IMPLEMENTED.
+RESEARCH DECISION SUMMARY = IMPLEMENTED.
+TOPIC RECOMMENDATIONS = IMPLEMENTED.
+PROGRESSIVE DISCLOSURE = IMPLEMENTED.
+SIMPLE NAVIGATION = IMPLEMENTED.
+EXPERT DETAILS = IMPLEMENTED.
+RESPONSIVE RESEARCH UX = PASSED.
+ACCESSIBILITY = PASSED.
 RESEARCH WORKER EXECUTION = PASSED.
 RESEARCH STATE MACHINE = PASSED.
 RESEARCH CONTEXT PRESERVATION = PASSED.
@@ -50,6 +58,14 @@ waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
 - **A. FIXTURE-BASED MVP MANUAL REVIEW** — IMPLEMENTED/READY. Все обязательные критерии §18 плана подтверждены browser-проходом, Safe E2E (48 проверок), build и 326 unit/integration tests. Отсутствие реальных Wordstat/SERP/competitor retrieval, model credentials и публикации не блокирует этот уровень: источники честно маркируются, fixture не выдаётся за реальные данные.
 - **B. MODEL-BACKED DEVELOPMENT FLOW** — NOT_IMPLEMENTED. Factory использует детерминированные снимки и существующий deterministic draft pipeline; отдельный opt-in model-backed script с реальными вызовами не создан.
 - **C. PRODUCTION READY FACTORY** — NOT_IMPLEMENTED. Требуются реальные acquisition-интеграции, model-backed generation с трассировкой стоимости и production-grade мониторинг; Analyzer и публикация остаются последующими итерациями плана.
+
+## UX-итерация страницы результатов исследования
+
+Новый пользовательский слой построен над тем же `ComprehensiveResearch` и связанными findings; worker, state machine, evidence/provenance, safety limits, Topic Opportunities backend, Factory workflow и Safe E2E guards не изменялись. Добавлены доменные функции `buildResearchDecisionSummary` и `buildTopicRecommendations`: резюме «Главное за минуту» (запросы, боли, потребности, подходы конкурентов, пробелы) и 3–5 рекомендуемых тем собираются из фактических находок с `sourceFindingIds` и объяснением. Каждая карточка имеет «Почему такой вывод?», «Почему рекомендована» и «Посмотреть основания».
+
+Уровни информации: (1) решение — резюме, рекомендуемые темы, primary action; (2) обоснование — свернутые семь блоков с ключевыми пунктами и фильтрами; (3) технические подробности — свёрнутый раздел с safety-limit, лимитами, truncated, worker heartbeat, журналом, CLI, промптом и raw metadata. В SIMPLE UX технические поля скрыты, навигация сокращена до семи разделов, остальные — в «Экспертные инструменты». Primary action зависит от состояния: research → topic selection → titles/articles. Выбор рекомендуемой темы создаёт/связывает FactoryRun и тему через отдельный action, продолжая существующий workflow.
+
+Browser walkthrough: research `cmwuyra5c000173v4pxw1quyh`, аудитория «женщины 25-60» сохранена; 7/7 блоков; DEMO_ONLY; 5 разделов резюме; 5 рекомендуемых тем; все блоки свёрнуты; раскрытие блока и фильтр «Нужно проверить» работают; технические подробности сохраняют CLI/provenance; выбор темы перевёл на `/content/workspace?flow=factory`; console errors = 0; нет горизонтального переполнения при ширине 390/578 px. Скриншоты: desktop `C:\Users\ADMIN\AppData\Local\Temp\opencode-browser-GOqarA\0\screenshot.png`, mobile `C:\Users\ADMIN\AppData\Local\Temp\opencode-browser-sk5QnF\0\screenshot.png`.
 
 ## Контекст и качество fixture-находок — исправлено
 
