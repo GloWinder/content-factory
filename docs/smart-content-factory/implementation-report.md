@@ -12,10 +12,14 @@
 SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION.
 SIMPLE UX MANUAL REVIEW = DEFERRED.
 SMART CONTENT FACTORY = PARTIALLY_IMPLEMENTED.
-SMART CONTENT FACTORY MANUAL REVIEW = NOT_READY.
+FIXTURE-BASED MVP = IMPLEMENTED.
+FIXTURE-BASED MVP MANUAL REVIEW = READY.
+SMART CONTENT FACTORY MANUAL REVIEW = READY.
+PRODUCTION READY FACTORY = NOT_IMPLEMENTED.
 REAL WORDSTAT = PARTIALLY_IMPLEMENTED.
 REAL SERP = NOT_IMPLEMENTED.
 REAL COMPETITOR RETRIEVAL = NOT_IMPLEMENTED.
+MODEL-BACKED DEVELOPMENT FLOW = NOT_IMPLEMENTED.
 MULTIPLE CONCEPTS = IMPLEMENTED.
 MULTIPLE FULL ARTICLES = IMPLEMENTED.
 INDEPENDENT ARTICLE VARIANTS = IMPLEMENTED.
@@ -29,7 +33,21 @@ MODEL-BACKED E2E = BLOCKED_BY_MISSING_CREDENTIALS.
 PUBLICATION ANALYZER = DEFERRED.
 AUTOMATIC RULE CORRECTION = DEFERRED.
 PUBLICATION = NOT_IMPLEMENTED.
-waitingFor = SMART_CONTENT_FACTORY_IMPLEMENTATION.
+waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
+
+## Уровни готовности
+
+- **A. FIXTURE-BASED MVP MANUAL REVIEW** — IMPLEMENTED/READY. Все обязательные критерии §18 плана подтверждены browser-проходом, Safe E2E (48 проверок), build и 326 unit/integration tests. Отсутствие реальных Wordstat/SERP/competitor retrieval, model credentials и публикации не блокирует этот уровень: источники честно маркируются, fixture не выдаётся за реальные данные.
+- **B. MODEL-BACKED DEVELOPMENT FLOW** — NOT_IMPLEMENTED. Factory использует детерминированные снимки и существующий deterministic draft pipeline; отдельный opt-in model-backed script с реальными вызовами не создан.
+- **C. PRODUCTION READY FACTORY** — NOT_IMPLEMENTED. Требуются реальные acquisition-интеграции, model-backed generation с трассировкой стоимости и production-grade мониторинг; Analyzer и публикация остаются последующими итерациями плана.
+
+## Блокирующий дефект research worker — устранён
+
+**Корневая причина:** `createComprehensiveResearchAction` создавал исследование со статусом `running` и 7 блоков в `pending`, но не запускал исполнителя. `/api/research/comprehensive/[id]/next` мог взять блок только по внешнему CLI/агенту; Pause/Resume меняли только статус. Фактически `state` показывал 0/7, `lastHeartbeatAt` отсутствовал, первый блок оставался `pending`.
+
+**Исправление:** добавлены явные состояния `queued`, `running`, `waiting_for_agent`, `waiting_manual`, `paused`, `failed`, `stalled`, `completed`; поля `workerState`, `currentBlockKey`, `workerStartedAt`, `lastHeartbeatAt`, `lastOperation`, `workerError`; детерминированный fixture worker, который последовательно обрабатывает 7 блоков без сети и моделей. При отсутствии worker UI показывает «Автоматический исполнитель не запущен» и одну рабочую кнопку «Запустить демонстрационное исследование»; CLI и промпт агента перенесены в экспертные подробности. RUNNING отображается только при активном worker и свежем heartbeat; при устаревшем heartbeat — STALLED.
+
+**Проверка:** study `cmwuwmcst000973sor60y3wm7` переведено миграцией в `waiting_for_agent`; в браузере после нажатия кнопки блок 1 перешёл из очереди в работу, прогресс 0/7 → 7/7, 28 находок, FOUND=7 / INFERRED=8 / EXPERT=6 / UNKNOWN=7, все лимиты соблюдены. Pause останавливает worker, Resume продолжает с незавершённого блока — подтверждено `test:e2e:research-fixture-worker` (9 проверок).
 
 ## Коммиты
 
