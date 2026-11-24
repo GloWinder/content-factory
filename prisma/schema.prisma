@@ -2533,7 +2533,13 @@ model ComprehensiveResearch {
   // Общий safety-limit находок по всему исследованию.
   maxResults           Int       @default(120)
   researchCompleteness String    @default("COMPLETE")
-  status               String    @default("running")
+  status               String    @default("queued")
+  workerState          String    @default("NOT_STARTED")
+  currentBlockKey      String?
+  workerStartedAt      DateTime?
+  lastHeartbeatAt      DateTime?
+  lastOperation        String?
+  workerError          String?
   manualReason         String?
   manualInstruction    String?
   manualRequestedAt    DateTime?

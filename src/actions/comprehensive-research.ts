@@ -22,6 +22,7 @@ import {
   resumeComprehensive,
 } from "@/lib/comprehensive-research";
 import { comprehensiveResearchCreateSchema } from "@/lib/validation";
+import { runFixtureResearchWorker } from "@/lib/research-fixture-worker-service";
 
 export async function createComprehensiveResearchAction(
   _prev: ActionState,
@@ -55,7 +56,8 @@ export async function createComprehensiveResearchAction(
           competitors: parsed.data.competitors ?? "",
           depth: parsed.data.depth,
           maxResults: parsed.data.maxResults,
-          status: "running",
+          status: "queued",
+          workerState: "NOT_STARTED",
           startedAt: new Date(),
           testRunId: project.activeTestRunId ?? null,
         },
@@ -94,14 +96,44 @@ export async function createComprehensiveResearchAction(
     });
 
     createdId = research.id;
+    try {
+      await runFixtureResearchWorker(research.id, project.id);
+    } catch (error) {
+      await logComprehensive(prisma, research.id, "error", "Не удалось запустить fixture worker", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     revalidatePath("/research");
-    return actionOk("Исследование создано. Передайте его агенту.");
+    return actionOk("Исследование создано; демонстрационный исполнитель обработал блоки без сети и моделей.");
   });
 
   if (result?.ok && createdId) {
     redirect(`/research/comprehensive/${createdId}`);
   }
   return result;
+}
+
+export async function startFixtureResearchWorkerAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("comprehensive.fixtureWorker.start", async () => {
+    const project = await getDefaultProject();
+    const researchId = String(formData.get("researchId") ?? "");
+    if (!researchId) return actionFail("Не указано исследование.");
+    const research = await prisma.comprehensiveResearch.findFirst({
+      where: { id: researchId, projectId: project.id },
+      select: { status: true },
+    });
+    if (!research) return actionFail("Исследование не найдено.");
+    if (["paused", "completed", "running"].includes(research.status)) {
+      return actionFail("Исполнитель уже запущен, стоит на паузе или исследование завершено.");
+    }
+    const result = await runFixtureResearchWorker(researchId, project.id);
+    revalidatePath("/research");
+    revalidatePath(`/research/comprehensive/${researchId}`);
+    return actionOk(`Демонстрационный исполнитель завершён: ${result.state}, обработано блоков: ${result.processed}.`);
+  });
 }
 
 export async function pauseComprehensiveAction(
@@ -128,9 +160,12 @@ export async function resumeComprehensiveAction(
     const researchId = String(formData.get("researchId") ?? "");
     const expectedStatus = String(formData.get("expectedStatus") ?? "");
     await resumeComprehensive(researchId, project.id, expectedStatus || undefined);
+    const result = await runFixtureResearchWorker(researchId, project.id);
     revalidatePath("/research");
     revalidatePath(`/research/comprehensive/${researchId}`);
-    return actionOk("Исследование продолжено.");
+    return actionOk(result.state === "paused"
+      ? "Исполнитель остановлен паузой."
+      : `Исследование продолжено с незавершённого блока; обработано блоков: ${result.processed}.`);
   });
 }
 

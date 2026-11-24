@@ -9,7 +9,6 @@ import {
   COMPREHENSIVE_BLOCK_STATUS_LABELS,
   COMPREHENSIVE_COMPLETENESS_LABELS,
   COMPREHENSIVE_DEPTH_LABELS,
-  COMPREHENSIVE_STATUS_LABELS,
   CONFIDENCE_LABELS,
   EVIDENCE_LEVEL_LABELS,
 } from "@/lib/comprehensive-research";
@@ -17,7 +16,9 @@ import {
   continueComprehensiveBlockAction,
   pauseComprehensiveAction,
   resumeComprehensiveAction,
+  startFixtureResearchWorkerAction,
 } from "@/actions/comprehensive-research";
+import { resolveResearchDisplayStatus } from "@/lib/research-fixture-worker";
 import { ActionButton } from "@/components/action-form";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { CopyButton } from "@/components/copy-button";
@@ -114,7 +115,12 @@ export default async function ComprehensiveResearchPage({
     return acc;
   }, {});
 
-  const isActive = ["running", "waiting_manual"].includes(research.status);
+  const display = resolveResearchDisplayStatus({
+    status: research.status,
+    workerState: research.workerState,
+    lastHeartbeatAt: research.lastHeartbeatAt,
+  });
+  const isActive = ["RUNNING", "WAITING_FOR_MANUAL_ACTION", "QUEUED", "STALLED"].includes(display.state);
   const researchId = research.id;
 
   return (
@@ -137,10 +143,8 @@ export default async function ComprehensiveResearchPage({
         )}
         actions={
           <>
-            <span className="chip !text-[9px]">
-              {COMPREHENSIVE_STATUS_LABELS[research.status] ?? research.status}
-            </span>
-            {["running", "waiting_manual"].includes(research.status) && (
+            <span className="chip !text-[9px]">{display.label}</span>
+            {["RUNNING", "WAITING_FOR_MANUAL_ACTION"].includes(display.state) && (
               <ActionButton
                 action={pauseComprehensiveAction}
                 fields={{ researchId, expectedStatus: research.status }}
@@ -148,7 +152,7 @@ export default async function ComprehensiveResearchPage({
                 confirmText="Поставить исследование на паузу?"
               />
             )}
-            {["paused", "waiting_manual"].includes(research.status) && (
+            {["PAUSED", "WAITING_FOR_MANUAL_ACTION"].includes(display.state) && (
               <ActionButton
                 action={resumeComprehensiveAction}
                 fields={{ researchId, expectedStatus: research.status }}
@@ -156,9 +160,46 @@ export default async function ComprehensiveResearchPage({
                 variant="primary"
               />
             )}
+            {display.canStartFixtureWorker && (
+              <ActionButton
+                action={startFixtureResearchWorkerAction}
+                fields={{ researchId }}
+                label="Запустить демонстрационное исследование"
+                variant="primary"
+              />
+            )}
           </>
         }
       />
+
+      {display.canStartFixtureWorker && (
+        <div className="mb-5 rounded-xl border border-amber/25 bg-amber/[0.06] p-4" role="status">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-amber">
+            {display.state}
+          </div>
+          <p className="mt-1 text-[12px] leading-relaxed text-fog-2">
+            {display.label}. Ни один исполнитель не взял первый блок; статус «Выполняется» не
+            показывается. Нажмите «Запустить демонстрационное исследование» — детерминированный
+            worker обработает все 7 блоков без сети и моделей.
+          </p>
+          {research.workerError && (
+            <p className="mt-1 font-mono text-[10px] text-rose">Последняя ошибка: {research.workerError}</p>
+          )}
+        </div>
+      )}
+
+      {display.state === "RUNNING" && (
+        <div className="mb-5 rounded-xl border border-cyan/25 bg-cyan/[0.06] p-4" role="status">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan">RUNNING</div>
+          <div className="mt-2 grid gap-2 text-[11px] text-fog-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div>Текущий блок: <span className="text-paper">{research.currentBlockKey ?? "—"}</span></div>
+            <div>Начало: <span className="text-paper">{formatDateTime(research.workerStartedAt)}</span></div>
+            <div>Heartbeat: <span className="text-paper">{formatRelative(research.lastHeartbeatAt)}</span></div>
+            <div>Находок: <span className="text-paper">{research.findings.length} / {research.maxResults}</span></div>
+          </div>
+          <p className="mt-2 text-[11px] text-cyan">Последняя операция: {research.lastOperation ?? "—"}</p>
+        </div>
+      )}
 
       {research.status === "waiting_manual" && (
         <div className="mb-5 rounded-xl border border-amber/25 bg-amber/[0.06] p-4">
@@ -458,7 +499,11 @@ export default async function ComprehensiveResearchPage({
             </pre>
           </Section>
 
-          <Section title="Запуск агентом" description="CLI и API">
+          <details className="rounded-xl border border-line bg-ink/20 p-3">
+            <summary className="min-h-10 cursor-pointer py-2 text-[11px] font-semibold uppercase tracking-wider text-fog">
+              Экспертные подробности: CLI и промпт агенту
+            </summary>
+            <Section title="Запуск агентом" description="CLI и API">
             <p className="text-[10px] leading-relaxed text-fog">
               Агент берёт блоки по одному. CLI читает токен из `.env`; блок нельзя завершить вне
               очереди.
@@ -491,7 +536,8 @@ node scripts/research-api.mjs next ${researchId}`}
               лимита, пришли находки как есть — система сохранит поместившееся и поставит
               truncated / PARTIAL. При входе или CAPTCHA вызови manual и остановись».
             </p>
-          </Section>
+            </Section>
+          </details>
 
           <Section title="Журнал" description="Последние события">
             <div className="space-y-2">
