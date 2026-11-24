@@ -665,6 +665,7 @@ export async function createArticleFromTopicAction(
     }
 
     const readiness = evaluateBriefReadiness({
+      allowMissingDirection: Boolean(factoryVariant),
       direction: topic.direction,
       topic,
       pain: topic.pain,

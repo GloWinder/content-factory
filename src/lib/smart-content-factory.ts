@@ -158,6 +158,27 @@ export function factoryRunBelongsToProject(runProjectId: string, activeProjectId
   return runProjectId === activeProjectId;
 }
 
+export function isFactoryBriefDirectionGateSatisfied(input: {
+  isFactoryVariant: boolean;
+  directionStatus: string | null;
+}) {
+  if (input.directionStatus === "approved") return true;
+  if (input.directionStatus === null) return input.isFactoryVariant;
+  return false;
+}
+
+export function resolveFactoryConceptTopicId(input: {
+  selectedOpportunityId: string | null;
+  requestedOpportunityId: string;
+  currentSelectedTopicId: string | null;
+  foundRecordId: string;
+}) {
+  if (input.selectedOpportunityId === input.requestedOpportunityId && input.currentSelectedTopicId) {
+    return input.currentSelectedTopicId;
+  }
+  return input.foundRecordId;
+}
+
 export function channelProfileFor(channel: FactoryChannel): ChannelProfile {
   if (channel === "DZEN") return {
     channel,
@@ -271,7 +292,9 @@ export function buildTopicOpportunities(
       confidence,
       components,
       explanation,
-      provenance: status === "FIXTURE" ? "FIXTURE" : topic.userCreated ? "USER_CREATED" : topic.source ?? "UNKNOWN",
+      provenance: status === "FIXTURE" ? "FIXTURE" : topic.userCreated ? "USER_CREATED"
+        : topic.source === "WORDSTAT" && !(realDemand || partialDemand) ? "UNKNOWN"
+          : topic.source ?? "UNKNOWN",
       unknowns,
       sourceRefId: topic.id,
       audience: topic.audience ?? null,
@@ -524,7 +547,8 @@ export type FactoryTitle = {
 
 export function evaluateTitleHonesty(title: string, markdown: string) {
   const risks: string[] = [];
-  const numbers = title.match(/\d[\d\s]*/g)?.map((value) => value.replace(/\s/g, "")) ?? [];
+  const withoutAudienceRange = title.replace(/((?:женщин|мужчин)[а-я]*\s+)\d{1,2}\s*[–-]\s*\d{1,2}/giu, "$1");
+  const numbers = withoutAudienceRange.match(/\d[\d\s]*/g)?.map((value) => value.replace(/\s/g, "")) ?? [];
   const plainMarkdown = markdown.replace(/\s/g, "");
   if (numbers.some((number) => !plainMarkdown.includes(number))) risks.push("UNSUPPORTED_NUMBER");
   if (/(срочно|немедленно|сейчас же|успейте)/iu.test(title)) risks.push("FALSE_URGENCY");
@@ -545,7 +569,7 @@ export function buildFactoryTitles(input: {
     "SPECIFIC_RESULT", "SURPRISING_OBSERVATION", "SEO_ORIENTED", "DZEN_ORIENTED", "AUTHOR",
   ];
   const texts: Record<FactoryTitleType, string> = {
-    DIRECT_USEFUL: `${input.topic}: praktический разбор`,
+    DIRECT_USEFUL: `${input.topic}: практический разбор`,
     INTRIGUING: `${input.topic}: что чаще всего упускают`,
     PROBLEM: `${input.pain}: как это исправить`,
     CONTRAST: `${input.topic}: что помогает, а что мешает`,

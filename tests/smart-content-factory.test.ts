@@ -24,7 +24,9 @@ import {
   compareFactoryVariants,
   buildFactoryCostEstimate,
   markdownForVariant,
+  isFactoryBriefDirectionGateSatisfied,
   resolveChannelProfile,
+  resolveFactoryConceptTopicId,
   suggestTopicSplit,
   toggleConceptSelection,
   type OpportunityEvidence,
@@ -232,6 +234,11 @@ describe("smart content factory domain", () => {
     expect(titles.every((title) => Boolean(title.readerPromise && title.explanation))).toBe(true);
   });
 
+  it("does not treat an audience age range as an unsupported result promise", () => {
+    expect(evaluateTitleHonesty("Операционная эффективность: инструкция для женщины 30–55", "").risks).not.toContain("UNSUPPORTED_NUMBER");
+    expect(evaluateTitleHonesty("Как сэкономить 50 000 рублей за месяц", "").risks).toContain("UNSUPPORTED_NUMBER");
+  });
+
   it("flags a fabricated promise and false urgency in a title", () => {
     const dishonest = evaluateTitleHonesty("Как сэкономить 50000 рублей за 1 день — срочно!", "");
     expect(dishonest.risks).toContain("UNSUPPORTED_NUMBER");
@@ -335,6 +342,42 @@ describe("smart content factory domain", () => {
     const search = buildTopicOpportunities(input, { channel: "OWN_WEBSITE", primaryGoal: "SEARCH_TRAFFIC" });
     expect(practical[0].topicId).toBe("practical");
     expect(search[0].topicId).toBe("search");
+  });
+
+  it("allows a missing direction only for factory variants with explicit selection", () => {
+    expect(isFactoryBriefDirectionGateSatisfied({ isFactoryVariant: true, directionStatus: null })).toBe(true);
+    expect(isFactoryBriefDirectionGateSatisfied({ isFactoryVariant: false, directionStatus: null })).toBe(false);
+    expect(isFactoryBriefDirectionGateSatisfied({ isFactoryVariant: true, directionStatus: "draft" })).toBe(false);
+    expect(isFactoryBriefDirectionGateSatisfied({ isFactoryVariant: false, directionStatus: "approved" })).toBe(true);
+  });
+
+  it("does not claim Wordstat provenance when demand is not confirmed", () => {
+    const rows = buildTopicOpportunities([
+      { id: "t1", title: "Аналитика", source: "WORDSTAT", evidenceStatus: "UNKNOWN" },
+      { id: "t2", title: "Бюджет", source: "WORDSTAT", frequency: 400, evidenceStatus: "REAL", collectedAt: new Date() },
+    ], { channel: "DZEN", primaryGoal: "PRACTICAL_SOLUTION", now: new Date() });
+    expect(rows.find((row) => row.topicId === "t1")?.provenance).not.toBe("WORDSTAT");
+    expect(rows.find((row) => row.topicId === "t2")?.provenance).toBe("WORDSTAT");
+  });
+
+  it("keeps a materialized Topic id when regenerating concepts for the same opportunity", () => {
+    expect(resolveFactoryConceptTopicId({
+      selectedOpportunityId: "niche-1",
+      requestedOpportunityId: "niche-1",
+      currentSelectedTopicId: "topic-created-from-niche-1",
+      foundRecordId: "niche-1",
+    })).toBe("topic-created-from-niche-1");
+    expect(resolveFactoryConceptTopicId({
+      selectedOpportunityId: "niche-1",
+      requestedOpportunityId: "niche-2",
+      currentSelectedTopicId: "topic-created-from-niche-1",
+      foundRecordId: "niche-2",
+    })).toBe("niche-2");
+  });
+
+  it("uses only Cyrillic in generated title text", () => {
+    const titles = buildFactoryTitles({ topic: "Бюджет", audience: "женщины", pain: "Траты", need: "Понять расходы", goal: "PRACTICAL_SOLUTION", channel: "DZEN" });
+    expect(titles.every((title) => !/[a-zA-Z]/.test(title.text))).toBe(true);
   });
 
   it("carries channel override provenance and never marks it as an official platform limit", () => {

@@ -416,7 +416,12 @@ export async function approveBriefAction(
     });
     if (!titleOk) blocking.push("Не определён рабочий заголовок.");
 
+    const factoryVariant = await prisma.factoryVariant.findFirst({
+      where: { topicId: topic.id, projectId: project.id },
+      select: { id: true },
+    });
     const readiness = evaluateBriefReadiness({
+      allowMissingDirection: Boolean(factoryVariant),
       direction: topic.direction,
       topic,
       pain: topic.pain,

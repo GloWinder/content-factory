@@ -18,6 +18,7 @@ import {
   createArticleConcepts,
   factoryVariantCreationBlocker,
   factoryRunBelongsToProject,
+  resolveFactoryConceptTopicId,
   selectWordstatEvidence,
   toggleConceptSelection,
   type ContentGoal,
@@ -183,6 +184,14 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
     const run = await prisma.factoryRun.findUnique({ where: { id: parsed.data.runId } });
     if (!run) return actionFail("Запуск не найден. Обновите страницу и попробуйте снова.");
     if (!factoryRunBelongsToProject(run.projectId, (await getDefaultProject()).id)) return actionFail("Запуск относится к другому активному проекту.");
+    const selectedOpportunity = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as { topicId?: string } : null;
+    const selectedOpportunityId = selectedOpportunity?.topicId ?? null;
+    const conceptTopicId = (recordId: string) => resolveFactoryConceptTopicId({
+      selectedOpportunityId,
+      requestedOpportunityId: parsed.data.topicId,
+      currentSelectedTopicId: run.selectedTopicId,
+      foundRecordId: recordId,
+    });
     const topic = await prisma.topic.findFirst({
       where: { id: parsed.data.topicId, projectId: run.projectId },
       include: { pain: true, need: true, keywordCluster: { include: { keywords: { take: 20 } } }, direction: true },
@@ -199,7 +208,7 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
         count: 4,
         primaryGoal: run.primaryGoal as ContentGoal,
       });
-      await prisma.factoryRun.update({ where: { id: run.id }, data: { selectedTopicId: niche.id, conceptsJson: JSON.stringify(concepts), selectedConceptIdsJson: "[]", status: "CONCEPTS_READY" } });
+      await prisma.factoryRun.update({ where: { id: run.id }, data: { selectedTopicId: conceptTopicId(niche.id), conceptsJson: JSON.stringify(concepts), selectedConceptIdsJson: "[]", status: "CONCEPTS_READY" } });
       revalidatePath("/content/workspace");
       return actionOk("Подготовлено 4 разные концепции. Формулировки — заготовки, их нужно сверить с фактами проекта.");
     }
@@ -231,7 +240,7 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
     await prisma.factoryRun.update({
       where: { id: run.id },
       data: {
-        selectedTopicId: topic.id,
+        selectedTopicId: conceptTopicId(topic.id),
         conceptsJson: JSON.stringify(concepts),
         selectedConceptIdsJson: "[]",
         status: "CONCEPTS_READY",
@@ -290,7 +299,7 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
     const selectedTitle = run.selectedTitleJson ? JSON.parse(run.selectedTitleJson) as FactoryTitle : null;
     if (!selectedTitle) return actionFail("Сначала выберите честный заголовок для темы.");
     const selectedRecord = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as FactoryOpportunity : null;
-    const audience = selectedRecord?.audience || sourceTopic.segment || "Аудитория проекта уточняется";
+    const audience = run.targetAudienceOverride || selectedRecord?.audience || sourceTopic.segment || "Аудитория проекта уточняется";
     const pain = selectedRecord?.pain || sourceTopic.pain?.title || "Проблема аудитории требует уточнения";
     const need = selectedRecord?.need || sourceTopic.need?.title || "Получить понятный ответ и следующий шаг";
     const profile = channelProfileFor(run.channel as FactoryChannel);
@@ -644,7 +653,7 @@ export async function materializeFactoryTopicAction(_prev: ActionState, formData
     }
     const overrides = overridesOf(run)[parsed.data.topicId] ?? {};
     const title = overrides.title || opportunity.title;
-    const audience = overrides.audience || opportunity.audience || run.targetAudienceOverride || "Аудитория проекта уточняется";
+    const audience = run.targetAudienceOverride || overrides.audience || opportunity.audience || "Аудитория проекта уточняется";
     const pain = overrides.pain || opportunity.pain || "Проблема аудитории требует уточнения";
     const need = overrides.need || opportunity.need || "Получить понятный ответ и следующий шаг";
     let topic = await prisma.topic.findFirst({

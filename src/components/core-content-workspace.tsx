@@ -84,6 +84,7 @@ export type WorkspaceData = {
       selected: boolean;
     }>;
     selectedConceptIds: string[];
+    selectedTopicId: string | null;
     status: string;
     variants: Array<{
       id: string; topicId: string; topicTitle: string; status: string;
@@ -405,7 +406,21 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
             <p className="mt-2 text-xs text-fog/75">Цель: {concept.targetCharacters ? `${concept.targetCharacters} знаков, EMPIRICAL_EDITORIAL_STANDARD` : "по задаче и интенту"} · {concept.provenance}</p>
             <ActionButton action={selectFactoryConceptAction} fields={{ runId: run.id, conceptId: concept.id }} label={run.selectedConceptIds.includes(concept.id) ? "Убрать из сравнения" : "Выбрать для сравнения"} variant={run.selectedConceptIds.includes(concept.id) ? "ghost" : "default"} className="mt-4" />
           </article>)}</div>}
-          {run.selectedConceptIds.length > 0 && run.variants.length === 0 && <ActionButton action={createFactoryVariantsAction} fields={{ runId: run.id }} label={`Создать ${run.selectedConceptIds.length} независимых вариантов`} variant="primary" className="mt-5" />}
+          {run.selectedConceptIds.length > 0 && run.variants.length === 0 && <div className="mt-5 rounded-xl border border-line p-4">
+            {(() => {
+              const materialized = data.topics.find((topic) => topic.id === run.selectedTopicId);
+              const needsEvidence = !materialized?.pain || !materialized?.need;
+              return needsEvidence ? <div>
+                <p className="text-sm text-amber">Подтвердите боль и потребность — это обязательная доказательная база ТЗ каждого варианта.</p>
+                <ActionForm action={confirmFactoryAudienceEvidenceAction} submitLabel="Подтвердить боль и потребность" className="mt-3">
+                  <input type="hidden" name="runId" value={run.id} />
+                  <label className="block text-xs text-fog">Боль<input className="field mt-1 min-h-10 w-full" name="pain" defaultValue={selected?.pain || materialized?.pain?.title || ""} required /></label>
+                  <label className="mt-2 block text-xs text-fog">Потребность<input className="field mt-1 min-h-10 w-full" name="need" defaultValue={selected?.need || materialized?.need?.title || ""} required /></label>
+                </ActionForm>
+              </div> : null;
+            })()}
+            <ActionButton action={createFactoryVariantsAction} fields={{ runId: run.id }} label={`Создать ${run.selectedConceptIds.length} независимых вариантов`} variant="primary" className="mt-3" />
+          </div>}
         </div>}
 
         {run.variants.length > 0 && <div className="panel p-5" aria-label="Варианты статей">

@@ -87,6 +87,7 @@ export async function createArticleAction(
         return actionFail("По этой теме уже создана статья. Откройте её в разделе «Статьи».");
       }
       const readiness = evaluateBriefReadiness({
+        allowMissingDirection: Boolean(factoryVariant),
         direction: topic.direction,
         topic,
         pain: topic.pain,
