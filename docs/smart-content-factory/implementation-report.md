@@ -1,0 +1,149 @@
+# Smart Content Factory MVP — implementation report
+
+**Дата:** 2026-11-24
+**Worktree:** `C:\Users\ADMIN\Desktop\content-factory-smart-factory`
+**Branch:** `feature/smart-content-factory-mvp`
+**Base commit:** `906f32968d11e2863337a12f1fe5d09137136f90`
+**Docs commit:** `74a5d3b5f7871cc0b54051f082de09f3d00ddf57`
+**Final HEAD:** см. `git rev-parse HEAD` на момент приёмки; implementation HEAD до коммита отчёта — `46ae335` (последний code/test commit); данный отчёт — последний docs commit.
+
+## Итоговые статусы
+
+SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION.
+SIMPLE UX MANUAL REVIEW = DEFERRED.
+SMART CONTENT FACTORY = IMPLEMENTED.
+SMART CONTENT FACTORY MANUAL REVIEW = READY.
+REAL WORDSTAT = PARTIALLY_IMPLEMENTED.
+REAL SERP = NOT_IMPLEMENTED.
+REAL COMPETITOR RETRIEVAL = NOT_IMPLEMENTED.
+MULTIPLE CONCEPTS = IMPLEMENTED.
+MULTIPLE FULL ARTICLES = IMPLEMENTED.
+INDEPENDENT ARTICLE VARIANTS = IMPLEMENTED.
+CHANNEL-AWARE REVIEW = IMPLEMENTED.
+ARTICLE COMPARISON = IMPLEMENTED.
+MARKDOWN EXPORT = IMPLEMENTED.
+DZEN 3700 STANDARD = IMPLEMENTED.
+SAFE FACTORY E2E = PASSED.
+PRODUCTION BUILD = PASSED.
+MODEL-BACKED E2E = BLOCKED_BY_MISSING_CREDENTIALS.
+PUBLICATION ANALYZER = DEFERRED.
+AUTOMATIC RULE CORRECTION = DEFERRED.
+PUBLICATION = NOT_IMPLEMENTED.
+waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
+
+## Коммиты
+
+- `74a5d3b` `docs: design smart content factory`
+- `b7ae3ca` `docs: record factory implementation authorization`
+- `ae20559` `feat: add smart factory domain foundation`
+- `2669e51` `feat: add smart factory persistence and actions`
+- `d792d67` `feat: integrate smart factory with workspace and article pipeline`
+- `46ae335` `test: add smart factory safe e2e guards and script`
+- docs report commit — см. final HEAD выше
+
+Push и merge не выполнялись. Защищённые worktrees (`feature/core-content-simple-ux`, `feature/core-content-mvp`, optimizer worktrees) не изменялись.
+
+## Что реализовано
+
+### Схема и миграции
+
+- `FactoryRun`: снимок канала/цели/аудитории, возможности тем, competitor map, концепции, выбранные концепции, варианты, заголовки, выбранный заголовок, сравнение, стоимость, primary article, testRunId.
+- `FactoryVariant`: concept snapshot, variant-specific brief snapshot, title snapshot, review/cost JSON, `isPrimary`, `rejected`, `rejectionReason`, ссылка на обычный `Article` через `Article.factoryVariantId`.
+- Миграция `20261122140000_smart_content_factory_run` применена к чистой временной SQLite-БД (36 миграций, all applied).
+
+### Переиспользованные сущности
+
+`Project`, `Niche`, `Direction`, `Topic`, `ResearchRun`, `WordstatRun/Result`, `Competitor`, `ContentGap`, `TitleVariant`, `Brief`, `ExpertAnswer`, `Article`, `ArticleVersion`, `Source`, `Claim`, `AuditLog`, `StatusHistory`, `TestRun`, модели/роутинг/трассировка/бюджеты — не дублировались.
+
+### Topic Opportunities и materialization
+
+- `buildTopicOpportunities`: TOP / PROSPECTIVE / PROJECT_IDEA / USER_CREATED; `REAL`/`PARTIAL`/`FIXTURE`/`UNKNOWN`/`NOT_COLLECTED`/`UNAVAILABLE`; объяснение ранга.
+- `selectWordstatEvidence`: только точная фраза, регион, устройство, source=browser, resultType=popular, свежесть ≤ 90 дней; старые данные → PARTIAL, а не UNKNOWN/0.
+- Channel и Content Goal влияют на rank (`components.channelFit`, `goalFit`).
+- `materializeFactoryTopicAction`: явное следствие выбора пользователя, идемпотентно, без дублей, сохраняет provenance/evidence/ручные правки, связывает `FactoryRun` и `Topic`.
+- `addFactoryUserTopicAction`: `source=USER_CREATED`, сообщение «Востребованность ещё не проверена», без 요구ования Wordstat.
+- `updateFactoryOpportunityAction`: правка формулировки, аудитории, боли, потребности.
+
+### Competitor Analysis
+
+- `buildCompetitorOpportunityMap`: OBSERVATION отдельно от INFERENCE; недоступные views/reactions/position/date — `UNKNOWN` (null), а не 0; content gaps, improvement opportunities, originality risks, unanswered questions.
+- `runFactoryCompetitorAnalysisAction` и экран анализа в workspace.
+
+### Titles и Concepts
+
+- `buildFactoryTitles`: 10 типов (прямой, интригующий, проблемный, контрастный, вопросительный, конкретный результат, неожиданное наблюдение, SEO, Dzen, авторский) с `readerPromise`, `channelFit`, `evidenceSupport`, `honesty`, `clickbaitRisk`, `unsupportedPromiseRisk`, `explanation`.
+- `evaluateTitleHonesty`: UNSUPPORTED_NUMBER, FALSE_URGENCY, OVERCLAIM; повторная проверка обещания после черновика через `evaluateHeadlinePromise`.
+- `createArticleConcepts` + `checkConceptDiversity`: 3–5 содержательно разных концепций; поверхностный рерайт и смена заголовка не считаются различием.
+
+### Независимые варианты
+
+- `createFactoryVariantsAction`: только 1–3 выбранные концепции; отдельный `Topic`, `TitleVariant`, `Brief`, `FactoryVariant`; отдельный `Article` и `ArticleVersion` создаются через существующий pipeline после ручного утверждения Brief.
+- `factoryVariantArticleCreationBlocker`: прямые вызовы `createArticleAction` и `createArticleFromTopicAction` не обходят утверждение Brief для factory-вариантов.
+- `checkVariantDistinctness`: один черновик / один Brief / одна версия не могут использоваться разными вариантами.
+- `confirmFactoryAudienceEvidenceAction`: боль и потребность подтверждаются пользователем как EXPERT с аудитом, без выдачи гипотезы за факт.
+
+### Channel Profiles и Review
+
+- DZEN: 3700 знаков, `EMPIRICAL_EDITORIAL_STANDARD`, `officialLimit=false`;aran профиль влияет на концепции, Brief, review и сравнение; нет механического обрезания/растягивания.
+- OWN_WEBSITE: target=null, длина по интенту/задаче.
+- `resolveChannelProfile`: project/article override с provenance; override никогда не помечается как лимит площадки.
+- `suggestTopicSplit`: широкая тема → предложение серии/сужения.
+- `reviewFactoryArticle`: Headline Promise, Retention, Length, Channel, Originality + переиспользование Fact-check/Human Editing/Content Critic; маленькое отклонение длины не блокирует; существующие пороги Critic не изменялись.
+
+### Сравнение, выбор и Markdown
+
+- `compareFactoryVariants`: объяснимые рекомендации по удержанию, поисковому намерению, пробелу, формату и рискам; «лучший» без критериев не объявляется.
+- `selectFactoryPrimaryVariantAction`, `rejectFactoryVariantAction`: отклонённые варианты сохраняются.
+- `/api/factory/variants/[id]/markdown`: безопасное имя по slug, UTF-8, без raw ID/статусов/model trace/fixture-маркеров.
+
+### Стоимость
+
+`buildFactoryCostEstimate`: `status=UNKNOWN`, `actualCostStatus=UNKNOWN`, `estimatedCalls` посчитан, `estimatedCost=null`. Real calls не выполнялись; UNKNOWN не подменяется нулём.
+
+## Проверки (фактический вывод)
+
+| Command | Exit | Результат | Длительность |
+|---|---|---|---|
+| `npm run db:generate` | 0 | PASSED | 567 ms (после остановки dev-сервера; первая попытка — EPERM из-за занятого DLL) |
+| `npm run typecheck` | 0 | PASSED | 5908 ms |
+| `npm run lint` | 0 | PASSED, 1 warning | 20102 ms |
+| `npm test` | 0 | 37 files, 319 passed, 0 failed | 14653 ms |
+| `npm run build` | 0 | PASSED, 96 dynamic routes | 24072 ms |
+| `npm run test:e2e:safe` | 0 | PASSED | 1470 ms |
+| `npm run test:e2e:model-routing` | 0 | PASSED | 2009 ms |
+| `npm run test:e2e:token-efficiency` | 0 | PASSED | 1465 ms |
+| `npm run test:e2e:preferences` | 0 | PASSED | 1865 ms |
+| `npm run test:e2e:core-content-mvp` | 0 | PASSED | 1515 ms |
+| `npm run test:e2e:core-content-ux` | 0 | PASSED | 1227 ms |
+| `npm run test:e2e:smart-content-factory` | 0 | PASSED, 48 проверок | 10893 ms |
+
+Доменные тесты Smart Factory: 29 passed.
+
+### `.env` и integration suites
+
+Шесть integration suite ранее останавливались на `process.loadEnvFile()` из-за отсутствия `.env`. Создан локальный `.env` (в `.gitignore`, не коммитится) с безопасными значениями из `.env.example`: `DATABASE_URL` → отдельная временная SQLite-БД, пустые IMAGE/WORDPRESS/API_TOKEN, `CONTENT_FACTORY_BASE_URL=http://127.0.0.1:3187`. Реальные credentials не выдумывались. Сервисные модули создают Prisma Client до `loadEnvFile()`, поэтому `DATABASE_URL` также задавался в окружении процесса. После этого все 319 тестов прошли. Credential-blocked suite: нет.
+
+### Lint warning
+
+- файл: `.github/scripts/build-mirror.mjs`
+- правило: `@typescript-eslint/no-unused-vars`
+- строка 276, `includedFiles` не используется
+- количество warning: 1
+- существовал на base commit `906f329` — подтверждено через `git show 906f329:.github/scripts/build-mirror.mjs`.
+
+### Вторичная проверка согласованности
+
+Отчёт сверен с terminal output: числа тестов, exit codes, длительности, results E2E (48 проверок), migration output (36 applied), build route count. `git diff --check` перед каждым коммитом — без ошибок. Сгенерированные `brand/pulse/*.md` (только CRLF→LF после seed) возвращены к HEAD; в коммиты не вошли. `.env`, временные БД, логи и browser-профили не закоммичены.
+
+## Ограничения
+
+- REAL WORDSTAT: используются уже собранные в модели Wordstat-результаты; прямой запрос к Wordstat не выполняется (устанавливается отдельной интеграцией).
+- REAL SERP и REAL COMPETITOR RETRIEVAL: автоматическая загрузка не установлена; недоступные значения показываются как UNKNOWN; наблюдения добавляются пользователем вручную.
+- MODEL-BACKED E2E: не запускался — real model credentials не настроены; safe-path использует детерминированные fixtures. Существующий Model Routing не дублировался.
+- Merge вариантов: DEFERRED — кнопка не показывается, чтобы не изображать неработающий сценарий.
+- Publication Analyzer, автоматическая корректировка 3700, automatic rule correction: DEFERRED.
+- Publication: NOT_IMPLEMENTED.
+
+## Принцип продукта
+
+«Ответ /api/health подтверждает работоспособность HTTP-сервера, но не готовность Smart Content Factory. Контент-завод считается готовым, только когда пользователь может выбрать Project, найти востребованные темы, выбрать предложенную или добавить собственную Topic, увидеть анализ конкурентов, получить яркие честные Titles, получить несколько разных Concepts, выбрать Concepts, получить независимые полные Articles, пройти проверки, сравнить варианты, выбрать основной и скачать Markdown. Для Дзена применяется эмпирическая редакционная норма около 3700 символов с пробелами. Сначала запускается полный работающий завод. Publication Analyzer, корректировка нормы по фактической статистике, автоматическое изменение правил и публикация остаются последующими итерациями».
