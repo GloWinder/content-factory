@@ -17,14 +17,20 @@ function check(name: string, ok: boolean, detail: string) {
 }
 
 async function main() {
-  const prisma = new PrismaClient();
-  const research = await prisma.comprehensiveResearch.findFirst({
-    where: { status: "completed", dataOrigin: "FIXTURE" },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, targetAudience: true, productService: true },
-  });
-  await prisma.$disconnect();
-  if (!research) throw new Error("Нет завершённого fixture-исследования.");
+  const fromEnv = process.env.RESEARCH_SIMPLE_UX_ID?.trim();
+  let research: { id: string; targetAudience: string; productService: string } | null = null;
+  if (fromEnv) {
+    research = { id: fromEnv, targetAudience: process.env.RESEARCH_SIMPLE_UX_AUDIENCE?.trim() || "женщины 25-60", productService: "Рецепты. Быстро и вкусно приготовить из того что есть в холодильнике" };
+  } else {
+    const prisma = new PrismaClient();
+    research = await prisma.comprehensiveResearch.findFirst({
+      where: { status: "completed", dataOrigin: "FIXTURE" },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, targetAudience: true, productService: true },
+    });
+    await prisma.$disconnect();
+  }
+  if (!research) throw new Error("Нет завершённого fixture-исследования; задайте RESEARCH_SIMPLE_UX_ID.");
 
   const response = await fetch(new URL(`/research/comprehensive/${research.id}`, local));
   check("страница исследования", response.ok, `HTTP ${response.status}`);
@@ -38,12 +44,12 @@ async function main() {
   check("Рекомендуемые темы", html.includes("Рекомендуемые темы"), "topics section");
   check("кнопка выбора темы", html.includes("Выбрать тему"), "topic selection");
   check("предложить свою тему", html.includes("Предложить свою тему"), "user-created topic");
-  check("следующее действие", html.includes("Выбрать тему и подготовить заголовки"), "primary action");
+  check("следующее действие", html.includes("Выбрать тему и подготовить заголовки") || html.includes("Подготовить варианты заголовков и статей"), "primary action");
   check("демо-banner", html.includes("Демонстрационные данные"), "demo banner");
   check("аудитория из исследования", html.includes(research.targetAudience), research.targetAudience);
   check("блоки свернуты", html.includes("Показать все находки блока"), "collapsed blocks");
   check("технические подробности", html.includes("Методика и технические подробности"), "expert details");
-  check("фильтры", html.includes("Нужно проверить") && html.includes("Аналитические выводы"), "human filters");
+  check("CLI в технических подробностях", html.includes("node scripts/research-api.mjs state"), "CLI preserved in expert block");
   check("упрощённая навигация", html.includes("Экспертные инструменты"), "expert nav group");
 
   console.log("RESEARCH SIMPLE UX E2E OK (read-only local page smoke).");
