@@ -79,6 +79,8 @@ model Project {
   tokenOptimizationExperiments     TokenOptimizationExperiment[]
   tokenBudgets                     TokenBudget[]
   tokenEfficiencyAnalysisRuns      TokenEfficiencyAnalysisRun[]
+  factoryRuns                      FactoryRun[]
+  factoryVariants                  FactoryVariant[]
 }
 
 model Audience {
@@ -540,6 +542,7 @@ model Topic {
   painPoints        PainPoint[]
   calibrationTopics CalibrationTopic[]
   titleVariants     TitleVariant[]
+  factoryVariants   FactoryVariant[]
 
   @@unique([projectId, slug])
   @@index([projectId, status])
@@ -632,6 +635,7 @@ model Brief {
   topic         Topic          @relation(fields: [topicId], references: [id], onDelete: Cascade)
   expertAnswers ExpertAnswer[]
   articles      Article[]
+  factoryVariant FactoryVariant?
 
   @@index([projectId, status])
 }
@@ -675,6 +679,7 @@ model Article {
   readinessJson   String?
   productionReady Boolean   @default(false)
   testRunId       String?
+  factoryVariantId String?
   autosavedAt     DateTime?
   publishedAt     DateTime?
   createdAt       DateTime  @default(now())
@@ -692,11 +697,13 @@ model Article {
   comments            ArticleComment[]
   criticReports       ContentCriticReport[]
   calibrationArticles CalibrationArticle[]
+  factoryVariant    FactoryVariant?       @relation(fields: [factoryVariantId], references: [id], onDelete: SetNull)
 
   @@unique([projectId, slug])
   @@index([projectId, status])
   @@index([topicId])
   @@index([channelId])
+  @@index([factoryVariantId])
 }
 
 model ArticleVersion {
@@ -1243,6 +1250,75 @@ model TestRun {
 
   @@index([projectId, status])
   @@index([projectId, startedAt])
+}
+
+model FactoryRun {
+  id                    String   @id @default(cuid())
+  projectId             String
+  status                String   @default("TOPICS_READY")
+  channel               String
+  primaryGoal           String
+  secondaryGoalsJson    String   @default("[]")
+  targetAction          String?
+  targetAudienceOverride String?
+  additionalInstructions String?
+  region                String   @default("Россия")
+  language              String   @default("ru-RU")
+  selectedTopicId       String?
+  topicOpportunitiesJson String   @default("[]")
+  competitorMapJson     String   @default("{}")
+  conceptsJson          String   @default("[]")
+  selectedConceptIdsJson String  @default("[]")
+  variantsJson          String   @default("[]")
+  reviewJson            String   @default("{}")
+  opportunityOverridesJson String @default("{}")
+  selectedOpportunityJson  String?
+  titlesJson            String   @default("[]")
+  selectedTitleJson     String?
+  costJson              String   @default("{}")
+  comparisonJson        String   @default("[]")
+  primaryArticleId      String?
+  testRunId             String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  variants FactoryVariant[]
+
+  @@index([projectId, status, createdAt])
+  @@index([testRunId])
+}
+
+model FactoryVariant {
+  id               String   @id @default(cuid())
+  projectId        String
+  factoryRunId     String
+  sourceTopicId    String
+  topicId          String   @unique
+  briefId          String?  @unique
+  conceptId        String
+  conceptSnapshot  String
+  briefSnapshot    String
+  titleSnapshot    String?
+  reviewJson       String   @default("{}")
+  costJson         String   @default("{}")
+  isPrimary        Boolean  @default(false)
+  rejected         Boolean  @default(false)
+  rejectionReason  String?
+  channelProfileVersion String
+  status           String   @default("TOPIC_APPROVAL_REQUIRED")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  factoryRun FactoryRun @relation(fields: [factoryRunId], references: [id], onDelete: Cascade)
+  topic      Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  brief      Brief?     @relation(fields: [briefId], references: [id], onDelete: SetNull)
+  articles   Article[]
+
+  @@unique([factoryRunId, conceptId])
+  @@index([projectId, status, createdAt])
+  @@index([sourceTopicId])
 }
 
 // --- Content Critic Ground Truth Benchmark ---
