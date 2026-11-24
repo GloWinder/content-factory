@@ -11,8 +11,8 @@
 
 SIMPLE UX IMPLEMENTATION BASE = ACCEPTED_FOR_CONTINUATION.
 SIMPLE UX MANUAL REVIEW = DEFERRED.
-SMART CONTENT FACTORY = IMPLEMENTED.
-SMART CONTENT FACTORY MANUAL REVIEW = READY.
+SMART CONTENT FACTORY = PARTIALLY_IMPLEMENTED.
+SMART CONTENT FACTORY MANUAL REVIEW = NOT_READY.
 REAL WORDSTAT = PARTIALLY_IMPLEMENTED.
 REAL SERP = NOT_IMPLEMENTED.
 REAL COMPETITOR RETRIEVAL = NOT_IMPLEMENTED.
@@ -29,7 +29,7 @@ MODEL-BACKED E2E = BLOCKED_BY_MISSING_CREDENTIALS.
 PUBLICATION ANALYZER = DEFERRED.
 AUTOMATIC RULE CORRECTION = DEFERRED.
 PUBLICATION = NOT_IMPLEMENTED.
-waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
+waitingFor = SMART_CONTENT_FACTORY_IMPLEMENTATION.
 
 ## Коммиты
 
@@ -39,6 +39,7 @@ waitingFor = SMART_CONTENT_FACTORY_MANUAL_REVIEW.
 - `2669e51` `feat: add smart factory persistence and actions`
 - `d792d67` `feat: integrate smart factory with workspace and article pipeline`
 - `46ae335` `test: add smart factory safe e2e guards and script`
+- `010e5fa` `fix: complete factory UI path gates and provenance`
 - docs report commit — см. final HEAD выше
 
 Push и merge не выполнялись. Защищённые worktrees (`feature/core-content-simple-ux`, `feature/core-content-mvp`, optimizer worktrees) не изменялись.
@@ -104,11 +105,11 @@ Push и merge не выполнялись. Защищённые worktrees (`feat
 
 | Command | Exit | Результат | Длительность |
 |---|---|---|---|
-| `npm run db:generate` | 0 | PASSED | 567 ms (после остановки dev-сервера; первая попытка — EPERM из-за занятого DLL) |
-| `npm run typecheck` | 0 | PASSED | 5908 ms |
-| `npm run lint` | 0 | PASSED, 1 warning | 20102 ms |
-| `npm test` | 0 | 37 files, 319 passed, 0 failed | 14653 ms |
-| `npm run build` | 0 | PASSED, 96 dynamic routes | 24072 ms |
+| `npm run db:generate` | 0 | PASSED | 7375 ms |
+| `npm run typecheck` | 0 | PASSED | 5264 ms |
+| `npm run lint` | 0 | PASSED, 1 warning | 20419 ms |
+| `npm test` | 0 | 37 files, 326 passed, 0 failed | 14221 ms |
+| `npm run build` | 0 | PASSED, 96 dynamic routes | 26403 ms |
 | `npm run test:e2e:safe` | 0 | PASSED | 1470 ms |
 | `npm run test:e2e:model-routing` | 0 | PASSED | 2009 ms |
 | `npm run test:e2e:token-efficiency` | 0 | PASSED | 1465 ms |
@@ -117,7 +118,15 @@ Push и merge не выполнялись. Защищённые worktrees (`feat
 | `npm run test:e2e:core-content-ux` | 0 | PASSED | 1227 ms |
 | `npm run test:e2e:smart-content-factory` | 0 | PASSED, 48 проверок | 10893 ms |
 
-Доменные тесты Smart Factory: 29 passed.
+Доменные тесты Smart Factory: 34 passed.
+
+### Проверка реального UI-пути в браузере
+
+На закоммиченном коде (`010e5fa`) сценарий пройден кликами в `/content/workspace`: запуск завода с ручной аудиторией «женщины 30–55» → отображение 13 возможностей с честным provenance (`UNKNOWN` вместо «WORDSTAT» при отсутствии доказательств) → выбор темы → анализ конкурентов (OBSERVATION/INFERENCE, UNKNOWN) → 10 честных заголовков → 4 концепции → выбор 2 → подтверждение боли/потребности → 2 независимых варианта → ручное утверждение обоих Brief → 2 отдельных черновика (681 и 767 знаков) → проверки → сравнение с объяснениями → primary variant → Markdown.
+
+Markdown по HTTP: `200`, `text/markdown; charset=utf-8`, `Content-Disposition` по slug, кириллица, без raw ID/статусов/fixture-маркеров. Console браузера: 0 ошибок. Server log: все action completions `ok:true` на финальном проходе. Hydration warning от расширения браузера `trancy-ru` (`<html class="trancy-ru">`) — внешний артефакт окружения, не код приложения.
+
+В ходе прохода найдены и исправлены реальные дефекты: перезапись `selectedTopicId` ID ниши при генерации концепций,циклическая блокировка подтверждения боли/потребности, отсутствие opt-out для направления у factory-тем, ложная пометка WORDSTAT без доказательств, латиница в заголовке и ложный UNSUPPORTED_NUMBER для возрастного диапазона аудитории.
 
 ### `.env` и integration suites
 
