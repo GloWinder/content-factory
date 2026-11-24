@@ -91,7 +91,8 @@ async function main() {
     const findings = await prisma.comprehensiveFinding.findMany({ where: { researchId: paused.id } });
     const levels = new Set(findings.map((item) => item.evidenceLevel));
     step("3. Resume завершает все 7 блоков", resumed.state === "completed" && blocks.filter((block) => block.status === "completed").length === 7, `${blocks.length} блоков`);
-    step("4. Progress изменился с 0/7 на 7/7", blocks.every((block) => block.findingsUsed !== undefined || block.status === "completed"), `${findings.length} находок`);
+    const findingsByBlock = blocks.map((block) => findings.filter((finding) => finding.blockKey === block.key).length);
+    step("4. Progress изменился с 0/7 на 7/7", findingsByBlock.every((count) => count > 0), `${findings.length} находок`);
     step("5. Присутствуют FOUND / INFERRED / EXPERT / UNKNOWN", ["FOUND", "INFERRED", "EXPERT", "UNKNOWN"].every((level) => levels.has(level)), [...levels].join(", "));
     step("6. Safety limits соблюдены", findings.length <= 60 && blocks.every((block) => block.maxFindings === 8), `${findings.length}/60`);
 
