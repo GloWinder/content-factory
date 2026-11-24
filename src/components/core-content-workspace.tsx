@@ -27,9 +27,11 @@ import {
   rejectFactoryVariantAction,
   reviewFactoryVariantAction,
   runFactoryCompetitorAnalysisAction,
+  applyFactoryResearchToOpportunitiesAction,
   selectFactoryConceptAction,
   selectFactoryPrimaryVariantAction,
   selectFactoryTitleAction,
+  startFactoryResearchAction,
   startSmartFactoryAction,
   updateFactoryOpportunityAction,
 } from "@/actions/smart-content-factory";
@@ -85,6 +87,7 @@ export type WorkspaceData = {
     }>;
     selectedConceptIds: string[];
     selectedTopicId: string | null;
+    researchId: string | null;
     status: string;
     variants: Array<{
       id: string; topicId: string; topicTitle: string; status: string;
@@ -379,6 +382,15 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
           <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-fog">{(run.competitorMap?.contentGaps ?? run.competitorMap?.opportunities ?? []).map((gap) => <li key={gap}>Пробел: {gap}</li>)}</ul>
           <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-fog">{(run.competitorMap?.improvementOpportunities ?? run.competitorMap?.opportunities ?? []).map((item) => <li key={item}>Улучшение: {item}</li>)}</ul>
           <p className="mt-2 text-xs text-amber">Originality Risk: {(run.competitorMap?.originalityRisks ?? []).join(" ") || "UNKNOWN"}</p>
+        </div>}
+
+        {selected && <div className="panel p-5" aria-label="Исследование Factory">
+          <h2 className="text-xl font-semibold text-paper">Исследование по теме</h2>
+          <p className="mt-1 text-sm text-fog">Детерминированное демонстрационное исследование: семь блоков без сети и моделей. Аудитория «{run.targetAudienceOverride || selected.audience || "аудитория проекта"}» сохраняется во всех этапах.</p>
+          {!run.researchId ? <ActionButton action={startFactoryResearchAction} fields={{ runId: run.id }} label="Запустить исследование Factory" variant="primary" className="mt-4" /> : <div className="mt-4 flex flex-wrap gap-2">
+            <Link className="btn min-h-10" href={`/research/comprehensive/${run.researchId}`}>Открыть результат исследования</Link>
+            <ActionButton action={applyFactoryResearchToOpportunitiesAction} fields={{ runId: run.id }} label="Использовать находки в возможностях тем" />
+          </div>}
         </div>}
 
         {selected && <div className="panel p-5" aria-label="Честные заголовки">

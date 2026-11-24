@@ -108,7 +108,7 @@ export async function completeComprehensiveBlock(
   input: {
     summary?: string | null;
     payload?: Record<string, unknown>;
-    findings: ComprehensiveFindingInput[];
+    findings: Array<ComprehensiveFindingInput & { dataOrigin?: string; usefulFor?: string | null }>;
     truncated?: boolean;
   },
 ) {
@@ -169,6 +169,8 @@ export async function completeComprehensiveBlock(
             summary: finding.summary ?? null,
             payload: JSON.stringify(finding.payload ?? {}),
             evidenceLevel: finding.evidenceLevel,
+            dataOrigin: finding.dataOrigin ?? "UNKNOWN",
+            usefulFor: finding.usefulFor ?? null,
             sourceUrl: finding.sourceUrl ?? null,
             confidence: finding.confidence ?? null,
           })),

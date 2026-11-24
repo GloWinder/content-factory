@@ -201,6 +201,16 @@ export default async function ComprehensiveResearchPage({
         </div>
       )}
 
+      {research.dataOrigin === "FIXTURE" && (
+        <div className="mb-5 rounded-xl border border-cyan/25 bg-cyan/[0.06] p-4" role="status">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan">DEMO_ONLY</div>
+          <p className="mt-1 text-[12px] leading-relaxed text-fog-2">
+            Все 7 демонстрационных блоков обработаны. Реальные Wordstat, поисковая выдача и страницы
+            конкурентов не запрашивались. Полнота исследования рынка не оценивалась.
+          </p>
+        </div>
+      )}
+
       {research.status === "waiting_manual" && (
         <div className="mb-5 rounded-xl border border-amber/25 bg-amber/[0.06] p-4">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-amber">
@@ -246,10 +256,10 @@ export default async function ComprehensiveResearchPage({
           hint={`Осталось до общего лимита: ${totalRemaining}`}
         />
         <StatCard
-          label="Полнота"
-          value={COMPREHENSIVE_COMPLETENESS_LABELS[research.researchCompleteness] ?? research.researchCompleteness}
-          accent={research.researchCompleteness === "PARTIAL" ? "amber" : "lime"}
-          hint="researchCompleteness"
+          label="Полнота рынка"
+          value={research.dataOrigin === "FIXTURE" ? "DEMO_ONLY" : "NOT_EVALUATED"}
+          accent="amber"
+          hint="реальные источники не вызывались"
         />
         <StatCard label="FOUND" value={evidenceCounts.FOUND ?? 0} accent="lime" />
         <StatCard label="INFERRED" value={evidenceCounts.INFERRED ?? 0} accent="violet" />
@@ -404,37 +414,53 @@ export default async function ComprehensiveResearchPage({
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="text-[12px] font-medium text-paper">{finding.title}</div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <EvidenceBadge level={finding.evidenceLevel} />
-                              {finding.confidence && (
-                                <span className="font-mono text-[8px] text-fog/60">
-                                  {CONFIDENCE_LABELS[finding.confidence] ?? finding.confidence}
-                                </span>
+                              {finding.dataOrigin === "FIXTURE" && (
+                                <span className="rounded-full border border-cyan/25 bg-cyan/10 px-2 py-0.5 font-mono text-[9px] text-cyan">DEMO</span>
                               )}
                             </div>
                           </div>
+                          <p className="mt-1 text-[11px] font-medium text-fog-2">
+                            Основание: {finding.evidenceLevel === "FOUND" && finding.dataOrigin === "FIXTURE"
+                              ? "демонстрационный пример подтверждённой находки; реальный источник не запрашивался"
+                              : EVIDENCE_LEVEL_LABELS[finding.evidenceLevel] ?? finding.evidenceLevel}
+                            {" · Источник: "}
+                            {finding.dataOrigin === "FIXTURE" ? "тестовые данные" : finding.dataOrigin}
+                          </p>
                           {finding.summary && (
                             <p className="mt-1 text-[11px] leading-relaxed text-fog-2">
                               {finding.summary}
                             </p>
                           )}
-                          {orderedKeys.length > 0 && (
-                            <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                              {orderedKeys.map((key) => (
-                                <div key={key} className="text-[10px] leading-relaxed">
-                                  <span className="text-fog/60">
-                                    {labelByKey.get(key) ?? key}:{" "}
-                                  </span>
-                                  <span className="text-fog-2">{valueText(payload[key])}</span>
-                                </div>
-                              ))}
-                            </div>
+                          {finding.usefulFor && (
+                            <p className="mt-2 rounded-lg border border-lime/20 bg-lime/[0.05] p-2 text-[11px] leading-relaxed text-lime">
+                              Как использовать: {finding.usefulFor}
+                            </p>
                           )}
-                          {finding.sourceUrl && (
-                            <div className="mt-1 truncate font-mono text-[9px] text-cyan/70">
-                              {finding.sourceUrl}
-                            </div>
-                          )}
+                          <details className="mt-2">
+                            <summary className="min-h-8 cursor-pointer py-1 text-[10px] text-fog">Экспертные подробности</summary>
+                            {orderedKeys.length > 0 && (
+                              <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                                {orderedKeys.map((key) => (
+                                  <div key={key} className="text-[10px] leading-relaxed">
+                                    <span className="text-fog/60">{labelByKey.get(key) ?? key}: </span>
+                                    <span className="text-fog-2">{valueText(payload[key])}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {finding.confidence && (
+                              <div className="mt-1 font-mono text-[9px] text-fog/60">
+                                confidence: {CONFIDENCE_LABELS[finding.confidence] ?? finding.confidence}
+                              </div>
+                            )}
+                            {finding.sourceUrl && (
+                              <div className="mt-1 truncate font-mono text-[9px] text-cyan/70">
+                                {finding.sourceUrl}
+                              </div>
+                            )}
+                          </details>
                         </div>
                       );
                     })}

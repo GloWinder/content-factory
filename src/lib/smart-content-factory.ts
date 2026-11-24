@@ -167,6 +167,54 @@ export function isFactoryBriefDirectionGateSatisfied(input: {
   return false;
 }
 
+export function factoryContextFromResearch(input: {
+  audience: string;
+  channel: string;
+  contentGoal: string;
+  findings: Array<{ blockKey: string; title: string; evidenceLevel: string; dataOrigin: string; usefulFor?: string | null }>;
+}) {
+  const byBlock = (key: string) => input.findings.filter((finding) => finding.blockKey === key);
+  return {
+    audience: input.audience,
+    channel: input.channel,
+    contentGoal: input.contentGoal,
+    pains: byBlock("pains").map((finding) => finding.title),
+    needs: byBlock("needs").map((finding) => finding.title),
+    gaps: byBlock("gaps").map((finding) => finding.title),
+    opportunities: input.findings.map((finding) => finding.title),
+    evidenceStatus: "FIXTURE" as const,
+  };
+}
+
+export function opportunityInputsFromResearch(input: {
+  audience: string;
+  findings: Array<{ blockKey: string; title: string; evidenceLevel: string; dataOrigin: string; usefulFor?: string | null }>;
+  channel: FactoryChannel;
+  primaryGoal: ContentGoal;
+}): OpportunityInput[] {
+  const context = factoryContextFromResearch({ ...input, channel: input.channel, contentGoal: input.primaryGoal });
+  return [
+    ...context.pains.map((pain, index) => ({
+      id: `research-pain-${index + 1}`,
+      title: `${pain}: что приготовить из доступных продуктов`,
+      source: "FIXTURE",
+      evidenceStatus: "FIXTURE" as EvidenceStatus,
+      audience: input.audience,
+      pain,
+      need: context.needs[index] ?? "Понять следующий шаг",
+      gap: context.gaps[index] ?? null,
+    })),
+    ...context.gaps.slice(0, 3).map((gap, index) => ({
+      id: `research-gap-${index + 1}`,
+      title: `${gap}: практический разбор`,
+      source: "FIXTURE",
+      evidenceStatus: "FIXTURE" as EvidenceStatus,
+      audience: input.audience,
+      gap,
+    })),
+  ];
+}
+
 export function resolveFactoryConceptTopicId(input: {
   selectedOpportunityId: string | null;
   requestedOpportunityId: string;

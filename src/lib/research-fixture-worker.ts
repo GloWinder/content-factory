@@ -66,41 +66,149 @@ export function resolveResearchDisplayStatus(input: {
   };
 }
 
-const EVIDENCE_BY_BLOCK: Record<string, Array<"FOUND" | "INFERRED" | "EXPERT" | "UNKNOWN">> = {
-  wordstat: ["FOUND", "EXPERT", "INFERRED", "UNKNOWN"],
-  serp: ["FOUND", "INFERRED", "INFERRED", "UNKNOWN"],
-  competitors: ["FOUND", "INFERRED", "EXPERT", "UNKNOWN"],
-  pains: ["EXPERT", "FOUND", "INFERRED", "UNKNOWN"],
-  needs: ["EXPERT", "INFERRED", "FOUND", "UNKNOWN"],
-  solutions: ["FOUND", "INFERRED", "EXPERT", "UNKNOWN"],
-  gaps: ["INFERRED", "UNKNOWN", "FOUND", "EXPERT"],
+export type FixtureContext = {
+  productService: string;
+  targetAudience: string;
+  region: string;
+  channel?: string | null;
+  contentGoal?: string | null;
+  seedQueries?: string | null;
+  competitors?: string | null;
 };
 
-const TITLES: Record<string, string[]> = {
-  wordstat: ["Частотный запрос аудитории", "Похожий запрос", "Сезонный запрос", "Данные не собраны"],
-  serp: ["Повторяющийся заголовок в выдаче", "Пробел в сниппете", "Возможный интент", "Позиция неизвестна"],
-  competitors: ["Заголовок конкурента", "Повторяющийся раздел", "Экспертное наблюдение", "Просмотры неизвестны"],
-  pains: ["Узнаваемая боль", "Прямое свидетельство", "Возможная причина", "Доказательств недостаточно"],
-  needs: ["Потребность в ясном ответе", "Потребность в примере", "Экспертное наблюдение", "Приоритет не проверен"],
-  solutions: ["Решение конкурента", "Слабое место решения", "Экспертная гипотеза", "Результат неизвестен"],
-  gaps: ["Не раскрытый практический шаг", "Отсутствующий пример", "Короткий ответ на вопрос", "Пробел требует проверки"],
+export type FixtureFinding = ComprehensiveFindingInput & {
+  dataOrigin: "FIXTURE";
+  usefulFor: string;
 };
+
+export function resolveResearchAudience(input: {
+  manualOverride?: string | null;
+  researchAudience?: string | null;
+  projectAudience?: string | null;
+}) {
+  return (input.manualOverride || input.researchAudience || input.projectAudience || "Аудитория проекта уточняется").trim();
+}
+
+export function marketCompletenessFor(dataOrigin: string) {
+  return dataOrigin === "FIXTURE" ? "DEMO_ONLY" : "NOT_EVALUATED";
+}
+
+const GENERIC_PLACEHOLDERS = new Set([
+  "Частотный запрос аудитории", "Похожий запрос", "Сезонный запрос", "Данные не собраны",
+  "Повторяющийся заголовок в выдаче", "Пробел в сниппете", "Возможный интент", "Позиция неизвестна",
+  "Заголовок конкурента", "Повторяющийся раздел", "Экспертное наблюдение", "Просмотры неизвестны",
+  "Узнаваемая боль", "Прямое свидетельство", "Возможная причина", "Доказательств недостаточно",
+  "Потребность в ясном ответе", "Потребность в примере", "Приоритет не проверен",
+  "Решение конкурента", "Слабое место решения", "Экспертная гипотеза", "Результат неизвестен",
+  "Не раскрытый практический шаг", "Отсутствующий пример", "Короткий ответ на вопрос", "Пробел требует проверки",
+]);
+
+export function isGenericFixtureTitle(title: string) {
+  return GENERIC_PLACEHOLDERS.has(title.trim());
+}
+
+type FixtureSeed = { title: string; evidence: "FOUND" | "INFERRED" | "EXPERT" | "UNKNOWN"; usefulFor: string };
+
+const RECIPE_SCENARIO: Record<string, FixtureSeed[]> = {
+  wordstat: [
+    { title: "что приготовить из того что есть в холодильнике", evidence: "FOUND", usefulFor: "Использовать как основную формулировку запроса и заголовок статьи." },
+    { title: "быстрый ужин из простых продуктов", evidence: "FOUND", usefulFor: "Показать, что блюдо готовится без покупок и сложных ингредиентов." },
+    { title: "что приготовить из остатков курицы", evidence: "INFERRED", usefulFor: "Добавить раздел о повторном использовании остатков." },
+    { title: "рецепт из продуктов которые есть дома", evidence: "FOUND", usefulFor: "Сформулировать обещание статьи через доступные продукты." },
+  ],
+  serp: [
+    { title: "Подборки быстрых рецептов", evidence: "FOUND", usefulFor: "Сравнить формат подборки с форматом пошагового выбора рецепта." },
+    { title: "Рецепты по конкретным ингредиентам", evidence: "FOUND", usefulFor: "Показать, как пользователь ищет блюдо по наличным продуктам." },
+    { title: "Списки блюд «за 20 минут»", evidence: "INFERRED", usefulFor: "Учесть ограничение времени в заголовке и структуре." },
+    { title: "Статьи об использовании остатков", evidence: "FOUND", usefulFor: "Выявить повторяющуюся боль и сделать её углом материала." },
+    { title: "Калькуляторы рецептов по имеющимся продуктам", evidence: "INFERRED", usefulFor: "Предложить практический интерактивный блок в статье." },
+  ],
+  competitors: [
+    { title: "Сайт с рецептами по одному ингредиенту", evidence: "INFERRED", usefulFor: "Показать сильную сторону: простой вход; слабую — нет замен." },
+    { title: "Сервис подбора рецепта по списку продуктов", evidence: "INFERRED", usefulFor: "Сравнить с подходом Factory и найти отсутствующие ограничения по времени." },
+    { title: "Статья-подборка быстрых ужинов", evidence: "INFERRED", usefulFor: "Отметить слабую сторону: нет выбора по числу порций." },
+    { title: "Блог об использовании остатков еды", evidence: "INFERRED", usefulFor: "Использовать тему остатков как самостоятельный угол." },
+  ],
+  pains: [
+    { title: "Нет времени идти в магазин", evidence: "EXPERT", usefulFor: "Предлагать рецепты из доступных продуктов с приготовлением до 30 минут." },
+    { title: "Продукты остаются и портятся", evidence: "EXPERT", usefulFor: "Добавить блок об остатке срока хранения и безопасном использовании." },
+    { title: "Сложно придумать блюдо из случайного набора продуктов", evidence: "EXPERT", usefulFor: "Дать алгоритм: ингредиент → замена → способ приготовления." },
+    { title: "Семья устала от одинаковых блюд", evidence: "INFERRED", usefulFor: "Включить варианты замены и разные быстрые форматы." },
+    { title: "Нет одного ингредиента из выбранного рецепта", evidence: "EXPERT", usefulFor: "Добавить таблицу замен ингредиентов." },
+    { title: "Нужно быстро приготовить ужин после работы", evidence: "EXPERT", usefulFor: "Структурировать статью по времени: 15, 20 и 30 минут." },
+  ],
+  needs: [
+    { title: "Получить рецепт по имеющимся продуктам", evidence: "EXPERT", usefulFor: "Сделать первый экран статьи про вход по ингредиентам." },
+    { title: "Уложиться в 20–30 минут", evidence: "EXPERT", usefulFor: "Указать время в заголовке и у каждого рецепта." },
+    { title: "Найти замену отсутствующему ингредиенту", evidence: "EXPERT", usefulFor: "Добавить отдельную таблицу замен." },
+    { title: "Использовать продукты до истечения срока", evidence: "INFERRED", usefulFor: "Объяснить, какие остатки использовать небезопасно." },
+    { title: "Выбрать блюдо по сложности и времени", evidence: "INFERRED", usefulFor: "Добавить критерии выбора вместо одной подборки." },
+    { title: "Получить понятную пошаговую инструкцию", evidence: "EXPERT", usefulFor: "Каждый рецепт писать как последовательность проверяемых шагов." },
+  ],
+  solutions: [
+    { title: "Случайный набор продуктов → подбор рецепта по ингредиентам", evidence: "INFERRED", usefulFor: "Что работает: быстрый вход. Не хватает: учёта времени и порций. Неизвестно: реальная точность подбора. Factory может добавить выбор времени и замены." },
+    { title: "Мало времени → подборки блюд до 20–30 минут", evidence: "INFERRED", usefulFor: "Что работает: понятное обещание. Не хватает: ограниченного времени и замен. Неизвестно: реальное время приготовления. Factory может показать шаги по минутам." },
+    { title: "Отсутствует ингредиент → таблица замен", evidence: "EXPERT", usefulFor: "Что работает: снимает барьер. Не хватает: ограничений по вкусу. Неизвестно: полнота таблицы. Factory может добавить 2–3 замены на ингредиент." },
+    { title: "Остатки портятся → рецепты повторного использования", evidence: "INFERRED", usefulFor: "Что работает: уменьшает отходы. Не хватает: безопасности. Неизвестно: сроки хранения. Factory может явно отметить небезопасные остатки." },
+  ],
+  gaps: [
+    { title: "Конкуренты требуют слишком точный набор продуктов", evidence: "INFERRED", usefulFor: "Сделать пробел основным углом: рецепт из того, что уже есть." },
+    { title: "Редко предлагают несколько замен ингредиента", evidence: "INFERRED", usefulFor: "Добавить таблицу замен в каждый рецепт." },
+    { title: "Не учитывают количество порций", evidence: "INFERRED", usefulFor: "Показать расчёт на 1, 2 и 4 порции." },
+    { title: "Не учитывают оставшееся время хранения", evidence: "INFERRED", usefulFor: "Добавить пометку о сроках и безопасности." },
+    { title: "Не объясняют, какие остатки использовать небезопасно", evidence: "UNKNOWN", usefulFor: "Вынести предупреждение в отдельный блок статьи." },
+    { title: "Не позволяют выбрать время и сложность блюда", evidence: "INFERRED", usefulFor: "Добавить фильтр по времени и сложности." },
+    { title: "Дают подборку, но не помогают выбрать один рецепт", evidence: "INFERRED", usefulFor: "Закрыть пробел сценарием выбора по наличным продуктам." },
+  ],
+};
+
+function recipeScenario(context?: FixtureContext | null) {
+  if (!context) return false;
+  return /рецепт|приготовить|холодильник|ужин|product/i.test(context.productService);
+}
+
+function genericSeeds(blockKey: string, context: FixtureContext): FixtureSeed[] {
+  const product = context.productService.slice(0, 90);
+  const audience = context.targetAudience;
+  const region = context.region;
+  const seeds: FixtureSeed[] = [
+    { title: `Как выбрать подход к теме «${product}»`, evidence: "INFERRED", usefulFor: `Сформулировать угол для аудитории «${audience}».` },
+    { title: `Что важно аудитории «${audience}» в регионе ${region}`, evidence: "EXPERT", usefulFor: "Использовать как боль и потребность в Brief." },
+    { title: `Как практически раскрыть тему «${product}»`, evidence: "INFERRED", usefulFor: "Построить структуру статьи из практических шагов." },
+    { title: "Реальные данные по запросу не собраны", evidence: "UNKNOWN", usefulFor: "Не выдавать гипотезу за подтверждённый спрос." },
+  ];
+  return seeds.map((item, index) => blockKey === "pains" || blockKey === "needs"
+    ? { ...item, evidence: (index === 3 ? "UNKNOWN" : "EXPERT") as FixtureSeed["evidence"] }
+    : item);
+}
 
 export function fixtureFindingsForBlock(
   blockKey: string,
   blockLimit: number,
   remainingTotal: number,
-): ComprehensiveFindingInput[] {
-  const levels = EVIDENCE_BY_BLOCK[blockKey];
-  const titles = TITLES[blockKey];
-  if (!levels || !titles) return [];
+  context?: FixtureContext | null,
+): FixtureFinding[] {
+  const knownBlockKeys = ["wordstat", "serp", "competitors", "pains", "needs", "solutions", "gaps"];
+  if (!knownBlockKeys.includes(blockKey)) return [];
+  const fallback: FixtureSeed[] = [
+    { title: "Частотный запрос аудитории", evidence: "FOUND", usefulFor: "Проверить структуру данных без реального источника." },
+    { title: "Похожий запрос", evidence: "EXPERT", usefulFor: "Проверить структуру данных без реального источника." },
+    { title: "Возможный интент", evidence: "INFERRED", usefulFor: "Проверить структуру данных без реального источника." },
+    { title: "Данные не собраны", evidence: "UNKNOWN", usefulFor: "Показать отсутствие реальных данных." },
+  ];
+  const seeds = recipeScenario(context)
+    ? RECIPE_SCENARIO[blockKey]
+    : context ? genericSeeds(blockKey, context) : fallback;
+  if (!seeds) return [];
   const limit = Math.max(0, Math.min(blockLimit, remainingTotal));
-  return titles.slice(0, limit).map((title, index) => ({
-    title,
-    summary: `Детерминированная fixture-находка блока «${blockKey}». Источник не подключён.`,
+  return seeds.slice(0, limit).map((seed) => ({
+    title: seed.title,
+    summary: `Демонстрационный пример подтверждённой находки. Реальный источник не запрашивался. Аудитория: ${context?.targetAudience ?? "не указана"}.`,
     category: blockKey,
-    evidenceLevel: levels[index % levels.length],
+    evidenceLevel: seed.evidence,
     sourceUrl: undefined,
-    payload: { source: "FIXTURE", blockKey, index },
+    payload: { dataOrigin: "FIXTURE", audience: context?.targetAudience ?? null, region: context?.region ?? null },
+    dataOrigin: "FIXTURE" as const,
+    usefulFor: seed.usefulFor,
   }));
 }

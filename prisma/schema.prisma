@@ -1277,6 +1277,7 @@ model FactoryRun {
   selectedTitleJson     String?
   costJson              String   @default("{}")
   comparisonJson        String   @default("[]")
+  researchId            String?
   primaryArticleId      String?
   testRunId             String?
   createdAt             DateTime @default(now())
@@ -2534,6 +2535,11 @@ model ComprehensiveResearch {
   maxResults           Int       @default(120)
   researchCompleteness String    @default("COMPLETE")
   status               String    @default("queued")
+  sourceFactoryRunId   String?
+  channel              String?
+  contentGoal          String?
+  dataOrigin           String    @default("REAL_SOURCE")
+  marketCompleteness   String    @default("NOT_EVALUATED")
   workerState          String    @default("NOT_STARTED")
   currentBlockKey      String?
   workerStartedAt      DateTime?
@@ -2593,6 +2599,8 @@ model ComprehensiveFinding {
   summary       String?
   payload       String   @default("{}")
   evidenceLevel String   @default("UNKNOWN")
+  dataOrigin    String   @default("UNKNOWN")
+  usefulFor     String?
   sourceUrl     String?
   confidence    String?
   createdAt     DateTime @default(now())

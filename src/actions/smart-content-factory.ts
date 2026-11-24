@@ -18,6 +18,7 @@ import {
   createArticleConcepts,
   factoryVariantCreationBlocker,
   factoryRunBelongsToProject,
+  opportunityInputsFromResearch,
   resolveFactoryConceptTopicId,
   selectWordstatEvidence,
   toggleConceptSelection,
@@ -30,6 +31,9 @@ import {
 import { recordAudit, recordStatusChange } from "@/lib/audit";
 import { uniqueNicheSlug, uniqueTopicSlug } from "@/lib/slugs";
 import { getDefaultProject } from "@/lib/project";
+import { COMPREHENSIVE_BLOCKS, getDefaultBlockLimits } from "@/lib/comprehensive-config";
+import { runFixtureResearchWorker } from "@/lib/research-fixture-worker-service";
+import { resolveResearchAudience } from "@/lib/research-fixture-worker";
 
 const startSchema = z.object({
   projectId: z.string().min(1),
@@ -928,5 +932,94 @@ export async function rejectFactoryVariantAction(_prev: ActionState, formData: F
     await prisma.factoryVariant.update({ where: { id: variant.id }, data: { rejected: true, rejectionReason: parsed.data.reason, isPrimary: false } });
     revalidatePath("/content/workspace");
     return actionOk("Вариант отклонён и сохранён для истории; удаление не выполнялось.");
+  });
+}
+
+export async function startFactoryResearchAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction("smartFactory.research.start", async () => {
+    const parsed = parseWith(runOnlySchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+    const run = await loadFactoryRun(parsed.data.runId);
+    if (!run) return actionFail("Запуск не найден или относится к другому проекту.");
+    if (run.researchId) {
+      return actionOk("Исследование уже связано с этим запуском.");
+    }
+    const selected = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as FactoryOpportunity : null;
+    const audience = resolveResearchAudience({
+      manualOverride: run.targetAudienceOverride,
+      researchAudience: selected?.audience,
+      projectAudience: null,
+    });
+    const competitorMap = JSON.parse(run.competitorMapJson) as { observations?: Array<{ title: string }> };
+    const competitorNames = (competitorMap.observations ?? []).map((item) => item.title).join("; ");
+    const research = await prisma.comprehensiveResearch.create({ data: {
+      projectId: run.projectId,
+      sourceFactoryRunId: run.id,
+      productService: selected?.title || `Запуск ${run.id}`,
+      targetAudience: audience,
+      region: run.region,
+      depth: "standard",
+      maxResults: 120,
+      seedQueries: [selected?.pain, selected?.need].filter(Boolean).join("\n"),
+      competitors: competitorNames,
+      channel: run.channel,
+      contentGoal: run.primaryGoal,
+      dataOrigin: "FIXTURE",
+      marketCompleteness: "DEMO_ONLY",
+      status: "queued",
+      workerState: "NOT_STARTED",
+      testRunId: run.testRunId,
+    } });
+    const limits = getDefaultBlockLimits("standard");
+    await prisma.comprehensiveBlock.createMany({ data: COMPREHENSIVE_BLOCKS.map((block) => ({
+      researchId: research.id,
+      key: block.key,
+      title: block.title,
+      position: block.position,
+      status: "pending",
+      maxFindings: limits[block.key] ?? 15,
+    })) });
+    await prisma.factoryRun.update({ where: { id: run.id }, data: { researchId: research.id, status: "RESEARCH_RUNNING" } });
+    await runFixtureResearchWorker(research.id, run.projectId);
+    revalidatePath("/content/workspace");
+    revalidatePath(`/research/comprehensive/${research.id}`);
+    return actionOk(`Исследование Factory завершено: 7 блоков, аудитория «${audience}» сохранена.`);
+  });
+}
+
+export async function applyFactoryResearchToOpportunitiesAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction("smartFactory.research.apply", async () => {
+    const parsed = parseWith(runOnlySchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+    const run = await loadFactoryRun(parsed.data.runId);
+    if (!run || !run.researchId) return actionFail("Сначала запустите исследование Factory.");
+    const research = await prisma.comprehensiveResearch.findFirst({
+      where: { id: run.researchId, projectId: run.projectId },
+      include: { findings: true },
+    });
+    if (!research) return actionFail("Исследование не найдено.");
+    const selected = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as FactoryOpportunity : null;
+    const audience = resolveResearchAudience({
+      manualOverride: run.targetAudienceOverride,
+      researchAudience: research.targetAudience,
+      projectAudience: null,
+    });
+    const fromFindings = opportunityInputsFromResearch({
+      audience,
+      findings: research.findings,
+      channel: run.channel as FactoryChannel,
+      primaryGoal: run.primaryGoal as ContentGoal,
+    });
+    if (fromFindings.length === 0) return actionFail("В исследовании нет находок для возможностей тем.");
+    await prisma.factoryRun.update({ where: { id: run.id }, data: {
+      topicOpportunitiesJson: JSON.stringify(buildTopicOpportunities(fromFindings, {
+        channel: run.channel as FactoryChannel,
+        primaryGoal: run.primaryGoal as ContentGoal,
+      })),
+      selectedOpportunityJson: JSON.stringify({ ...(selected ?? {}), audience, source: "FIXTURE", evidenceStatus: "FIXTURE" }),
+      status: "TOPICS_READY",
+    } });
+    revalidatePath("/content/workspace");
+    return actionOk(`Возможности тем обновлены из исследования: ${fromFindings.length}; аудитория «${audience}» сохранена.`);
   });
 }

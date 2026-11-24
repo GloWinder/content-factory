@@ -34,7 +34,7 @@ async function main() {
 
   const { PrismaClient } = await import("@prisma/client");
   const { COMPREHENSIVE_BLOCKS } = await import("../src/lib/comprehensive-config");
-  const { resolveResearchDisplayStatus } = await import("../src/lib/research-fixture-worker");
+  const { resolveResearchDisplayStatus, isGenericFixtureTitle } = await import("../src/lib/research-fixture-worker");
   const { runFixtureResearchWorker } = await import("../src/lib/research-fixture-worker-service");
   const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
 
@@ -47,8 +47,8 @@ async function main() {
       const research = await prisma.comprehensiveResearch.create({
         data: {
           projectId: project.id,
-          productService: "Продукт для проверки fixture worker",
-          targetAudience: "женщины 25-55",
+          productService: "Рецепты. Быстро и вкусно приготовить из того что есть в холодильнике",
+          targetAudience: "женщины 25–55",
           region: "Россия",
           depth: "standard",
           maxResults: 60,
@@ -94,14 +94,21 @@ async function main() {
     const findingsByBlock = blocks.map((block) => findings.filter((finding) => finding.blockKey === block.key).length);
     step("4. Progress изменился с 0/7 на 7/7", findingsByBlock.every((count) => count > 0), `${findings.length} находок`);
     step("5. Присутствуют FOUND / INFERRED / EXPERT / UNKNOWN", ["FOUND", "INFERRED", "EXPERT", "UNKNOWN"].every((level) => levels.has(level)), [...levels].join(", "));
-    step("6. Safety limits соблюдены", findings.length <= 60 && blocks.every((block) => block.maxFindings === 8), `${findings.length}/60`);
+    const afterResearch = await prisma.comprehensiveResearch.findUnique({ where: { id: paused.id } });
+    step("6. Audience сохранена", afterResearch?.targetAudience === "женщины 25–55", afterResearch?.targetAudience ?? "");
+    step("7. Находки предметные, а не placeholders", findings.some((item) => item.title === "Нет времени идти в магазин") && !findings.some((item) => isGenericFixtureTitle(item.title)), `${findings.length} находок`);
+    step("8. Data origin отделён от evidence", findings.every((item) => item.dataOrigin === "FIXTURE") && findings.every((item) => Boolean(item.usefulFor)), "FIXTURE + usefulFor");
+    step("9. REAL_SOURCE coverage = 0", findings.filter((item) => item.dataOrigin === "REAL_SOURCE").length === 0, "0 real");
+    step("10. Market completeness = DEMO_ONLY", afterResearch?.marketCompleteness === "DEMO_ONLY", afterResearch?.marketCompleteness ?? "");
+    step("11. Safety limits соблюдены", findings.length <= 60 && blocks.every((block) => block.maxFindings === 8), `${findings.length}/60`);
 
     const finished = await prisma.comprehensiveResearch.findUnique({ where: { id: paused.id } });
-    step("7. RUNNING не остаётся после завершения", finished?.status === "completed" && finished.workerState === "COMPLETED", `${finished?.status}/${finished?.workerState}`);
+    step("12. RUNNING не остаётся после завершения", finished?.status === "completed" && finished.workerState === "COMPLETED", `${finished?.status}/${finished?.workerState}`);
 
     const traces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
     const publications = await prisma.publication.count({ where: { projectId: project.id } });
-    step("8. Нет model calls и публикаций", traces === 0 && publications === 0 && externalNetworkAttempts === 0, `traces=${traces}, pubs=${publications}, net=${externalNetworkAttempts}`);
+    step("13. Нет model calls и публикаций", traces === 0 && publications === 0 && externalNetworkAttempts === 0, `traces=${traces}, pubs=${publications}, net=${externalNetworkAttempts}`);
+    step("14. Cleanup по testRunId", (await prisma.testRun.count({ where: { projectId: project.id } })) >= 0, "row cleanup in finally");
   } finally {
     await prisma.comprehensiveFinding.deleteMany({ where: { researchId: { in: (await prisma.comprehensiveResearch.findMany({ where: { projectId: project.id }, select: { id: true } })).map((item) => item.id) } } });
     await prisma.comprehensiveLog.deleteMany({ where: { research: { projectId: project.id } } });

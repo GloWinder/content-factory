@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { completeComprehensiveBlock } from "@/lib/comprehensive-research";
-import { fixtureFindingsForBlock } from "@/lib/research-fixture-worker";
+import { fixtureFindingsForBlock, marketCompletenessFor, type FixtureContext } from "@/lib/research-fixture-worker";
 
 const DEFAULT_DELAY_MS = 120;
 
@@ -32,6 +32,8 @@ export async function runFixtureResearchWorker(
       status: "running",
       workerState: "RUNNING",
       workerStartedAt: research.workerStartedAt ?? now,
+      dataOrigin: "FIXTURE",
+      marketCompleteness: marketCompletenessFor("FIXTURE"),
       lastHeartbeatAt: now,
       lastOperation: "Fixture worker взял исследование в обработку",
       workerError: null,
@@ -88,10 +90,20 @@ export async function runFixtureResearchWorker(
       await delay(options.delayMs ?? DEFAULT_DELAY_MS);
 
       const used = await prisma.comprehensiveFinding.count({ where: { researchId } });
+      const context: FixtureContext = {
+        productService: research.productService,
+        targetAudience: research.targetAudience,
+        region: research.region,
+        channel: research.channel,
+        contentGoal: research.contentGoal,
+        seedQueries: research.seedQueries,
+        competitors: research.competitors,
+      };
       const findings = fixtureFindingsForBlock(
         block.key,
         currentBlock.maxFindings,
         Math.max(0, research.maxResults - used),
+        context,
       );
       await completeComprehensiveBlock(researchId, block.key, {
         summary: `Fixture-блок «${block.title}» обработан детерминированно; внешние источники не вызывались.`,

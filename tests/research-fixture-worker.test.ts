@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   fixtureFindingsForBlock,
+  isGenericFixtureTitle,
   isHeartbeatStale,
+  marketCompletenessFor,
+  resolveResearchAudience,
   resolveResearchDisplayStatus,
 } from "@/lib/research-fixture-worker";
 
@@ -40,6 +43,43 @@ describe("research fixture worker", () => {
     expect(resolveResearchDisplayStatus({ ...base, status: "failed" }).state).toBe("FAILED");
     expect(resolveResearchDisplayStatus({ ...base, status: "completed" }).state).toBe("COMPLETED");
     expect(resolveResearchDisplayStatus({ ...base, status: "stalled" }).state).toBe("STALLED");
+  });
+
+  it("keeps manual audience override through the research workflow", () => {
+    const audience = resolveResearchAudience({
+      manualOverride: "женщины 25–55",
+      researchAudience: "женщины 25–55",
+      projectAudience: "Операционные директора",
+    });
+    expect(audience).toBe("женщины 25–55");
+    expect(resolveResearchAudience({ manualOverride: "", researchAudience: "женщины 25–55", projectAudience: "все" })).toBe("женщины 25–55");
+    expect(resolveResearchAudience({ manualOverride: "", researchAudience: "", projectAudience: "" })).not.toBe("все");
+  });
+
+  it("produces subject-specific fixture findings for the recipes scenario", () => {
+    const context = {
+      productService: "Рецепты. Быстро и вкусно приготовить из того что есть в холодильнике",
+      targetAudience: "женщины 25–55",
+      region: "Россия",
+      channel: "DZEN",
+      contentGoal: "PRACTICAL_SOLUTION",
+    };
+    const findings = fixtureFindingsForBlock("pains", 12, 120, context);
+    const titles = findings.map((item) => item.title);
+    expect(titles).toContain("Нет времени идти в магазин");
+    expect(titles.some((title) => isGenericFixtureTitle(title))).toBe(false);
+    expect(findings.every((item) => item.dataOrigin === "FIXTURE")).toBe(true);
+    expect(findings.every((item) => typeof item.usefulFor === "string" && item.usefulFor.length > 10)).toBe(true);
+  });
+
+  it("separates evidence status from data origin and market completeness", () => {
+    expect(marketCompletenessFor("FIXTURE")).toBe("DEMO_ONLY");
+    expect(marketCompletenessFor("REAL_SOURCE")).toBe("NOT_EVALUATED");
+    const finding = fixtureFindingsForBlock("wordstat", 20, 120, {
+      productService: "Рецепты", targetAudience: "женщины 25–55", region: "Россия",
+    })[0];
+    expect(finding.evidenceLevel).toBe("FOUND");
+    expect(finding.dataOrigin).toBe("FIXTURE");
   });
 
   it("produces deterministic fixture findings with all evidence levels and respects limits", () => {

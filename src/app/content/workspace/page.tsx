@@ -110,6 +110,7 @@ export default async function WorkspacePage() {
       concepts: JSON.parse(run.conceptsJson) as ArticleConcept[],
       selectedConceptIds: JSON.parse(run.selectedConceptIdsJson) as string[],
       selectedTopicId: run.selectedTopicId,
+      researchId: run.researchId,
       status: run.status,
       variants: run.variants.map((variant) => ({
         id: variant.id,
