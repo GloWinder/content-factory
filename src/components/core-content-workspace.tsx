@@ -15,6 +15,24 @@ import {
 } from "@/lib/core-content-ux";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { getStoredUiMode, UI_MODE_STORAGE_KEY, type UiMode } from "@/lib/ui-mode";
+import { setActiveProjectAction } from "@/actions/project";
+import {
+  addFactoryUserTopicAction,
+  compareFactoryVariantsAction,
+  confirmFactoryAudienceEvidenceAction,
+  createFactoryConceptsAction,
+  createFactoryTitlesAction,
+  createFactoryVariantsAction,
+  materializeFactoryTopicAction,
+  rejectFactoryVariantAction,
+  reviewFactoryVariantAction,
+  runFactoryCompetitorAnalysisAction,
+  selectFactoryConceptAction,
+  selectFactoryPrimaryVariantAction,
+  selectFactoryTitleAction,
+  startSmartFactoryAction,
+  updateFactoryOpportunityAction,
+} from "@/actions/smart-content-factory";
 
 type Mode = UiMode;
 
@@ -27,6 +45,64 @@ export type WorkspaceData = {
   briefs: Array<{ id: string; topicId: string; title: string | null; outline: string | null; expectedResult: string | null; approvedAt: Date | null; ready: boolean }>;
   articles: Array<{ id: string; topicId: string; title: string; status: string; finalApproved: boolean; markdown: string; criticPassed: boolean; blockingReason?: string; updatedAt: Date; testRunId: string | null }>;
   projectName: string;
+  projectId: string;
+  projects: Array<{ id: string; name: string }>;
+  factoryRuns: Array<{
+    id: string;
+    channel: string;
+    primaryGoal: string;
+    targetAudienceOverride: string | null;
+    additionalInstructions: string | null;
+    opportunities: Array<{
+      topicId: string;
+      title: string;
+      category: string;
+      demandStatus: string;
+      frequency: number | null;
+      confidence: string;
+      explanation: string;
+      provenance: string;
+      unknowns: string[];
+      audience?: string | null;
+      pain?: string | null;
+      need?: string | null;
+    }>;
+    concepts: Array<{
+      id: string;
+      title: string;
+      angle: string;
+      format: string;
+      opening: string;
+      structure: string[];
+      retentionStrategy: string;
+      readerPromise: string;
+      competitorDifference: string;
+      contentGapCovered: string;
+      targetCharacters: number | null;
+      cta: string;
+      provenance: string;
+      selected: boolean;
+    }>;
+    selectedConceptIds: string[];
+    status: string;
+    variants: Array<{
+      id: string; topicId: string; topicTitle: string; status: string;
+      briefId: string | null; briefApprovedAt: Date | null; articleId: string | null;
+      articleMarkdown: string; actualCharacters: number;
+      concept: { id: string; title: string; angle: string; format: string; opening: string; structure: string[]; retentionStrategy: string; readerPromise: string; competitorDifference: string; contentGapCovered: string; targetCharacters: number | null; cta: string; provenance: string };
+      titleSnapshot: { id: string; text: string; titleType: string; honesty: string } | null;
+      review: { blocking?: boolean; checks?: Array<{ key: string; status: string; detail: string }>; length?: { status: string; targetCharacters: number | null; actualCharacters: number } } | null;
+      cost: { status: string; estimatedCost: number | null };
+      isPrimary: boolean; rejected: boolean; rejectionReason: string | null;
+    }>;
+    titles: Array<{ id: string; text: string; titleType: string; honesty: string; evidenceSupport: string; clickbaitRisk: string; unsupportedPromiseRisk: string; explanation: string; appeal: string }>;
+    selectedTitle: { id: string; text: string; titleType: string } | null;
+    selectedOpportunity: { topicId: string; title: string; provenance: string; demandStatus: string; audience: string; pain: string; need: string } | null;
+    comparison: Array<{ id: string; title: string; recommendation: string; strengths: string[] }>;
+    cost: { status: string; estimatedCalls: number; estimatedCost: number | null; actualCostStatus: string };
+    competitorMap: { observations?: Array<{ title: string; url?: string | null; headings?: string[]; visibleViews?: number | null; provenance?: string }>; inferences?: Array<{ probableFactors: string[]; probableAudience?: string; probablePain?: string; probableNeed?: string; strengths?: string[]; weaknesses?: string[]; unansweredQuestions?: string[] }>; opportunities?: string[]; contentGaps?: string[]; improvementOpportunities?: string[]; originalityRisks?: string[]; limitations?: string[] };
+    createdAt: Date;
+  }>;
   demo: boolean;
 };
 
@@ -81,6 +157,14 @@ export function CoreContentWorkspace({ data }: { data: WorkspaceData }) {
         <div>
           <p className="text-sm text-fog">{data.projectName} · С контролем</p>
           <p className="mt-1 text-xs text-fog/75">Система готовит следующий результат, а вы принимаете важные решения.</p>
+          <form action={setActiveProjectAction} className="mt-3 flex flex-wrap items-center gap-2">
+            <label htmlFor="factory-project" className="text-xs text-fog">Проект</label>
+            <select id="factory-project" name="projectId" defaultValue={data.projectId} className="field min-h-10 w-auto" aria-label="Выбрать проект">
+              {data.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+            <input type="hidden" name="redirectTo" value="/content/workspace" />
+            <button className="btn min-h-10" type="submit">Открыть проект</button>
+          </form>
         </div>
         <label className="flex items-center gap-2 text-sm text-fog">
           <span>Вид</span>
@@ -106,7 +190,8 @@ export function CoreContentWorkspace({ data }: { data: WorkspaceData }) {
             <p className="label">Основной сценарий</p>
             <h1 id="create-title" className="mt-2 text-3xl font-semibold text-paper">Что вы хотите сделать?</h1>
             <p className="mt-3 max-w-2xl text-base leading-relaxed text-fog">Выберите тему или укажите свою. Система проведёт исследование, подготовит план, создаст черновик и поможет проверить статью.</p>
-            <button className="btn btn-primary mt-6 min-h-12 px-6 text-base" onClick={() => move("start")}>Создать статью</button>
+            <button className="btn btn-primary mt-6 min-h-12 px-6 text-base" onClick={() => move("factory")}>Найти востребованные темы</button>
+            <button className="btn mt-6 ml-2 min-h-12 px-4 text-base" onClick={() => move("start")}>Создать статью по текущему процессу</button>
             <details className="mt-5">
               <summary className="min-h-11 cursor-pointer py-2 text-sm text-cyan">Другие способы начать</summary>
               <div className="mt-2 flex flex-wrap gap-3">
@@ -126,6 +211,8 @@ export function CoreContentWorkspace({ data }: { data: WorkspaceData }) {
           </details>
         </div>
       )}
+
+      {state === "factory" && <FactoryStart data={data} />}
 
       {state === "start" && (
         <section className="panel mt-7 p-5 sm:p-7" aria-labelledby="start-title">
@@ -189,4 +276,179 @@ export function CoreContentWorkspace({ data }: { data: WorkspaceData }) {
 
 function WorkflowProgress({ stages }: { stages: Array<{ key: string; label: string; complete: boolean; current: boolean }> }) {
   return <nav aria-label="Этапы создания статьи" className="rounded-xl border border-line bg-ink/30 p-4"><ol className="grid grid-cols-5 gap-2">{stages.map((stage, index) => <li key={stage.key} aria-current={stage.current ? "step" : undefined} className={`rounded-lg border p-2 text-center text-xs ${stage.current ? "border-cyan/40 bg-cyan/10 text-cyan" : stage.complete ? "border-lime/30 bg-lime/5 text-lime" : "border-line text-fog/70"}`}><span className="block font-semibold">{index + 1}. {stage.label}</span><span className="sr-only">{stage.complete ? "Завершено" : stage.current ? "Текущий этап" : "Ожидает"}</span></li>)}</ol></nav>;
+}
+
+function FactoryStart({ data }: { data: WorkspaceData }) {
+  return <div className="mt-7 space-y-6">
+    <section className="panel p-5 sm:p-7" aria-labelledby="factory-start-title">
+      <h1 id="factory-start-title" className="text-2xl font-semibold text-paper">Найдём темы для вашего проекта</h1>
+      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-fog">Проверим уже собранные данные проекта и Wordstat. Если подтверждений нет, покажем идеи и неизвестное отдельно — без выдуманного спроса. Поисковая выдача и страницы конкурентов автоматически в этом шаге не загружаются.</p>
+      <ActionForm action={startSmartFactoryAction} submitLabel="Найти востребованные темы" className="mt-5 grid gap-4 md:grid-cols-2" resetOnSuccess>
+        <input type="hidden" name="projectId" value={data.projectId} />
+        <label className="text-sm text-fog">Площадка
+          <select className="field mt-1 min-h-11 w-full" name="channel" defaultValue="DZEN">
+            <option value="DZEN">Дзен · цель около 3700 знаков</option>
+            <option value="OWN_WEBSITE">Собственный сайт · длина по задаче</option>
+          </select>
+        </label>
+        <label className="text-sm text-fog">Цель материала
+          <select className="field mt-1 min-h-11 w-full" name="primaryGoal" defaultValue="PRACTICAL_SOLUTION">
+            <option value="ATTRACT_AUDIENCE">Привлечь новую аудиторию</option>
+            <option value="SEARCH_TRAFFIC">Получить поисковый трафик</option>
+            <option value="ENGAGEMENT">Заинтересовать читателя</option>
+            <option value="READ_THROUGH">Повысить дочитывание</option>
+            <option value="READING_TIME">Повысить время чтения</option>
+            <option value="EXPLAIN_TOPIC">Объяснить сложную тему</option>
+            <option value="PRACTICAL_SOLUTION">Дать практическое решение</option>
+            <option value="INTRODUCE_PRODUCT">Познакомить с продуктом/услугой</option>
+            <option value="SOFT_CONVERSION">Мягко подвести к предложению</option>
+            <option value="LINK_CLICKS">Получить переходы по ссылке</option>
+            <option value="EXPERT_MATERIAL">Подготовить экспертный материал</option>
+            <option value="TRUST">Сформировать доверие</option>
+            <option value="CUSTOM">Другая цель</option>
+          </select>
+        </label>
+        <label className="text-sm text-fog">Регион
+          <input className="field mt-1 min-h-11 w-full" name="region" defaultValue="Россия" maxLength={120} required />
+        </label>
+        <label className="text-sm text-fog">Язык
+          <input className="field mt-1 min-h-11 w-full" name="language" defaultValue="ru-RU" maxLength={20} required />
+        </label>
+        <label className="text-sm text-fog md:col-span-2">Аудитория для этого материала
+          <input className="field mt-1 min-h-11 w-full" name="targetAudienceOverride" placeholder="Например: женщины 30–55 лет" maxLength={1000} />
+          <span className="mt-1 block text-xs text-fog/75">Уточнение действует только для этого запуска и не изменяет данные проекта.</span>
+        </label>
+        <label className="text-sm text-fog md:col-span-2">Дополнительные условия
+          <textarea className="field mt-1 min-h-24 w-full" name="additionalInstructions" placeholder="Стиль, ограничения, нужный формат, запрещённые обещания…" maxLength={4000} />
+        </label>
+        <label className="text-sm text-fog md:col-span-2">Желаемое действие читателя (необязательно)
+          <input className="field mt-1 min-h-11 w-full" name="targetAction" placeholder="Например: попробовать один шаг из инструкции" maxLength={500} />
+        </label>
+      </ActionForm>
+    </section>
+    {data.factoryRuns.map((run) => {
+      const selected = run.selectedOpportunity;
+      return <section className="space-y-5" key={run.id} aria-label="Завод контента">
+        <div className="panel p-5">
+          <h2 className="text-xl font-semibold text-paper">Возможности тем · {run.channel === "DZEN" ? "Дзен · около 3700 знаков (редакционная норма)" : "Собственный сайт · длина по задаче"}</h2>
+          <p className="mt-1 text-xs text-fog">Цель: {run.primaryGoal} · создано {run.createdAt.toLocaleString("ru-RU")} · стоимость: {run.cost.status === "UNKNOWN" ? "UNKNOWN (real calls не выполнялись)" : run.cost.status}</p>
+          {run.targetAudienceOverride && <p className="mt-2 text-sm text-fog">Аудитория этого запуска: {run.targetAudienceOverride}</p>}
+          <div className="mt-4 grid gap-3 md:grid-cols-2">{run.opportunities.map((item) => <article className="rounded-xl border border-line p-4" key={item.topicId}>
+            <h3 className="font-semibold text-paper">{item.title}</h3>
+            <p className="mt-2 text-sm text-fog">{item.explanation}</p>
+            <div className="mt-3 flex flex-wrap gap-2"><span className="chip">{item.category === "TOP" ? "Подтверждённый спрос" : item.category === "PROJECT_IDEA" ? "Идея на основе проекта" : item.category === "USER_CREATED" ? "Ваша тема" : "Тема для исследования"}</span><span className="chip">Спрос: {item.demandStatus === "CONFIRMED" ? `подтверждён · ${item.frequency}` : item.demandStatus === "PARTIAL" ? "частичное подтверждение" : "нет достаточных данных"}</span><span className="chip">Источник: {item.provenance}</span></div>
+            {item.demandStatus !== "CONFIRMED" && <p className="mt-2 text-sm text-amber">Востребованность ещё не проверена.</p>}
+            {item.unknowns.length > 0 && <p className="mt-2 text-xs text-fog">Нужно уточнить: {item.unknowns.join("; ")}</p>}
+            {selected?.topicId === item.topicId ? <p className="mt-4 text-sm text-lime">Тема выбрана и связана с запуском.</p> : <details className="mt-3">
+              <summary className="min-h-10 cursor-pointer py-2 text-sm text-cyan">Уточнить формулировку и контекст</summary>
+              <ActionForm action={updateFactoryOpportunityAction} submitLabel="Сохранить уточнение" className="mt-2">
+                <input type="hidden" name="runId" value={run.id} /><input type="hidden" name="topicId" value={item.topicId} />
+                <label className="block text-xs text-fog">Название<input className="field mt-1 min-h-10 w-full" name="title" defaultValue={item.title} /></label>
+                <label className="block text-xs text-fog">Аудитория<input className="field mt-1 min-h-10 w-full" name="audience" defaultValue={item.audience ?? ""} /></label>
+                <label className="block text-xs text-fog">Боль<input className="field mt-1 min-h-10 w-full" name="pain" defaultValue={item.pain ?? ""} /></label>
+                <label className="block text-xs text-fog">Потребность<input className="field mt-1 min-h-10 w-full" name="need" defaultValue={item.need ?? ""} /></label>
+              </ActionForm>
+            </details>}
+            {selected?.topicId !== item.topicId && <ActionButton action={materializeFactoryTopicAction} fields={{ runId: run.id, topicId: item.topicId }} label="Выбрать эту тему" variant="primary" className="mt-4" />}
+          </article>)}</div>
+          {run.opportunities.length === 0 && <p className="mt-3 text-sm text-fog">Пока нет тем. Добавьте собственную тему ниже.</p>}
+          <details className="mt-5"><summary className="min-h-11 cursor-pointer py-2 text-sm text-cyan">Предложить свою тему</summary>
+            <ActionForm action={addFactoryUserTopicAction} submitLabel="Добавить тему" className="mt-3">
+              <input type="hidden" name="runId" value={run.id} />
+              <label className="block text-sm text-fog">Название темы<input className="field mt-1 min-h-11 w-full" name="title" required minLength={3} /></label>
+              <label className="mt-2 block text-sm text-fog">Описание<textarea className="field mt-1 min-h-20 w-full" name="description" /></label>
+              <label className="mt-2 block text-sm text-fog">Аудитория<input className="field mt-1 min-h-11 w-full" name="audience" /></label>
+              <label className="mt-2 block text-sm text-fog">Боль<input className="field mt-1 min-h-11 w-full" name="pain" /></label>
+              <label className="mt-2 block text-sm text-fog">Потребность<input className="field mt-1 min-h-11 w-full" name="need" /></label>
+              <label className="mt-2 block text-sm text-fog">Дополнительные инструкции<textarea className="field mt-1 min-h-20 w-full" name="instructions" /></label>
+              <p className="mt-2 text-sm text-amber">Востребованность ещё не проверена: пользовательская тема не выдаётся за подтверждённый спрос.</p>
+            </ActionForm>
+          </details>
+        </div>
+
+        {selected && <div className="panel p-5" aria-label="Анализ конкурентов">
+          <h2 className="text-xl font-semibold text-paper">Анализ конкурентов</h2>
+          <p className="mt-1 text-sm text-fog">Наблюдения отделены от гипотез. Недоступные метрики отмечены UNKNOWN, а не нулём.</p>
+          <ActionButton action={runFactoryCompetitorAnalysisAction} fields={{ runId: run.id }} label="Обновить анализ конкурентов" className="mt-4" />
+          <h3 className="mt-5 font-medium text-paper">Наблюдения — OBSERVATION</h3>
+          {run.competitorMap?.observations?.length ? <ul className="mt-2 space-y-2">{run.competitorMap.observations.map((observation, index) => <li key={`${observation.title}-${index}`} className="rounded-lg border border-line p-3 text-sm text-fog">Наблюдение: {observation.title} · URL: {observation.url ?? "UNKNOWN"} · заголовки: {observation.headings?.length ? observation.headings.join(", ") : "UNKNOWN"} · просмотры: {observation.visibleViews == null ? "UNKNOWN" : observation.visibleViews} · provenance: {observation.provenance ?? "OBSERVATION"}</li>)}</ul> : <p className="mt-2 text-sm text-fog">Материалы собраны: 0. Фактические заголовки, просмотры и позиции неизвестны.</p>}
+          <h3 className="mt-5 font-medium text-paper">Гипотезы — INFERENCE, требуют подтверждения</h3>
+          <ul className="mt-2 space-y-2">{run.competitorMap?.inferences?.map((inference, index) => <li key={index} className="rounded-lg border border-amber/25 bg-amber/5 p-3 text-sm text-fog">Возможный фактор: {inference.probableFactors.join(" ")} · вероятная аудитория: {inference.probableAudience ?? "UNKNOWN"} · сильные стороны: {inference.strengths?.join("; ") ?? "UNKNOWN"} · unanswered questions: {inference.unansweredQuestions?.join("; ") ?? "UNKNOWN"}</li>)}</ul>
+          <h3 className="mt-5 font-medium text-paper">Content Gaps и улучшения</h3>
+          <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-fog">{(run.competitorMap?.contentGaps ?? run.competitorMap?.opportunities ?? []).map((gap) => <li key={gap}>Пробел: {gap}</li>)}</ul>
+          <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-fog">{(run.competitorMap?.improvementOpportunities ?? run.competitorMap?.opportunities ?? []).map((item) => <li key={item}>Улучшение: {item}</li>)}</ul>
+          <p className="mt-2 text-xs text-amber">Originality Risk: {(run.competitorMap?.originalityRisks ?? []).join(" ") || "UNKNOWN"}</p>
+        </div>}
+
+        {selected && <div className="panel p-5" aria-label="Честные заголовки">
+          <h2 className="text-xl font-semibold text-paper">Яркие честные заголовки</h2>
+          <p className="mt-1 text-sm text-fog">Яркость не равна обману. После черновика обещание проверяется повторно.</p>
+          {run.titles.length === 0 ? <ActionButton action={createFactoryTitlesAction} fields={{ runId: run.id }} label="Подготовить заголовки" variant="primary" className="mt-4" /> : <div className="mt-4 grid gap-3 md:grid-cols-2">{run.titles.map((title) => <article key={title.id} className={`rounded-xl border p-4 ${run.selectedTitle?.id === title.id ? "border-lime/45 bg-lime/5" : "border-line"}`}>
+            <h3 className="font-semibold text-paper">{title.text}</h3>
+            <p className="mt-2 text-xs text-cyan">Тип: {title.titleType} · Appeal: {title.appeal} · Honesty: {title.honesty} · Clickbait: {title.clickbaitRisk} · Обещание: {title.unsupportedPromiseRisk}</p>
+            <p className="mt-2 text-sm text-fog">{title.explanation}</p>
+            <p className="mt-1 text-xs text-amber">Доказательная поддержка: {title.evidenceSupport === "UNVERIFIED" ? "не проверена" : title.evidenceSupport}</p>
+            <ActionButton action={selectFactoryTitleAction} fields={{ runId: run.id, titleId: title.id }} label={run.selectedTitle?.id === title.id ? "Выбран" : "Выбрать заголовок"} variant={run.selectedTitle?.id === title.id ? "default" : "primary"} className="mt-3" />
+          </article>)}</div>}
+          {selected && !data.topics.some((topic) => topic.id === selected.topicId) && <p className="mt-3 text-sm text-fog">Тема связана с запуском; при необходимости откройте подробности через «Открыть подробности».</p>}
+        </div>}
+
+        {run.titles.length > 0 && <div className="panel p-5" aria-label="Концепции статьи">
+          <h2 className="text-xl font-semibold text-paper">Концепции статьи</h2>
+          <p className="mt-1 text-sm text-fog">Выберите от одной до трёх содержательно разных концепций. Цель Дзена — около 3700 знаков как редакционная норма, не лимит площадки.</p>
+          {run.concepts.length === 0 ? <ActionButton action={createFactoryConceptsAction} fields={{ runId: run.id, topicId: selected?.topicId ?? "" }} label="Подготовить 4 разные концепции" variant="primary" className="mt-4" /> : <div className="mt-4 grid gap-4 lg:grid-cols-2">{run.concepts.map((concept) => <article key={concept.id} className={`rounded-xl border p-4 ${run.selectedConceptIds.includes(concept.id) ? "border-lime/45 bg-lime/5" : "border-line"}`}>
+            <div className="flex items-start justify-between gap-3"><h3 className="font-semibold text-paper">{concept.title}</h3><span className="chip">{concept.format}</span></div>
+            <p className="mt-2 text-sm text-cyan">Угол: {concept.angle}</p>
+            <p className="mt-2 text-sm text-fog">Обещание: {concept.readerPromise} · Открытие: {concept.opening}</p>
+            <p className="mt-2 text-sm text-fog">Удержание: {concept.retentionStrategy}</p>
+            <p className="mt-2 text-sm text-amber">Пробел: {concept.contentGapCovered} · Отличие: {concept.competitorDifference}</p>
+            <p className="mt-2 text-xs text-fog/75">Цель: {concept.targetCharacters ? `${concept.targetCharacters} знаков, EMPIRICAL_EDITORIAL_STANDARD` : "по задаче и интенту"} · {concept.provenance}</p>
+            <ActionButton action={selectFactoryConceptAction} fields={{ runId: run.id, conceptId: concept.id }} label={run.selectedConceptIds.includes(concept.id) ? "Убрать из сравнения" : "Выбрать для сравнения"} variant={run.selectedConceptIds.includes(concept.id) ? "ghost" : "default"} className="mt-4" />
+          </article>)}</div>}
+          {run.selectedConceptIds.length > 0 && run.variants.length === 0 && <ActionButton action={createFactoryVariantsAction} fields={{ runId: run.id }} label={`Создать ${run.selectedConceptIds.length} независимых вариантов`} variant="primary" className="mt-5" />}
+        </div>}
+
+        {run.variants.length > 0 && <div className="panel p-5" aria-label="Варианты статей">
+          <h2 className="text-xl font-semibold text-paper">Независимые варианты статей</h2>
+          <p className="mt-1 text-sm text-fog">Каждый вариант имеет отдельный Brief, заголовок, черновик и версию. Отклонённые варианты сохраняются.</p>
+          <div className="mt-4 space-y-4">{run.variants.map((variant) => <article key={variant.id} className={`rounded-xl border p-4 ${variant.isPrimary ? "border-lime/45 bg-lime/5" : "border-line"}`}>
+            <h3 className="font-semibold text-paper">{variant.concept.title} {variant.isPrimary && <span className="ml-2 chip">основной</span>} {variant.rejected && <span className="ml-2 chip">отклонён</span>}</h3>
+            <p className="mt-2 text-sm text-fog">Угол: {variant.concept.angle} · Формат: {variant.concept.format} · Удержание: {variant.concept.retentionStrategy}</p>
+            <p className="mt-2 text-xs text-fog">Заголовок варианта: {variant.titleSnapshot?.text ?? variant.topicTitle} · Brief: {variant.briefApprovedAt ? "утверждён вручную" : "ожидает утверждения"} · стоимость: {variant.cost.status === "UNKNOWN" ? "UNKNOWN" : variant.cost.status}</p>
+            {!variant.briefApprovedAt && <div className="mt-3 flex flex-wrap gap-2">
+              <ActionForm action={confirmFactoryAudienceEvidenceAction} submitLabel="Подтвердить боль и потребность" className="flex-1">
+                <input type="hidden" name="runId" value={run.id} />
+                <label className="block text-xs text-fog">Боль<input className="field mt-1 min-h-10 w-full" name="pain" defaultValue={selected?.pain || ""} required /></label>
+                <label className="mt-2 block text-xs text-fog">Потребность<input className="field mt-1 min-h-10 w-full" name="need" defaultValue={selected?.need || ""} required /></label>
+              </ActionForm>
+              {variant.briefId && <ActionButton action={approveBriefAction} fields={{ briefId: variant.briefId }} label="Утвердить ТЗ" variant="primary" className="self-end" />}
+              {variant.briefId && <Link className="btn self-end" href={`/briefs/${variant.briefId}`}>Изменить ТЗ</Link>}
+            </div>}
+            {variant.briefApprovedAt && !variant.articleId && <ActionButton action={createArticleFromTopicAction} fields={{ topicId: variant.topicId }} label="Создать черновик статьи" variant="primary" className="mt-3" />}
+            {variant.articleId && <div className="mt-3 space-y-2">
+              <p className="text-sm text-fog">Черновик создан: {variant.actualCharacters} знаков. Проверка: {variant.review?.blocking === false ? "блокирующих причин нет" : variant.review ? "есть блокирующие причины" : "не выполнялась"} · длина: {variant.review?.length?.status ?? "не оценена"}</p>
+              <div className="flex flex-wrap gap-2">
+                <ActionButton action={reviewFactoryVariantAction} fields={{ runId: run.id, variantId: variant.id }} label="Пройти проверки варианта" />
+                <ActionButton action={selectFactoryPrimaryVariantAction} fields={{ runId: run.id, variantId: variant.id }} label="Выбрать основным" variant={variant.isPrimary ? "default" : "primary"} />
+                <ActionForm action={rejectFactoryVariantAction} submitLabel="Отклонить" className="w-full">
+                  <input type="hidden" name="runId" value={run.id} /><input type="hidden" name="variantId" value={variant.id} />
+                  <input className="field min-h-10 w-full" name="reason" placeholder="Причина отклонения" required minLength={3} />
+                </ActionForm>
+                <a className="btn min-h-10" href={`/api/factory/variants/${variant.id}/markdown`}>Скачать Markdown</a>
+                <Link className="btn min-h-10" href={`/articles/${variant.articleId}`}>Открыть статью и версии</Link>
+              </div>
+              {variant.review?.checks?.map((check) => <p key={check.key} className="text-xs text-fog">{check.key}: {check.status} — {check.detail}</p>)}
+            </div>}
+          </article>)}</div>
+          {run.variants.length > 1 && <ActionButton action={compareFactoryVariantsAction} fields={{ runId: run.id }} label="Сравнить варианты" className="mt-5" />}
+        </div>}
+
+        {run.comparison.length > 0 && <div className="panel p-5" aria-label="Сравнение вариантов">
+          <h2 className="text-xl font-semibold text-paper">Сравнение вариантов</h2>
+          <div className="mt-4 space-y-3">{run.comparison.map((item) => <article key={item.id} className="rounded-xl border border-line p-4"><h3 className="font-semibold text-paper">{item.title}</h3><p className="mt-2 text-sm text-fog">{item.recommendation}</p></article>)}</div>
+          <p className="mt-3 text-sm text-fog">Рекомендации объяснены фактическими различиями; решение остаётся за вами. Публикация не выполняется.</p>
+        </div>}
+      </section>;
+    })}
+  </div>;
 }

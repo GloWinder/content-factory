@@ -16,6 +16,7 @@ import { getDefaultProject } from "@/lib/project";
 import { uniqueArticleSlug } from "@/lib/slugs";
 import { ARTICLE_STATUS_META, canTransitionArticle } from "@/lib/statuses";
 import { captureArticleDecision } from "@/lib/preference-service";
+import { factoryVariantArticleCreationBlocker } from "@/lib/smart-content-factory";
 import {
   articleApproveSchema,
   articleCommentResolveSchema,
@@ -66,6 +67,17 @@ export async function createArticleAction(
       }
       if (!topic.brief) {
         return actionFail("Нельзя начать статью: сначала создайте ТЗ из темы.");
+      }
+      const factoryVariant = await prisma.factoryVariant.findFirst({
+        where: { topicId: topic.id, projectId: project.id },
+        select: { id: true },
+      });
+      if (factoryVariantArticleCreationBlocker({
+        isFactoryVariant: Boolean(factoryVariant),
+        briefApprovedAt: topic.brief.approvedAt,
+        briefStatus: topic.brief.status,
+      })) {
+        return actionFail("Нельзя создать статью варианта: сначала вручную утвердите его ТЗ.");
       }
       const existingArticle = await prisma.article.findFirst({
         where: { projectId: project.id, topicId: topic.id },

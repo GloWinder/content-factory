@@ -15,6 +15,11 @@ import { StaleStatusError, staleStatusMessage } from "@/lib/status-guard";
 import { findTopicConflict } from "@/lib/topics";
 import { initialTopicScoreValues } from "@/lib/topic-score";
 import { mapScores } from "@/lib/topic-discovery";
+import {
+  applyConceptBriefSnapshot,
+  factoryVariantArticleCreationBlocker,
+  factoryVariantStatusAfterArticleCreation,
+} from "@/lib/smart-content-factory";
 import { canTransitionTopic, TOPIC_STATUS_META } from "@/lib/statuses";
 import {
   topicFindByKeywordsSchema,
@@ -443,13 +448,19 @@ export async function createBriefAction(
           .join("\n")
       : "TODO: добавить внутренние ссылки после проверки соседних материалов.";
 
-    const draft = buildBriefDraft({
+    let draft = buildBriefDraft({
       topic,
       direction: topic.direction,
       pain: topic.pain,
       need: topic.need,
       product: topic.product,
     });
+
+    const factoryVariant = await prisma.factoryVariant.findFirst({ where: { topicId: topic.id, projectId: project.id } });
+    if (factoryVariant) {
+      const snapshot = JSON.parse(factoryVariant.briefSnapshot) as Parameters<typeof applyConceptBriefSnapshot>[1];
+      draft = applyConceptBriefSnapshot(draft, snapshot);
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const brief = await tx.brief.create({
@@ -490,6 +501,10 @@ export async function createBriefAction(
           readyAt: readiness.ok ? new Date() : null,
         },
       });
+
+      if (factoryVariant) {
+        await tx.factoryVariant.update({ where: { id: factoryVariant.id }, data: { briefId: brief.id, status: "BRIEF_APPROVAL_REQUIRED" } });
+      }
 
       if (canTransitionTopic(topic.status, "briefed")) {
         await tx.topic.update({ where: { id: topic.id }, data: { status: "briefed" } });
@@ -636,6 +651,18 @@ export async function createArticleFromTopicAction(
       return actionFail("Нельзя начать статью: сначала создайте ТЗ из темы.");
     }
     const brief = topic.brief;
+    const factoryVariant = await prisma.factoryVariant.findFirst({
+      where: { topicId: topic.id, projectId: project.id },
+      select: { id: true },
+    });
+    const variantBlocker = factoryVariantArticleCreationBlocker({
+      isFactoryVariant: Boolean(factoryVariant),
+      briefApprovedAt: topic.brief.approvedAt,
+      briefStatus: topic.brief.status,
+    });
+    if (variantBlocker === "BRIEF_APPROVAL_REQUIRED") {
+      return actionFail("Нельзя создать статью варианта: сначала вручную утвердите его ТЗ.");
+    }
 
     const readiness = evaluateBriefReadiness({
       direction: topic.direction,
@@ -690,6 +717,7 @@ export async function createArticleFromTopicAction(
           projectId: project.id,
           topicId: topic.id,
           briefId: brief.id,
+          factoryVariantId: factoryVariant?.id ?? null,
           channelId: topic.channelId,
           title: articleTitle,
           slug,
@@ -714,6 +742,12 @@ export async function createArticleFromTopicAction(
           changeNote: "Первый черновик из утверждённого ТЗ",
         },
       });
+      if (factoryVariant) {
+        await tx.factoryVariant.update({
+          where: { id: factoryVariant.id },
+          data: { status: factoryVariantStatusAfterArticleCreation() },
+        });
+      }
       await recordStatusChange(tx, {
         projectId: project.id,
         entityType: "article",

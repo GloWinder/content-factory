@@ -6,6 +6,7 @@ import { actionFail, actionOk, formToObject, parseWith, runAction, type ActionSt
 import { evaluateBriefReadiness } from "@/lib/brief-readiness";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
+import { factoryVariantStatusAfterBriefApproval } from "@/lib/smart-content-factory";
 import { BRIEF_STATUSES, BRIEF_STATUS_META } from "@/lib/statuses";
 import { createHash } from "node:crypto";
 import {
@@ -488,6 +489,10 @@ export async function approveBriefAction(
           approvalFingerprint: fingerprint,
           approvalSnapshotJson: JSON.stringify({ gates, readiness: readiness.checks }),
         },
+      });
+      await tx.factoryVariant.updateMany({
+        where: { briefId: brief.id },
+        data: { status: factoryVariantStatusAfterBriefApproval() },
       });
       await recordStatusChange(tx, {
         projectId: project.id,

@@ -4,13 +4,17 @@ import { normalizeEnvironment } from "@/lib/environments";
 import { evaluateResearchReadiness } from "@/lib/research-readiness";
 import { evaluateBriefReadiness } from "@/lib/brief-readiness";
 import { CoreContentWorkspace, type WorkspaceData } from "@/components/core-content-workspace";
+import { listProjects } from "@/lib/project";
+import type { TopicOpportunity } from "@/lib/smart-content-factory";
+import type { ArticleConcept } from "@/lib/smart-content-factory";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Создать статью" };
 
 export default async function WorkspacePage() {
   const project = await getDefaultProject();
-  const [niches, topics, researchRuns, titleVariants, briefs, articles] = await Promise.all([
+  const [projects, niches, topics, researchRuns, titleVariants, briefs, articles, factoryRuns] = await Promise.all([
+    listProjects(),
     prisma.niche.findMany({
       where: { projectId: project.id, status: { notIn: ["ARCHIVED", "REJECTED"] } },
       select: { id: true, name: true, description: true, audience: true, source: true, status: true, explanation: true, demandEvidence: true, freshnessEvidence: true, selectedAt: true, testRunId: true },
@@ -44,6 +48,25 @@ export default async function WorkspacePage() {
       orderBy: { updatedAt: "desc" },
       take: 30,
     }),
+    prisma.factoryRun.findMany({
+      where: { projectId: project.id },
+      include: {
+        variants: {
+          include: {
+            topic: {
+              select: {
+                id: true,
+                title: true,
+                brief: { select: { id: true, status: true, approvedAt: true } },
+                articles: { select: { id: true, markdown: true, title: true, slug: true }, take: 1 },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+    }),
   ]);
 
   const research = await Promise.all(researchRuns.map(async (run) => ({
@@ -74,7 +97,45 @@ export default async function WorkspacePage() {
 
   const data: WorkspaceData = {
     projectName: project.name,
+    projectId: project.id,
+    projects: projects.map((item) => ({ id: item.id, name: item.name })),
     demo: isDemo,
+    factoryRuns: factoryRuns.map((run) => ({
+      id: run.id,
+      channel: run.channel,
+      primaryGoal: run.primaryGoal,
+      targetAudienceOverride: run.targetAudienceOverride,
+      additionalInstructions: run.additionalInstructions,
+      opportunities: JSON.parse(run.topicOpportunitiesJson) as TopicOpportunity[],
+      concepts: JSON.parse(run.conceptsJson) as ArticleConcept[],
+      selectedConceptIds: JSON.parse(run.selectedConceptIdsJson) as string[],
+      status: run.status,
+      variants: run.variants.map((variant) => ({
+        id: variant.id,
+        topicId: variant.topic.id,
+        topicTitle: variant.topic.title,
+        status: variant.status,
+        briefId: variant.topic.brief?.id ?? null,
+        briefApprovedAt: variant.topic.brief?.approvedAt ?? null,
+        articleId: variant.topic.articles[0]?.id ?? null,
+        articleMarkdown: variant.topic.articles[0]?.markdown ?? "",
+        actualCharacters: variant.topic.articles[0]?.markdown.length ?? 0,
+        concept: JSON.parse(variant.conceptSnapshot) as ArticleConcept,
+        titleSnapshot: variant.titleSnapshot ? JSON.parse(variant.titleSnapshot) as { id: string; text: string; titleType: string; honesty: string } : null,
+        review: variant.reviewJson ? JSON.parse(variant.reviewJson) as { blocking?: boolean; checks?: Array<{ key: string; status: string; detail: string }>; length?: { status: string; targetCharacters: number | null; actualCharacters: number } } : null,
+        cost: JSON.parse(variant.costJson) as { status: string; estimatedCost: number | null },
+        isPrimary: variant.isPrimary,
+        rejected: variant.rejected,
+        rejectionReason: variant.rejectionReason,
+      })),
+      titles: (JSON.parse(run.titlesJson) as Array<{ topicId: string; titles: Array<{ id: string; text: string; titleType: string; honesty: string; evidenceSupport: string; clickbaitRisk: string; unsupportedPromiseRisk: string; explanation: string; appeal: string }> }>)[0]?.titles ?? [],
+      selectedTitle: run.selectedTitleJson ? JSON.parse(run.selectedTitleJson) as { id: string; text: string; titleType: string } : null,
+      selectedOpportunity: run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as { topicId: string; title: string; provenance: string; demandStatus: string; audience: string; pain: string; need: string } : null,
+      comparison: JSON.parse(run.comparisonJson) as Array<{ id: string; title: string; recommendation: string; strengths: string[] }>,
+      cost: JSON.parse(run.costJson) as { status: string; estimatedCalls: number; estimatedCost: number | null; actualCostStatus: string },
+      competitorMap: JSON.parse(run.competitorMapJson) as { observations?: Array<{ title: string; url?: string | null; headings?: string[]; visibleViews?: number | null; provenance?: string }>; inferences?: Array<{ probableFactors: string[]; probableAudience?: string; probablePain?: string; probableNeed?: string; strengths?: string[]; weaknesses?: string[]; unansweredQuestions?: string[] }>; opportunities?: string[]; contentGaps?: string[]; improvementOpportunities?: string[]; originalityRisks?: string[]; limitations?: string[] },
+      createdAt: run.createdAt,
+    })),
     niches,
     topics,
     research: research.map(({ run, readiness }) => ({
