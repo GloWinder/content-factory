@@ -19,13 +19,21 @@
 | REQUESTED MODEL / ACTUAL MODEL | IMPLEMENTED |
 | USAGE / COST STATUS | IMPLEMENTED |
 | MODEL CALL TRACE INTEGRATION | IMPLEMENTED |
+| APPLICATION BUDGET GUARD | IMPLEMENTED |
+| CALL COUNT GUARD | IMPLEMENTED |
+| TOKEN GUARD | IMPLEMENTED (input/output estimate + role caps) |
+| CONCURRENCY PROTECTION | IMPLEMENTED (in-process serialization, `concurrency=1`) |
+| RESERVATION | IMPLEMENTED (минимальная таблица, operationId, stale → STALE/consumed) |
+| REVIEWER BUDGET ACCOUNTING | CONFIGURATION_ONLY (reviewer выбирается, не вызывается) |
+| MONETARY COST GUARD | NOT_IMPLEMENTED / UNKNOWN (pricing отсутствует) |
 | SAFE E2E (без моделей) | PASSED |
-| OPT-IN MODEL-BACKED E2E (mock) | PASSED |
-| REAL MODEL GENERATION | BLOCKED_BY_MISSING_CREDENTIALS |
+| OPT-IN MODEL-BACKED E2E (mock ALLOW+BLOCK) | PASSED |
+| REAL MODEL GENERATION | BLOCKED_BY_LOCAL_CONFIGURATION |
 | PRODUCTION READY FACTORY | NOT_IMPLEMENTED |
 | REAL WORDSTAT / SERP / COMPETITOR RETRIEVAL | NOT_IMPLEMENTED (вне scope) |
 | PUBLICATION / PUBLICATION ANALYZER | NOT_IMPLEMENTED (вне scope) |
-| waitingFor | MODEL_BACKED_FACTORY_MANUAL_REVIEW |
+| ENV FILE PATH | `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env` |
+| waitingFor | MODEL_BACKED_FACTORY_LOCAL_CONFIGURATION |
 
 ## Что реализовано
 
@@ -36,9 +44,34 @@
 - Адаптеры превращают ответ модели в существующие `FactoryTitle`, `ArticleConcept`, Brief snapshot и `ArticleDraft` без изменения доменных контрактов.
 - UI: выбор режима на старте Factory, отображение режима в карточке run и спойлер «Модель и стоимость» у варианта (prompt version, requested/actual model, cost status, ошибка).
 
+## Бюджетная итерация: MODEL-BACKED GENERATION BUDGET GUARD
+
+### Канонический env-файл
+
+- `next dev` / `next start` читают `.env` из рабочего каталога worktree: `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env`.
+- Opt-in E2E (`scripts/e2e-model-backed-factory.ts`) также явно загружает этот же файл через `process.loadEnvFile`, затем подменяет `DATABASE_URL` на отдельную временную БД и задаёт тестовые значения для mock-провайдера.
+- `.env.local` отсутствует; ошибочный путь без разделителя не используется. Копий ключа в нескольких env-файлах нет.
+
+### Фактическая схема enforcement
+
+1. `runModelBackedGeneration` получает обязательный `operationId` из вызывающего action (`<runId>:titles`, `<runId>:concepts`, `<runId>:brief:<conceptId>`, `<variantId>:article`).
+2. После opt-in, resolution модели и проверки `modelConfigurationStatus`, но **до** provider call, вызывается `reserveModelGeneration`.
+3. Внутри одной транзакции: просроченные (`>10 мин`) ACTIVE-резервации переводятся в `STALE` и считаются потреблёнными; оцениваются активные `TokenBudget` через существующий `evaluateTokenBudgets` (расширенный `pendingCalls`/`pendingInputTokens`/`pendingOutputTokens`/`client`/`zeroWhenNoTraces`) и лимиты роли (`maxOutputTokens`, `monthlyCallLimit`, `monthlyTokenLimit`).
+4. Если нет активного `TokenBudget` с `action=BLOCK`, вызов блокируется как `BLOCKED_BY_BUDGET_CONFIGURATION` — одного UI-warning недостаточно.
+5. При BLOCK: provider не вызывается, reservation не создаётся, trace/usage/ArticleVersion не создаются, решение пишется в `AuditLog` (`model.generation.budget_block`), UI показывает `BLOCKED_BY_BUDGET`.
+6. При ALLOW: создаётся уникальная reservation; после успешного вызова она переходит в `COMMITTED` и получает фактический usage, при ошибке провайдера — в `RELEASED`. `UNKNOWN` usage остаётся `null`, а не `0`.
+7. Concurrency: в рамках одного Node-процесса вызовы сериализуются по `(projectId, environment)`; уникальный `operationId` предотвращает двойную резервацию. Ограничение: защита действует для одного процесса (UI/UI E2E); распределённый multi-process guards не реализован.
+
+### Максимум provider calls для smoke test
+
+- 4 factory operations = 4 writer calls: Titles, Concepts, Brief, Article.
+- Reviewer в текущей реализации требуется только конфигурацией QUALITY routing и реально не вызывается; отдельного reviewer trace и budget consumption нет.
+- Validation retry не реализован (`maxRetries=0`). Если retry будет включён, он считается отдельным вызовом.
+- Hard limit smoke test: 4 provider calls, ~16000 input tokens, 6000 output tokens, `concurrency=1`, `timeout=120s`, publication=0.
+
 ## Что НЕ считается реализованным
 
-- Реальные внешние модели: провайдер не настроен, `apiKeyEnv` в окружении отсутствует. Статус `BLOCKED_BY_MISSING_CREDENTIALS`.
+- Реальные внешние модели: локальная конфигурация (env, модели, reviewer, роли, бюджет, credential) не выполнена. Статус `BLOCKED_BY_LOCAL_CONFIGURATION`. Real model call в этой итерации не выполнялся.
 - Mock E2E не является реальной генерацией или диагностикой моделей.
 - publication, Analyzer, автоматическая корректировка правил, реальный Wordstat/SERP/competitor retrieval — вне этой итерации.
 
@@ -46,10 +79,10 @@
 
 | Проверка | Результат |
 | --- | --- |
-| `npm run db:generate` / `npx prisma migrate deploy` | PASS (39 migration) |
+| `npm run db:generate` / `npx prisma migrate deploy` | PASS (40 migration) |
 | `npm run typecheck` | PASS |
 | `npm run lint` | PASS, 1 существующее предупреждение `.github/scripts/build-mirror.mjs:276` |
-| `npm test` | PASS, 41 файл / 352 теста |
+| `npm test` | PASS, 42 файла / 365 тестов |
 | `npm run build` | PASS |
 | `npm run test:e2e:safe` | PASS |
 | `npm run test:e2e:model-routing` | PASS |
@@ -60,10 +93,11 @@
 | `npm run test:e2e:smart-content-factory` | PASS |
 | `npm run test:e2e:research-fixture-worker` | PASS |
 | `npm run test:e2e:model-backed-factory` без opt-in | SKIP (явный статус, exit 0) |
-| `CONTENT_FACTORY_MODEL_BACKED_E2E=1 npm run test:e2e:model-backed-factory` | PASS: 4 генерации, 4 trace, requested/actual совпадают, cost KNOWN, внешняя сеть = 0, публикаций = 0 |
+| `CONTENT_FACTORY_MODEL_BACKED_E2E=1 npm run test:e2e:model-backed-factory` | PASS: ALLOW — 4 генерации, 4 trace; BLOCK — provider calls=0, trace/ArticleVersion не созданы, AuditLog есть, резервация не создана; внешняя сеть = 0, публикаций = 0 |
+| Secret scan | PASS: найдены только существующие тестовые литералы `test-app-password` в Safe E2E; provider API keys отсутствуют |
 
-Opt-in E2E использует локальный mock OpenAI-совместимый провайдер на порту `4015`, отдельную временную SQLite-БД и не публикует материалы. Реальные модели не вызывались.
+Opt-in E2E использует локальный mock OpenAI-совместимый провайдер на порту `4015`, отдельную временную SQLite-БД и не публикует материалы. Реальные модели не вызывались. Browser walkthrough на `3188`: при выборе `MODEL_BACKED` отображается панель «Модель и ограничения запуска», кнопка недоступна (`Недоступно`) из-за отсутствующего активного budget, console errors = 0.
 
 ## Связь с принятой базой
 
-Fixture-режим остался поведением по умолчанию: все Safe E2E проходят без вызовов моделей. Новая ветка расширяет существующие сущности, gates и Model Routing, не создавая параллельного workflow. ИсходныйFixture production-сервер на `3187` продолжает работать на принятом коммите.
+Fixture-режим остался поведением по умолчанию: все Safe E2E проходят без вызовов моделей. Новая ветка расширяет существующие сущности, gates и Model Routing, не создавая параллельного workflow. Fixture worktree и сервер на `3187` не изменялись этим спринтом; по фактическому состоянию `3187` недоступен, новая ветка работает на отдельном сервере `3188`.

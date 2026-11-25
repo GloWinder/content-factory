@@ -48,6 +48,15 @@
 - `FactoryVariant.modelGenerationJson`: то же для Brief и ArticleVariant, плюс `traceId` и `MODEL_MISMATCH` флаг.
 - `ArticleVersion` сохраняет текст, как и в fixture-пути; способ генерации виден в variant metadata.
 
+## 5.1. Application-level budget guard
+
+- До каждого provider call `runModelBackedGeneration` вызывает `reserveModelGeneration` с обязательным `operationId`.
+- Переиспользуются `evaluateTokenBudgets`/`TokenBudget` (расширено учётом `pendingCalls`, `pendingInputTokens`, `pendingOutputTokens` и транзакционного клиента) и лимиты `ModelRoleConfiguration` (`maxOutputTokens`, `monthlyCallLimit`, `monthlyTokenLimit`).
+- Минимальная таблица `ModelGenerationReservation` хранит operationId, оценку, решение и статус (`ACTIVE`/`COMMITTED`/`RELEASED`/`STALE`). Просроченные резервации считаются потреблёнными.
+- Вызовы сериализуются внутри одного Node-процесса по `(projectId, environment)`; `operationId` уникален. Распределённая блокировка между процессами не реализована.
+- Без активного `TokenBudget` с `action=BLOCK` вызов блокируется (`BLOCKED_BY_BUDGET_CONFIGURATION`). BLOCK не вызывает provider, не пишет trace и AuditLog-решение фиксируется.
+- Reviewer в QUALITY routing требуется конфигурацией, но отдельно не вызывается; один factory operation = один provider call. Monetary cost guard отсутствует, пока pricing неизвестен.
+
 ## 6. UI
 
 - На старте Factory — выбор `FIXTURE` / `MODEL_BACKED` с пояснением про opt-in и конфигурацию.
