@@ -29,6 +29,8 @@
 | SAFE E2E (без моделей) | PASSED |
 | OPT-IN MODEL-BACKED E2E (mock ALLOW+BLOCK) | PASSED |
 | OPT-IN MODEL-BACKED E2E (REAL provider) | PASSED |
+| ARTIFACT RETENTION | IMPLEMENTED_MOCK_PROVEN |
+| REAL RETAINED SMOKE TEST | FAILED_PARTIAL (4 traces сохранены, контентные артефакты не созданы) |
 | REAL MODEL GENERATION | PASSED |
 | MODEL ATTRIBUTION | PASSED |
 | MODEL-BACKED QUALITY | NOT_READY (ARTIFACTS_NOT_RETAINED) |
@@ -38,6 +40,16 @@
 | PUBLICATION / PUBLICATION ANALYZER | NOT_IMPLEMENTED (вне scope) |
 | ENV FILE PATH | `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env` |
 | waitingFor | MODEL_BACKED_QUALITY_REVISION |
+
+### Retention iteration
+
+- Добавлен opt-in `CONTENT_FACTORY_MODEL_BACKED_RETAIN=true`: после успешного smoke test `cleanupTestRunData` **не вызывается**, TestRun получает статус `AWAITING_MANUAL_REVIEW`, поля `retainedForManualReview`, `retainedAt`, `reviewStatus`, `cleanupEligibleAt`.
+- По умолчанию (без флага) Mock/Safe E2E по-прежнему очищают данные автоматически.
+- Добавлен отдельный cleanup-скрипт `npm run test:e2e:model-backed-factory:cleanup -- <testRunId>`: требует явный id, печатает preview удаляемых типов, идемпотентен, не трогает model configurations, budgets и чужие TestRun.
+- Экран ручного чтения: `/model-review/<testRunId>` на сервере `3188`.
+- Mock retain E2E: PASS — сохранены 5 Titles, 3 Concepts, Brief, ArticleVariant, Draft, ArticleVersion, 4 traces, 4 reservations; explicit cleanup по testRunId прошел успешно (проверено на mock-БД).
+- Real retained smoke test прервался на валидации Concepts после того, как все 4 provider calls уже были выполнены. Новый платный прогон **не запускался**; TestRun `cmwwenmze0001737soc4zbk4s` переведён в `PARTIAL_REVIEW_REQUIRED` с 4 сохранёнными traces. Контентные артефакты (Titles/Concepts/Brief/Article) в этом或部分 prerelease-запуске не созданы, поэтому оценка качества по-прежнему невозможна.
+- Скрипт теперь помечает такие частичные прогоны как `PARTIAL_REVIEW_REQUIRED` и запрещает автоматический retry.
 
 ## Что реализовано
 
