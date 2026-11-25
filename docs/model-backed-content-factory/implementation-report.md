@@ -30,7 +30,7 @@
 | OPT-IN MODEL-BACKED E2E (mock ALLOW+BLOCK) | PASSED |
 | OPT-IN MODEL-BACKED E2E (REAL provider) | PASSED |
 | ARTIFACT RETENTION | IMPLEMENTED_MOCK_PROVEN |
-| REAL RETAINED SMOKE TEST | BLOCKED_BY_BUDGET (readiness before call) |
+| REAL RETAINED SMOKE TEST | FAILED_PARTIAL (Concepts MALFORMED_JSON, 2 traces, Titles saved) |
 | REAL MODEL GENERATION | PASSED |
 | MODEL ATTRIBUTION | PASSED |
 | PARTIAL STAGE RETENTION | PASSED |
@@ -108,7 +108,7 @@
 
 ## Оценка качества real output
 
-Read-only quality review сохранённых артефактов: `docs/model-backed-content-factory/real-model-quality-review.md`. Успешный smoke run (`cmww9xn7u0001730s3d8pojez`) был очищён штатным `cleanupTestRunData`, поэтому полные тексты Titles/Concepts/Brief/Article и traces не сохранены. Качество не может быть оценено по фактам без выдумывания; `MODEL-BACKED QUALITY = NOT_READY (ARTIFACTS_NOT_RETAINED)`, `waitingFor = MODEL_BACKED_REAL_RECOVERY_APPROVAL`.
+Read-only quality review сохранённых артефактов: `docs/model-backed-content-factory/real-model-quality-review.md`. Успешный smoke run (`cmww9xn7u0001730s3d8pojez`) был очищён штатным `cleanupTestRunData`, поэтому полные тексты Titles/Concepts/Brief/Article и traces не сохранены. Качество не может быть оценено по фактам без выдумывания; `MODEL-BACKED QUALITY = NOT_READY (ARTIFACTS_NOT_RETAINED)`, `waitingFor = MODEL_BACKED_CONCEPTS_RESPONSE_REVIEW`.
 
 ## Проверки
 
