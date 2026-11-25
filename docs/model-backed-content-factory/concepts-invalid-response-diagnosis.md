@@ -99,6 +99,8 @@ Safe validation diagnostic для Concepts:
 
 Подтверждённая причина для этого run: **Model API вернул синтаксически повреждённый JSON** (malformed JSON), не schema mismatch и не truncation.
 
+Дополнительное подтверждение после расширения диагностики: Zod не был достигнут; JSON-парсер отклонил тело на позиции 5574 (line 50 column 258). Root type `string` означает, что парсер не смог получить объект. Вторая real попытка вернула schema mismatch по полю `format` (too_big, max 80), что было исправлено увеличением лимита до 160. Новый real call не выполнялся; точная причина последнего malformed response остаётся неизвестной до следующей real-попытки, но safe diagnostics теперь сохраняются в `ModelCallTrace.metadata.validation`.
+
 ## 8. Ограничения диагностики
 
 Для старого run `cmwwenmze0001737soc4zbk4s` точная причина INVALID_RESPONSE установить нельзя: raw response не сохранялся, а безопасный validation snapshot тогда не был реализован. Доступно только: `finish_reason=stop`, usage present, outputTokens=1888, requested=actual, provider metadata `costStatus=PARTIAL`.
