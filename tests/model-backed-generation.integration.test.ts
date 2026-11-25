@@ -98,9 +98,27 @@ beforeAll(async () => {
       primaryModelConfigurationId: modelId,
       reviewerModelConfigurationId: reviewer.id,
       requireDifferentReviewer: true,
+      maxOutputTokens: 2000,
+      monthlyCallLimit: 10,
+      monthlyTokenLimit: 100000,
       testRunId,
     },
   });
+  for (const [limitType, limitValue] of [["CALL_COUNT", 10], ["INPUT_TOKENS", 50000], ["OUTPUT_TOKENS", 20000]] as const) {
+    await prisma.tokenBudget.create({
+      data: {
+        projectId,
+        environment: "TEST",
+        scopeType: "PROJECT",
+        periodType: "MONTH",
+        limitType,
+        limitValue,
+        action: "BLOCK",
+        enabled: true,
+        testRunId,
+      },
+    });
+  }
   process.env[KEY] = "test-key-value";
   process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED = "true";
 });
@@ -108,6 +126,7 @@ beforeAll(async () => {
 afterAll(async () => {
   delete process.env[KEY];
   delete process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED;
+  if (projectId) await prisma.modelGenerationReservation.deleteMany({ where: { projectId } });
   if (projectId && testRunId) await cleanupTestRunData(projectId, testRunId);
   await prisma.project.deleteMany({ where: { id: projectId } }).catch(() => null);
   await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
@@ -122,6 +141,7 @@ describe("MODEL_BACKED generation service (mock provider)", () => {
       variables: { topic: "Семейный бюджет", audience: "женщины 30–55" },
       factoryRunId: `run-${suffix}`,
       testRunId,
+      operationId: `${suffix}-ok`,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -141,7 +161,7 @@ describe("MODEL_BACKED generation service (mock provider)", () => {
     delete process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED;
     const before = await prisma.modelCallTrace.count({ where: { projectId } });
     const result = await runModelBackedGeneration({
-      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {},
+      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {}, operationId: `${suffix}-disabled`,
     });
     expect(result.ok).toBe(false);
     expect(result.meta.status).toBe("MODEL_BACKED_DISABLED");
@@ -152,7 +172,7 @@ describe("MODEL_BACKED generation service (mock provider)", () => {
   it("reports missing credentials instead of silently falling back", async () => {
     delete process.env[KEY];
     const result = await runModelBackedGeneration({
-      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {},
+      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {}, operationId: `${suffix}-credentials`,
     });
     expect(result.ok).toBe(false);
     expect(result.meta.status).toBe("BLOCKED_BY_MISSING_CREDENTIALS");
@@ -162,7 +182,7 @@ describe("MODEL_BACKED generation service (mock provider)", () => {
   it("rejects actual model mismatch without creating content", async () => {
     await prisma.modelConfiguration.update({ where: { id: modelId }, data: { modelId: "mismatch-model" } });
     const result = await runModelBackedGeneration({
-      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {},
+      projectId, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: {}, operationId: `${suffix}-mismatch`,
     });
     expect(result.ok).toBe(false);
     expect(result.meta.status).toBe("MODEL_MISMATCH");

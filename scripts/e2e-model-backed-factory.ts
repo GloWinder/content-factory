@@ -12,6 +12,13 @@ import { existsSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 
+// Канонический env-файл этого worktree; значения не выводятся.
+try {
+  process.loadEnvFile(path.join(process.cwd(), ".env"));
+} catch {
+  // Отсутствие .env допускается: opt-in E2E задаёт собственные тестовые значения ниже.
+}
+
 if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
   console.log("SKIP MODEL_BACKED FACTORY E2E: задайте CONTENT_FACTORY_MODEL_BACKED_E2E=1.");
   process.exit(0);
@@ -158,15 +165,24 @@ async function main() {
     await prisma.modelRoleConfiguration.create({ data: {
       projectId: project.id, environment: "TEST", role: "WRITER_MODEL", enabled: true,
       primaryModelConfigurationId: writer.id, reviewerModelConfigurationId: reviewer.id,
-      requireDifferentReviewer: true, testRunId: testRun.id,
+      requireDifferentReviewer: true, maxOutputTokens: 2500, monthlyCallLimit: 8, monthlyTokenLimit: 60000,
+      testRunId: testRun.id,
     } });
-    step("2. Model Routing настроен через WRITER_MODEL", true, "primary + reviewer");
+    for (const [limitType, limitValue] of [["CALL_COUNT", 6], ["INPUT_TOKENS", 40000], ["OUTPUT_TOKENS", 16000]] as const) {
+      await prisma.tokenBudget.create({
+        data: {
+          projectId: project.id, environment: "TEST", scopeType: "PROJECT", periodType: "MONTH",
+          limitType, limitValue, action: "BLOCK", enabled: true, testRunId: testRun.id,
+        },
+      });
+    }
+    step("2. Model Routing и budget настроены через WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
 
     const base = { projectId: project.id, environment: "TEST", testRunId: testRun.id };
-    const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: { topic: "Семейный бюджет" } });
-    const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: { topic: "Семейный бюджет" } });
-    const generatedBrief = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF, variables: { topic: "Семейный бюджет" } });
-    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: { topic: "Семейный бюджет" } });
+    const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-titles` });
+    const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-concepts` });
+    const generatedBrief = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-brief` });
+    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-article` });
     for (const [name, result] of Object.entries({ generatedTitles, generatedConcepts, generatedBrief, generatedArticle })) {
       step(`3. ${name}`, result.ok && result.meta.status === "OK", result.meta.status);
       if (!result.ok) throw new Error(result.meta.error ?? result.meta.status);
@@ -213,6 +229,30 @@ async function main() {
     step("10. Провайдер вызван только для 4 генераций", providerCalls === 4, `calls=${providerCalls}`);
     step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id } })) === 0, "publications=0");
 
+    await prisma.tokenBudget.updateMany({
+      where: { projectId: project.id, limitType: "CALL_COUNT" },
+      data: { limitValue: 0 },
+    });
+    const beforeBlockCalls = providerCalls;
+    const beforeBlockTraces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
+    const blocked = await runModelBackedGeneration({
+      ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
+      variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-blocked`,
+    });
+    step("12. BLOCK при исчерпанном CALL_COUNT", !blocked.ok && blocked.meta.status === "BLOCKED_BY_BUDGET", blocked.meta.status);
+    step("13. BLOCK не вызывает provider", providerCalls === beforeBlockCalls, `calls=${providerCalls}`);
+    step("14. BLOCK не создаёт trace и ArticleVersion",
+      (await prisma.modelCallTrace.count({ where: { projectId: project.id } })) === beforeBlockTraces &&
+      (await prisma.articleVersion.count({ where: { article: { projectId: project.id } } })) === 0,
+      `traces=${beforeBlockTraces}`);
+    step("15. BLOCK зафиксирован в AuditLog",
+      (await prisma.auditLog.count({ where: { projectId: project.id, action: "model.generation.budget_block" } })) >= 1,
+      "audit event present");
+    step("16. Резервация для BLOCK не создана",
+      (await prisma.modelGenerationReservation.count({ where: { operationId: `${suffix}-blocked` } })) === 0,
+      "reservations=0");
+
+    await prisma.modelGenerationReservation.deleteMany({ where: { projectId: project.id } });
     await cleanupTestRunData(projectId!, testRunId!);
     console.log("MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
   } finally {
