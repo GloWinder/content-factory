@@ -31,13 +31,13 @@
 | OPT-IN MODEL-BACKED E2E (REAL provider) | PASSED |
 | REAL MODEL GENERATION | PASSED |
 | MODEL ATTRIBUTION | PASSED |
-| MODEL-BACKED QUALITY | NOT_READY |
+| MODEL-BACKED QUALITY | NOT_READY (ARTIFACTS_NOT_RETAINED) |
 | MODEL-BACKED MANUAL REVIEW | NOT_READY |
 | PRODUCTION READY FACTORY | NOT_IMPLEMENTED |
 | REAL WORDSTAT / SERP / COMPETITOR RETRIEVAL | NOT_IMPLEMENTED (вне scope) |
 | PUBLICATION / PUBLICATION ANALYZER | NOT_IMPLEMENTED (вне scope) |
 | ENV FILE PATH | `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env` |
-| waitingFor | MODEL_BACKED_CONTENT_FACTORY_MANUAL_REVIEW |
+| waitingFor | MODEL_BACKED_QUALITY_REVISION |
 
 ## Что реализовано
 
@@ -84,6 +84,10 @@
 Выполнен отдельный opt-in REAL-запуск (`CONTENT_FACTORY_MODEL_BACKED_E2E=1` + `CONTENT_FACTORY_MODEL_BACKED_REAL=1`) через существующий `openai-compatible` adapter CloseRouter. Requested и actual model совпадают: `anthropic/claude-haiku-5.5`. 4 writer calls, 0 reviewer calls, 0 validation retries, 4 `ModelCallTrace`, все резервации `COMMITTED`, публикаций 0. Usage: input 1631 / output 4905 tokens, monetary cost UNKNOWN (provider не вернул list cost/allowance). Подробности и ограничения — `docs/model-backed-content-factory/real-model-smoke-report.md`.
 
 Качество текстов, уникальность концепций и соответствие DZEN-объёму (фактически 2912 против целевых 3700 знаков) требуют ручной проверки. По этой причине `MODEL-BACKED QUALITY = NOT_READY` и `MODEL-BACKED MANUAL REVIEW = NOT_READY`, хотя технический real call и атрибуция прошли.
+
+## Оценка качества real output
+
+Read-only quality review сохранённых артефактов: `docs/model-backed-content-factory/real-model-quality-review.md`. Успешный smoke run (`cmww9xn7u0001730s3d8pojez`) был очищён штатным `cleanupTestRunData`, поэтому полные тексты Titles/Concepts/Brief/Article и traces не сохранены. Качество не может быть оценено по фактам без выдумывания; `MODEL-BACKED QUALITY = NOT_READY (ARTIFACTS_NOT_RETAINED)`, `waitingFor = MODEL_BACKED_QUALITY_REVISION`.
 
 ## Проверки
 
