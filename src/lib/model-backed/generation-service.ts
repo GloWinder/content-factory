@@ -14,9 +14,11 @@ import {
   normalizeGenerationMode,
   type GenerationMode,
 } from "@/lib/model-backed/generation-config";
+import { compileWriterPrompt, getWriterProfile, listPromptModifiers } from "@/lib/writer-prompt-modifiers";
 
 export { isModelBackedOptInEnabled, normalizeGenerationMode, type GenerationMode };
 import {
+  MODEL_BACKED_TASK_TYPES,
   PROMPT_REGISTRY,
   diagnosePromptResponse,
   parsePromptResponse,
@@ -134,6 +136,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
   variables: Record<string, string>;
   factoryRunId?: string | null;
   factoryVariantId?: string | null;
+  writerProfileId?: string | null;
   testRunId?: string | null;
   operationId: string;
 }): Promise<ModelBackedResult> {
@@ -184,13 +187,36 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
 
   const prompt = PROMPT_REGISTRY[input.taskType];
   const userPrompt = prompt.buildUser(input.variables);
+  let systemPrompt = prompt.system;
+  let writerProfileMeta: { writerProfileId: string; writerProfileVersion: number; compiledHash: string; modifierIds: string[] } | null = null;
+  if (input.taskType === MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE && input.writerProfileId) {
+    const writerProfile = await getWriterProfile(input.writerProfileId);
+    if (writerProfile && writerProfile.projectId === input.projectId && writerProfile.active) {
+      const modifiers = await listPromptModifiers(writerProfile.id);
+      const compiled = await compileWriterPrompt({
+        profile: { id: writerProfile.id, version: writerProfile.version, name: writerProfile.name, description: writerProfile.description, language: writerProfile.language },
+        modifiers,
+        channel: input.environment,
+        goal: "PRACTICAL_SOLUTION",
+        audience: input.variables.audience ?? null,
+        targetCharacters: 3700,
+      });
+      systemPrompt = `${prompt.system}\n\nWRITER PROFILE INSTRUCTIONS:\n${compiled.resolvedInstructions.map((item) => `- ${item}`).join("\n")}\n\nCOMPILED HASH: ${compiled.compiledHash}`;
+      writerProfileMeta = {
+        writerProfileId: writerProfile.id,
+        writerProfileVersion: writerProfile.version,
+        compiledHash: compiled.compiledHash,
+        modifierIds: compiled.modifierIds,
+      };
+    }
+  }
   const reservation = await reserveModelGeneration({
     projectId: input.projectId,
     environment: input.environment,
     role: routing.role ?? "WRITER_MODEL",
     taskType: input.taskType,
     modelConfigurationId: modelId,
-    system: prompt.system,
+    system: systemPrompt,
     user: userPrompt,
     roleLimits: {
       maxOutputTokens: routing.limits.maxOutputTokens,
@@ -227,7 +253,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
   }
 
   const call = await callStructuredModel(model, {
-    system: prompt.system,
+    system: systemPrompt,
     user: userPrompt,
     sessionId: input.factoryRunId ? `factory-${input.factoryRunId}` : undefined,
     maxTokens: reservation.assessment.requestedOutputTokens,
@@ -292,6 +318,10 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
       promptVersion: prompt.version,
       factoryRunId: input.factoryRunId ?? null,
       factoryVariantId: input.factoryVariantId ?? null,
+      writerProfileId: writerProfileMeta?.writerProfileId ?? null,
+      writerProfileVersion: writerProfileMeta?.writerProfileVersion ?? null,
+      compiledPromptHash: writerProfileMeta?.compiledHash ?? null,
+      modifierIds: writerProfileMeta?.modifierIds ?? [],
       mismatch: call.mismatch,
       costStatus: call.costStatus,
       validation: diagnostics,

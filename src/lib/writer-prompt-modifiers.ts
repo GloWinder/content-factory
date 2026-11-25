@@ -42,6 +42,11 @@ export type PromptModifier = {
   updatedAt: Date;
 };
 
+export type ConceptBriefPreservationResult = {
+  ok: boolean;
+  warnings: string[];
+};
+
 export type CompiledWriterPrompt = {
   promptKey: string;
   promptVersion: string;
@@ -52,6 +57,7 @@ export type CompiledWriterPrompt = {
   resolvedInstructions: string[];
   rejectedConflicts: Array<{ left: string; right: string; reason: string }>;
   userOverrides: string[];
+  preservationWarnings: string[];
   compiledHash: string;
   createdAt: string;
 };
@@ -161,6 +167,23 @@ export function sortModifiers<T extends { strength: string; priority: number; ca
   });
 }
 
+export function assessConceptBriefPreservation(concept: { title?: string; angle?: string; format?: string; cta?: string; structure?: string[] } | null, brief: { title?: string; outline?: string; expectedResult?: string; uniqueAngle?: string; cta?: string } | null): ConceptBriefPreservationResult {
+  const warnings: string[] = [];
+  if (!concept || !brief) return { ok: true, warnings };
+  const conceptText = `${concept.title ?? ""} ${concept.angle ?? ""} ${concept.format ?? ""} ${(concept.structure ?? []).join(" ")} ${concept.cta ?? ""}`.toLowerCase();
+  const briefText = `${brief.title ?? ""} ${brief.outline ?? ""} ${brief.expectedResult ?? ""} ${brief.uniqueAngle ?? ""} ${brief.cta ?? ""}`.toLowerCase();
+  if (/7\s*(дн|дней|дня)/.test(conceptText) && /месяц/.test(briefText)) {
+    warnings.push("Brief изменил период: Concept использует 7 дней, Brief использует месяц.");
+  }
+  if (/4\s*групп/.test(conceptText) && /4.?5\s*групп|5\s*групп/.test(briefText)) {
+    warnings.push("Brief изменил количество категорий: Concept использует 4 группы, Brief использует 4–5 групп.");
+  }
+  if (concept.cta && brief.cta && concept.cta.trim() !== brief.cta.trim()) {
+    warnings.push("Brief изменил CTA выбранной концепции.");
+  }
+  return { ok: warnings.length === 0, warnings };
+}
+
 export function compileWriterPrompt(input: {
   profile: Pick<WriterProfile, "id" | "version" | "name" | "description" | "language">;
   modifiers: PromptModifier[];
@@ -176,6 +199,7 @@ export function compileWriterPrompt(input: {
 }): CompiledWriterPrompt {
   const enabled = input.modifiers.filter((modifier) => modifier.enabled);
   const conflicts: Array<{ left: string; right: string; reason: string }> = [];
+  const preservation = assessConceptBriefPreservation(input.concept ?? null, input.brief ?? null);
   const required = enabled.filter((m) => m.strength === "REQUIRED");
   for (let i = 0; i < required.length; i += 1) {
     for (let j = i + 1; j < required.length; j += 1) {
@@ -246,6 +270,7 @@ export function compileWriterPrompt(input: {
   if (input.sources?.length) addSection("Sources", input.sources.map((source) => `${source.title ?? "Source"}${source.url ? ` (${source.url})` : ""}`));
   if (input.claims?.length) addSection("Claims", input.claims);
   if (input.forbiddenClaims?.length) addSection("Forbidden Claims", input.forbiddenClaims);
+  addSection("Preservation Warnings", preservation.warnings);
   addSection("Output Contract", [
     "Return only valid JSON according to the output schema.",
     "Do not include internal IDs, prompt text, trace metadata or secrets in the article.",
@@ -274,6 +299,7 @@ export function compileWriterPrompt(input: {
     resolvedInstructions,
     rejectedConflicts: conflicts,
     userOverrides: [],
+    preservationWarnings: preservation.warnings,
     compiledHash,
     createdAt,
   };

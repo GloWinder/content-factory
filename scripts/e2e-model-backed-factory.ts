@@ -235,6 +235,8 @@ async function main() {
     }
     step("2. Model Routing и budget настроены через WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
 
+    const { ensureDefaultWriterProfile } = await import("../src/lib/writer-prompt-modifiers");
+    const writerProfile = await ensureDefaultWriterProfile(project.id);
     const base = { projectId: project.id, environment: "TEST", testRunId: testRun.id };
     const vars = {
       topic: "Семейный бюджет", audience: "женщины 30вЂ“55", pains: "Траты заканчиваются до конца месяца",
@@ -353,7 +355,7 @@ async function main() {
     } });
     step("6b. Brief persisted", Boolean(briefSnapshot.uniqueAngle) && brief.status === (RETAIN ? "approved" : "draft"), `${variant.id}, brief=${brief.id}`);
 
-    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: vars, operationId: `${suffix}-article` });
+    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: vars, writerProfileId: writerProfile.id, operationId: `${suffix}-article` });
     step("3d. Article", generatedArticle.ok && generatedArticle.meta.status === "OK", generatedArticle.meta.status);
     if (!generatedArticle.ok) throw new Error(generatedArticle.meta.error ?? generatedArticle.meta.status);
     step("4d. Article requested/actual/cost", Boolean(generatedArticle.meta.requestedModel) && Boolean(generatedArticle.meta.actualModel) && generatedArticle.meta.costStatus !== "UNKNOWN", `${generatedArticle.meta.requestedModel}→${generatedArticle.meta.actualModel}, ${generatedArticle.meta.costStatus}`);
@@ -384,6 +386,9 @@ async function main() {
     const persistedVariant = await prisma.factoryVariant.findUnique({ where: { id: variant.id } });
     step("7. Requested/actual/usage и cost в ModelCallTrace", traces === 4, `traces=${traces}`);
     step("8. Generation Mode и метаданные сохранены", persistedRun?.generationMode === "MODEL_BACKED" && JSON.parse(persistedVariant?.modelGenerationJson ?? "{}").status === "OK", `${persistedRun?.generationMode}`);
+    const articleTrace = await prisma.modelCallTrace.findFirst({ where: { testRunId: testRun.id, taskType: "FACTORY_ARTICLE" } });
+    const articleTraceMeta = typeof articleTrace?.metadata === "string" ? JSON.parse(articleTrace.metadata) : (articleTrace?.metadata ?? {});
+    step("17. Writer modifier hash in trace", Boolean(articleTraceMeta.compiledPromptHash && articleTraceMeta.writerProfileId), `hash=${articleTraceMeta.compiledPromptHash ?? "none"}`);
     step("9. Сетевые вызовы только к разрешённому хосту", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}, host=${REAL ? "api.closerouter.dev" : "localhost"}`);
     step("10. Провайдер вызван только для 4 генераций", providerCalls === 4, `calls=${providerCalls}`);
     step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } })) === 0, "publications=0");
@@ -487,3 +492,4 @@ main().catch((error) => {
   console.error(`MODEL BACKED FACTORY E2E FAILED: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 });
+

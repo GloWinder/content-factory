@@ -153,6 +153,14 @@ export function WriterProfileEditor({
       <section className="panel p-5">
         <h2 className="text-lg font-semibold text-paper">Итоговое редакторское резюме</h2>
         <p className="mt-2 text-sm text-fog-2">{compiled.resolvedInstructions.length} инструкций, {compiled.modifierIds.length} активных правил, hash {compiled.compiledHash}.</p>
+        {compiled.preservationWarnings.length > 0 && (
+          <div className="mt-3 rounded-lg border border-amber/30 bg-amber/10 p-3 text-sm text-amber">
+            <p className="font-medium">Внимание: instructions или Brief изменяют параметры Concept.</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+              {compiled.preservationWarnings.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          </div>
+        )}
         <div className="mt-3 space-y-3">
           {compiled.sections.map((section) => (
             <div key={section.title} className="rounded-lg border border-line p-3">

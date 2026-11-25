@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   WRITER_PRESETS,
   applyPreset,
+  assessConceptBriefPreservation,
   compileWriterPrompt,
   ensureDefaultWriterProfile,
   normalizeCategory,
@@ -63,6 +64,16 @@ describe("writer prompt modifiers core", () => {
     ] as PromptModifier[];
     const compiled = compileWriterPrompt({ profile, modifiers });
     expect(compiled.modifierIds).toEqual([]);
+  });
+
+  it("detects Concept/Brief preservation mismatch", () => {
+    const result = assessConceptBriefPreservation(
+      { title: "Concept", angle: "7 дней, 4 группы", format: "Чек-лист", cta: "CTA", structure: ["шаг"] },
+      { title: "Brief", outline: "месяц, 4–5 групп", cta: "CTA" },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.warnings.join(" ")).toContain("7 дней");
+    expect(result.warnings.join(" ")).toContain("4–5 групп");
   });
 
   it("has six visible presets", () => {
