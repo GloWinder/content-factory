@@ -21,6 +21,10 @@ import {
   factoryVariantStatusAfterArticleCreation,
 } from "@/lib/smart-content-factory";
 import { canTransitionTopic, TOPIC_STATUS_META } from "@/lib/statuses";
+import { normalizeModelEnvironment } from "@/lib/model-routing-service";
+import { normalizeGenerationMode, runModelBackedGeneration } from "@/lib/model-backed/generation-service";
+import { MODEL_BACKED_TASK_TYPES } from "@/lib/model-backed/prompt-registry";
+import { toArticleDraft } from "@/lib/model-backed/factory-adapters";
 import {
   topicFindByKeywordsSchema,
   topicSchema,
@@ -653,7 +657,12 @@ export async function createArticleFromTopicAction(
     const brief = topic.brief;
     const factoryVariant = await prisma.factoryVariant.findFirst({
       where: { topicId: topic.id, projectId: project.id },
-      select: { id: true },
+      select: {
+        id: true,
+        factoryRunId: true,
+        modelGenerationJson: true,
+        factoryRun: { select: { generationMode: true } },
+      },
     });
     const variantBlocker = factoryVariantArticleCreationBlocker({
       isFactoryVariant: Boolean(factoryVariant),
@@ -697,16 +706,48 @@ export async function createArticleFromTopicAction(
     });
 
     const articleTitle = brief.h1 ?? topic.title;
-    const knowledgeBase = await readKnowledgeBase(project.slug);
-    const draft = buildArticleDraft({
-      brief,
-      expertAnswers: brief.expertAnswers,
-      knowledgeBase,
-    });
+    const mode = normalizeGenerationMode(factoryVariant?.factoryRun?.generationMode);
+    let draft = null as ReturnType<typeof buildArticleDraft> | null;
+    let articleMeta: unknown = null;
+    if (mode === "MODEL_BACKED" && factoryVariant) {
+      const generated = await runModelBackedGeneration({
+        projectId: project.id,
+        environment: normalizeModelEnvironment(project.environment),
+        taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE,
+        variables: {
+          title: articleTitle,
+          topic: topic.title,
+          audience: brief.targetAudience ?? "",
+          pain: brief.segment ?? "",
+          need: brief.expectedResult ?? "",
+          outline: brief.outline ?? "",
+          requiredSources: brief.requiredSources ?? "",
+          forbiddenClaims: brief.forbiddenClaims ?? "",
+          channel: topic.channelId ?? "",
+        },
+        factoryRunId: factoryVariant.factoryRunId,
+        factoryVariantId: factoryVariant.id,
+        testRunId: project.activeTestRunId,
+      });
+      if (!generated.ok) {
+        return actionFail(`MODEL_BACKED статья не создана: ${generated.meta.error ?? generated.meta.status}`);
+      }
+      draft = toArticleDraft(generated.data, articleTitle);
+      articleMeta = generated.meta;
+    }
+    if (!draft) {
+      const knowledgeBase = await readKnowledgeBase(project.slug);
+      draft = buildArticleDraft({
+        brief,
+        expertAnswers: brief.expertAnswers,
+        knowledgeBase,
+      });
+    }
     const draftMarkdown = draft.markdown.replace(/^#\s+.*$/m, `# ${articleTitle}`);
     const readingTime = estimateReadingTime(draftMarkdown);
     const workflowJson = JSON.stringify({
       createdAt: new Date().toISOString(),
+      generationMode: mode,
       steps: draft.workflow,
       warnings: draft.warnings,
       sourceFiles: draft.sourceFiles,
@@ -746,7 +787,10 @@ export async function createArticleFromTopicAction(
       if (factoryVariant) {
         await tx.factoryVariant.update({
           where: { id: factoryVariant.id },
-          data: { status: factoryVariantStatusAfterArticleCreation() },
+          data: {
+            status: factoryVariantStatusAfterArticleCreation(),
+            ...(mode === "MODEL_BACKED" && articleMeta ? { modelGenerationJson: JSON.stringify({ stage: "ARTICLE", ...(articleMeta as object) }) } : {}),
+          },
         });
       }
       await recordStatusChange(tx, {

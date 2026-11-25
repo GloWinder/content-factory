@@ -104,6 +104,7 @@ export default async function WorkspacePage() {
       id: run.id,
       channel: run.channel,
       primaryGoal: run.primaryGoal,
+      generationMode: run.generationMode,
       targetAudienceOverride: run.targetAudienceOverride,
       additionalInstructions: run.additionalInstructions,
       opportunities: JSON.parse(run.topicOpportunitiesJson) as TopicOpportunity[],
@@ -126,6 +127,17 @@ export default async function WorkspacePage() {
         titleSnapshot: variant.titleSnapshot ? JSON.parse(variant.titleSnapshot) as { id: string; text: string; titleType: string; honesty: string } : null,
         review: variant.reviewJson ? JSON.parse(variant.reviewJson) as { blocking?: boolean; checks?: Array<{ key: string; status: string; detail: string }>; length?: { status: string; targetCharacters: number | null; actualCharacters: number } } : null,
         cost: JSON.parse(variant.costJson) as { status: string; estimatedCost: number | null },
+        modelGeneration: JSON.parse(variant.modelGenerationJson || "{}") as {
+          stage?: string;
+          status?: string;
+          promptId?: string;
+          promptVersion?: string;
+          requestedModel?: string | null;
+          actualModel?: string | null;
+          costStatus?: string;
+          usage?: Record<string, number | null>;
+          error?: string | null;
+        },
         isPrimary: variant.isPrimary,
         rejected: variant.rejected,
         rejectionReason: variant.rejectionReason,

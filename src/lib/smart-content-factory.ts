@@ -428,7 +428,7 @@ export type ArticleConcept = {
   contentGapCovered: string;
   targetCharacters: number | null;
   cta: string;
-  provenance: "FIXTURE_ONLY";
+  provenance: "FIXTURE_ONLY" | "MODEL_BACKED";
   selected: false;
 };
 

@@ -26,6 +26,7 @@ import {
   type ContentGoal,
   type FactoryChannel,
   type FactoryTitle,
+  type ArticleConcept,
   type OpportunityInput,
   type TopicOpportunity,
 } from "@/lib/smart-content-factory";
@@ -35,6 +36,14 @@ import { getDefaultProject } from "@/lib/project";
 import { COMPREHENSIVE_BLOCKS, getDefaultBlockLimits } from "@/lib/comprehensive-config";
 import { runFixtureResearchWorker } from "@/lib/research-fixture-worker-service";
 import { resolveResearchAudience } from "@/lib/research-fixture-worker";
+import {
+  isModelBackedOptInEnabled,
+  normalizeGenerationMode,
+  runModelBackedGeneration,
+} from "@/lib/model-backed/generation-service";
+import { MODEL_BACKED_TASK_TYPES } from "@/lib/model-backed/prompt-registry";
+import { toArticleConcepts, toFactoryBriefSnapshot, toFactoryTitles } from "@/lib/model-backed/factory-adapters";
+import { normalizeModelEnvironment } from "@/lib/model-routing-service";
 
 const startSchema = z.object({
   projectId: z.string().min(1),
@@ -48,6 +57,7 @@ const startSchema = z.object({
   additionalInstructions: z.string().trim().max(4000).optional(),
   region: z.string().trim().min(1).max(120),
   language: z.string().trim().min(2).max(20),
+  generationMode: z.enum(["FIXTURE", "MODEL_BACKED"]).default("FIXTURE"),
 });
 
 export async function startSmartFactoryAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
@@ -80,6 +90,10 @@ export async function startSmartFactoryAction(_prev: ActionState, formData: Form
       },
     });
     if (!project) return actionFail("Проект не найден.");
+    const generationMode = normalizeGenerationMode(parsed.data.generationMode);
+    if (generationMode === "MODEL_BACKED" && !isModelBackedOptInEnabled()) {
+      return actionFail("MODEL_BACKED отключён. Включите CONTENT_FACTORY_MODEL_BACKED_ENABLED=true и настройте модель в /settings/models.");
+    }
 
     const projectContext = [project.description, project.mission, project.brandProfile?.businessDescription,
       project.brandProfile?.clientProblems, project.brandProfile?.clientNeeds, project.brandProfile?.targetAudience,
@@ -136,6 +150,15 @@ export async function startSmartFactoryAction(_prev: ActionState, formData: Form
       language: parsed.data.language,
       topicOpportunitiesJson: JSON.stringify(opportunities),
       competitorMapJson: JSON.stringify(competitors),
+      generationMode,
+      modelGenerationJson: JSON.stringify({
+        mode: generationMode,
+        environment: normalizeModelEnvironment(project.environment),
+        status: generationMode === "MODEL_BACKED" ? "PENDING_MODEL_SETUP" : "NOT_APPLICABLE",
+        note: generationMode === "MODEL_BACKED"
+          ? "Модель проверяется при первой генерации; без opt-in и настроенной модели вызовов не производится."
+          : "Детерминированная генерация без вызовов моделей.",
+      }),
       testRunId: project.activeTestRunId,
     } });
     await prisma.$transaction((tx) => recordAudit(tx, {
@@ -189,6 +212,52 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
     const run = await prisma.factoryRun.findUnique({ where: { id: parsed.data.runId } });
     if (!run) return actionFail("Запуск не найден. Обновите страницу и попробуйте снова.");
     if (!factoryRunBelongsToProject(run.projectId, (await getDefaultProject()).id)) return actionFail("Запуск относится к другому активному проекту.");
+    const mode = normalizeGenerationMode(run.generationMode);
+    async function prepareConcepts(input: {
+      topic: string;
+      audience: string;
+      pain: string;
+      need: string;
+      gaps?: string[];
+    }): Promise<{ concepts: ArticleConcept[]; modelMeta: unknown }> {
+      if (!run) throw new Error("Запуск не найден.");
+      if (mode !== "MODEL_BACKED") {
+        return {
+          concepts: createArticleConcepts({
+            ...input,
+            channel: run.channel as FactoryChannel,
+            count: 4,
+            primaryGoal: run.primaryGoal as ContentGoal,
+          }),
+          modelMeta: null,
+        };
+      }
+      const generated = await runModelBackedGeneration({
+        projectId: run.projectId,
+        environment: await generationEnvironment(),
+        taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS,
+        variables: {
+          topic: input.topic,
+          audience: input.audience,
+          pain: input.pain,
+          need: input.need,
+          gaps: (input.gaps ?? []).join("; "),
+          goal: run.primaryGoal,
+          channel: run.channel,
+        },
+        factoryRunId: run.id,
+        testRunId: run.testRunId,
+      });
+      if (!generated.ok) throw new Error(`MODEL_BACKED концепции не созданы: ${generated.meta.error ?? generated.meta.status}`);
+      const concepts = toArticleConcepts(generated.data, {
+        topic: input.topic,
+        audience: input.audience,
+        channel: run.channel as FactoryChannel,
+        primaryGoal: run.primaryGoal as ContentGoal,
+      });
+      if (concepts.length < 3) throw new Error("Модель вернула слишком мало концепций.");
+      return { concepts, modelMeta: generated.meta };
+    }
     const selectedOpportunity = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as { topicId?: string } : null;
     const selectedOpportunityId = selectedOpportunity?.topicId ?? null;
     const conceptTopicId = (recordId: string) => resolveFactoryConceptTopicId({
@@ -204,16 +273,19 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
     if (!topic) {
       const niche = await prisma.niche.findFirst({ where: { id: parsed.data.topicId, projectId: run.projectId } });
       if (!niche) return actionFail("Тема не принадлежит выбранному проекту.");
-      const concepts = createArticleConcepts({
+      const { concepts, modelMeta } = await prepareConcepts({
         topic: niche.name,
         audience: run.targetAudienceOverride || niche.audience || "Аудитория проекта уточняется",
         pain: niche.description || "Потребность аудитории требует уточнения",
         need: "Получить понятный ответ и следующий шаг",
-        channel: run.channel as FactoryChannel,
-        count: 4,
-        primaryGoal: run.primaryGoal as ContentGoal,
       });
-      await prisma.factoryRun.update({ where: { id: run.id }, data: { selectedTopicId: conceptTopicId(niche.id), conceptsJson: JSON.stringify(concepts), selectedConceptIdsJson: "[]", status: "CONCEPTS_READY" } });
+      await prisma.factoryRun.update({ where: { id: run.id }, data: {
+        selectedTopicId: conceptTopicId(niche.id),
+        conceptsJson: JSON.stringify(concepts),
+        selectedConceptIdsJson: "[]",
+        status: "CONCEPTS_READY",
+        ...(mode === "MODEL_BACKED" ? { modelGenerationJson: JSON.stringify({ stage: "CONCEPTS", ...(modelMeta as object) }) } : {}),
+      } });
       revalidatePath("/content/workspace");
       return actionOk("Подготовлено 4 разные концепции. Формулировки — заготовки, их нужно сверить с фактами проекта.");
     }
@@ -223,15 +295,12 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
       orderBy: { finishedAt: "desc" },
     });
     const competitorMap = JSON.parse(run.competitorMapJson) as { opportunities?: string[] };
-    const concepts = createArticleConcepts({
+    const { concepts, modelMeta } = await prepareConcepts({
       topic: topic.title,
       audience: run.targetAudienceOverride || topic.segment || "Аудитория проекта уточняется",
       pain: topic.pain?.title || "Проблему аудитории нужно уточнить",
       need: topic.need?.title || "Потребность аудитории нужно уточнить",
-      channel: run.channel as FactoryChannel,
-      count: 4,
       gaps: [topic.gap, ... (competitorMap.opportunities ?? [])].filter((gap): gap is string => Boolean(gap)),
-      primaryGoal: run.primaryGoal as ContentGoal,
     });
     const title = topic.title;
     const demandEvidence = wordstatRun && topic.targetQuery
@@ -250,6 +319,7 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
         selectedConceptIdsJson: "[]",
         status: "CONCEPTS_READY",
         topicOpportunitiesJson: JSON.stringify(JSON.parse(run.topicOpportunitiesJson).map((item: { topicId: string }) => item.topicId === topic.id ? { ...item, title, evidenceNote: hasDemand ? "Есть совпадение с данными Wordstat; частотность отдельно перепроверяется." : "Подтверждение спроса не найдено для точного запроса." } : item)),
+        ...(mode === "MODEL_BACKED" ? { modelGenerationJson: JSON.stringify({ stage: "CONCEPTS", ...(modelMeta as object) }) } : {}),
       },
     });
     await prisma.$transaction((tx) => recordAudit(tx, {
@@ -308,7 +378,12 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
     const pain = selectedRecord?.pain || sourceTopic.pain?.title || "Проблема аудитории требует уточнения";
     const need = selectedRecord?.need || sourceTopic.need?.title || "Получить понятный ответ и следующий шаг";
     const profile = channelProfileFor(run.channel as FactoryChannel);
-    const cost = buildFactoryCostEstimate({ conceptCount: concepts.length, variantCount: selectedConcepts.length, realCalls: 0 });
+    const mode = normalizeGenerationMode(run.generationMode);
+    const cost = buildFactoryCostEstimate({
+      conceptCount: concepts.length,
+      variantCount: selectedConcepts.length,
+      realCalls: mode === "MODEL_BACKED" ? selectedConcepts.length : 0,
+    });
     const createdIds: string[] = [];
     for (const concept of selectedConcepts) {
       const existing = await prisma.factoryVariant.findUnique({ where: { factoryRunId_conceptId: { factoryRunId: run.id, conceptId: concept.id } } });
@@ -366,19 +441,43 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
         slug: await uniqueTopicSlug(run.projectId, concept.title),
         angle: concept.angle,
         rationale: `Выбранный тип: ${selectedTitle.titleType}; обещание проверяется по тексту.`,
-        source: "FIXTURE_ONLY",
+        source: mode === "MODEL_BACKED" ? "MODEL_BACKED" : "FIXTURE_ONLY",
         status: "SELECTED",
-        generationReason: "FACTORY_VARIANT",
+        generationReason: mode === "MODEL_BACKED" ? "FACTORY_VARIANT_MODEL_BACKED" : "FACTORY_VARIANT",
         selectedAt: new Date(),
         testRunId: run.testRunId,
       } });
-      const snapshot = buildFactoryBrief({
+      let snapshot = buildFactoryBrief({
         concept,
         topic: { title: sourceTopic.title, audience, pain, need, intent: sourceTopic.intent },
         goal: run.primaryGoal as ContentGoal,
         channel: run.channel as FactoryChannel,
         title: concept.title,
       });
+      let briefMeta: unknown = null;
+      if (mode === "MODEL_BACKED") {
+        const generated = await runModelBackedGeneration({
+          projectId: run.projectId,
+          environment: await generationEnvironment(),
+          taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF,
+          variables: {
+            topic: sourceTopic.title,
+            concept: JSON.stringify(concept),
+            audience,
+            pain,
+            need,
+            goal: run.primaryGoal,
+            channel: run.channel,
+            title: concept.title,
+            channelTargetCharacters: String(profile.targetCharacters ?? "по задаче"),
+          },
+          factoryRunId: run.id,
+          testRunId: run.testRunId,
+        });
+        if (!generated.ok) return actionFail(`MODEL_BACKED ТЗ варианта «${concept.title}» не создано: ${generated.meta.error ?? generated.meta.status}`);
+        snapshot = toFactoryBriefSnapshot(generated.data, snapshot);
+        briefMeta = generated.meta;
+      }
       const brief = await prisma.brief.create({ data: {
         projectId: run.projectId,
         topicId: topic.id,
@@ -416,6 +515,7 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
         costJson: JSON.stringify(cost),
         channelProfileVersion: profile.version,
         status: "BRIEF_APPROVAL_REQUIRED",
+        ...(mode === "MODEL_BACKED" ? { modelGenerationJson: JSON.stringify({ stage: "BRIEF", ...(briefMeta as object) }) } : {}),
       } });
       createdIds.push(variant.id);
       await prisma.$transaction(async (tx) => {
@@ -441,8 +541,14 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
     }));
     revalidatePath("/content/workspace");
     revalidatePath("/topics");
-    return actionOk(`Создано независимых вариантов: ${createdIds.length}. Каждый имеет отдельный Brief, заголовок и тему. Статьи и real model calls не создавались.`);
+    return actionOk(mode === "MODEL_BACKED"
+      ? `Создано независимых вариантов: ${createdIds.length}. Brief каждого варианта подготовлен моделью MODEL_BACKED; статьи не создавались, требуется ручное утверждение ТЗ.`
+      : `Создано независимых вариантов: ${createdIds.length}. Каждый имеет отдельный Brief, заголовок и тему. Статьи и real model calls не создавались.`);
   });
+}
+
+async function generationEnvironment() {
+  return normalizeModelEnvironment((await getDefaultProject()).environment);
 }
 
 type FactoryOpportunity = TopicOpportunity & {
@@ -739,14 +845,32 @@ export async function createFactoryTitlesAction(_prev: ActionState, formData: Fo
     const topic = await prisma.topic.findFirst({ where: { id: run.selectedTopicId, projectId: run.projectId } });
     if (!topic) return actionFail("Выбранная тема не найдена.");
     const selected = run.selectedOpportunityJson ? JSON.parse(run.selectedOpportunityJson) as FactoryOpportunity : null;
-    const titles = buildFactoryTitles({
-      topic: topic.title,
-      audience: selected?.audience || topic.segment || "Аудитория проекта уточняется",
-      pain: selected?.pain || "Проблема аудитории требует уточнения",
-      need: selected?.need || "Получить понятный ответ и следующий шаг",
-      goal: run.primaryGoal as ContentGoal,
-      channel: run.channel as FactoryChannel,
-    });
+    const audience = selected?.audience || topic.segment || "Аудитория проекта уточняется";
+    const pain = selected?.pain || "Проблема аудитории требует уточнения";
+    const need = selected?.need || "Получить понятный ответ и следующий шаг";
+    const mode = normalizeGenerationMode(run.generationMode);
+    let titles: FactoryTitle[];
+    let modelMeta: unknown = null;
+    if (mode === "MODEL_BACKED") {
+      const generated = await runModelBackedGeneration({
+        projectId: run.projectId,
+        environment: await generationEnvironment(),
+        taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
+        variables: { topic: topic.title, audience, pain, need, goal: run.primaryGoal, channel: run.channel },
+        factoryRunId: run.id,
+        testRunId: run.testRunId,
+      });
+      if (!generated.ok) return actionFail(`MODEL_BACKED заголовки не созданы: ${generated.meta.error ?? generated.meta.status}`);
+      titles = toFactoryTitles(generated.data, { targetAudience: audience });
+      modelMeta = generated.meta;
+      if (titles.length < 3) return actionFail("Модель вернула слишком мало заголовков. Проверьте Prompt Registry и повторите.");
+    } else {
+      titles = buildFactoryTitles({
+        topic: topic.title, audience, pain, need,
+        goal: run.primaryGoal as ContentGoal,
+        channel: run.channel as FactoryChannel,
+      });
+    }
     const existing = await prisma.titleVariant.findMany({ where: { topicId: topic.id }, select: { title: true } });
     const known = new Set(existing.map((item) => item.title.toLocaleLowerCase("ru-RU")));
     await prisma.$transaction(async (tx) => {
@@ -758,9 +882,9 @@ export async function createFactoryTitlesAction(_prev: ActionState, formData: Fo
           slug: await uniqueTopicSlug(run.projectId, title.text),
           angle: title.titleType,
           rationale: title.explanation,
-          source: "FIXTURE_ONLY",
+          source: mode === "MODEL_BACKED" ? "MODEL_BACKED" : "FIXTURE_ONLY",
           status: "PROPOSED",
-          generationReason: "FACTORY",
+          generationReason: mode === "MODEL_BACKED" ? "FACTORY_MODEL_BACKED" : "FACTORY",
           testRunId: run.testRunId,
         } });
       }
@@ -776,6 +900,7 @@ export async function createFactoryTitlesAction(_prev: ActionState, formData: Fo
       titlesJson: JSON.stringify([{ topicId: topic.id, titles }]),
       selectedTitleJson: JSON.stringify(titles[0]),
       status: "TITLES_READY",
+      ...(mode === "MODEL_BACKED" ? { modelGenerationJson: JSON.stringify({ stage: "TITLES", ...(modelMeta as object) }) } : {}),
     } });
     revalidatePath("/content/workspace");
     return actionOk(`Подготовлено ${titles.length} разных типов заголовков. Яркость не равна обману; обещания требуют проверки по тексту.`);

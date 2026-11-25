@@ -53,6 +53,7 @@ export type WorkspaceData = {
     id: string;
     channel: string;
     primaryGoal: string;
+    generationMode: string;
     targetAudienceOverride: string | null;
     additionalInstructions: string | null;
     opportunities: Array<{
@@ -97,6 +98,11 @@ export type WorkspaceData = {
       titleSnapshot: { id: string; text: string; titleType: string; honesty: string } | null;
       review: { blocking?: boolean; checks?: Array<{ key: string; status: string; detail: string }>; length?: { status: string; targetCharacters: number | null; actualCharacters: number } } | null;
       cost: { status: string; estimatedCost: number | null };
+      modelGeneration: {
+        stage?: string; status?: string; promptId?: string; promptVersion?: string;
+        requestedModel?: string | null; actualModel?: string | null; costStatus?: string;
+        usage?: Record<string, number | null>; error?: string | null;
+      };
       isPrimary: boolean; rejected: boolean; rejectionReason: string | null;
     }>;
     titles: Array<{ id: string; text: string; titleType: string; honesty: string; evidenceSupport: string; clickbaitRisk: string; unsupportedPromiseRisk: string; explanation: string; appeal: string }>;
@@ -295,6 +301,13 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
             <option value="OWN_WEBSITE">Собственный сайт · длина по задаче</option>
           </select>
         </label>
+        <label className="text-sm text-fog">Режим генерации
+          <select className="field mt-1 min-h-11 w-full" name="generationMode" defaultValue="FIXTURE">
+            <option value="FIXTURE">FIXTURE · без вызовов моделей</option>
+            <option value="MODEL_BACKED">MODEL_BACKED · opt-in, требует настроенную модель</option>
+          </select>
+          <span className="mt-1 block text-xs text-fog/75">Без opt-in и настроенной модели запуск останется безопасным: сетевых вызовов не будет.</span>
+        </label>
         <label className="text-sm text-fog">Цель материала
           <select className="field mt-1 min-h-11 w-full" name="primaryGoal" defaultValue="PRACTICAL_SOLUTION">
             <option value="ATTRACT_AUDIENCE">Привлечь новую аудиторию</option>
@@ -335,7 +348,7 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
       return <section className="space-y-5" key={run.id} aria-label="Завод контента">
         <div className="panel p-5">
           <h2 className="text-xl font-semibold text-paper">Возможности тем · {run.channel === "DZEN" ? "Дзен · около 3700 знаков (редакционная норма)" : "Собственный сайт · длина по задаче"}</h2>
-          <p className="mt-1 text-xs text-fog">Цель: {run.primaryGoal} · создано {run.createdAt.toLocaleString("ru-RU")} · стоимость: {run.cost.status === "UNKNOWN" ? "UNKNOWN (real calls не выполнялись)" : run.cost.status}</p>
+          <p className="mt-1 text-xs text-fog">Цель: {run.primaryGoal} · режим: {run.generationMode} · создано {run.createdAt.toLocaleString("ru-RU")} · стоимость: {run.cost.status}</p>
           {run.targetAudienceOverride && <p className="mt-2 text-sm text-fog">Аудитория этого запуска: {run.targetAudienceOverride}</p>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">{run.opportunities.map((item) => <article className="rounded-xl border border-line p-4" key={item.topicId}>
             <h3 className="font-semibold text-paper">{item.title}</h3>
@@ -441,7 +454,13 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
           <div className="mt-4 space-y-4">{run.variants.map((variant) => <article key={variant.id} className={`rounded-xl border p-4 ${variant.isPrimary ? "border-lime/45 bg-lime/5" : "border-line"}`}>
             <h3 className="font-semibold text-paper">{variant.concept.title} {variant.isPrimary && <span className="ml-2 chip">основной</span>} {variant.rejected && <span className="ml-2 chip">отклонён</span>}</h3>
             <p className="mt-2 text-sm text-fog">Угол: {variant.concept.angle} · Формат: {variant.concept.format} · Удержание: {variant.concept.retentionStrategy}</p>
-            <p className="mt-2 text-xs text-fog">Заголовок варианта: {variant.titleSnapshot?.text ?? variant.topicTitle} · Brief: {variant.briefApprovedAt ? "утверждён вручную" : "ожидает утверждения"} · стоимость: {variant.cost.status === "UNKNOWN" ? "UNKNOWN" : variant.cost.status}</p>
+            <p className="mt-2 text-xs text-fog">Заголовок варианта: {variant.titleSnapshot?.text ?? variant.topicTitle} · Brief: {variant.briefApprovedAt ? "утверждён вручную" : "ожидает утверждения"} · стоимость: {variant.cost.status}</p>
+            {run.generationMode === "MODEL_BACKED" && Object.keys(variant.modelGeneration).length > 0 && <details className="mt-2 text-xs text-fog">
+              <summary className="min-h-9 cursor-pointer py-2 text-cyan">Модель и стоимость</summary>
+              <p className="mt-1">Этап: {variant.modelGeneration.stage ?? "—"} · статус: {variant.modelGeneration.status ?? "—"} · prompt: {variant.modelGeneration.promptId ?? "—"}@{variant.modelGeneration.promptVersion ?? "—"}</p>
+              <p className="mt-1">Запрошена: {variant.modelGeneration.requestedModel ?? "UNKNOWN"} · фактическая: {variant.modelGeneration.actualModel ?? "UNKNOWN"} · cost: {variant.modelGeneration.costStatus ?? "UNKNOWN"}</p>
+              {variant.modelGeneration.error && <p className="mt-1 text-amber">Ошибка: {variant.modelGeneration.error}</p>}
+            </details>}
             {!variant.briefApprovedAt && <div className="mt-3 flex flex-wrap gap-2">
               <ActionForm action={confirmFactoryAudienceEvidenceAction} submitLabel="Подтвердить боль и потребность" className="flex-1">
                 <input type="hidden" name="runId" value={run.id} />

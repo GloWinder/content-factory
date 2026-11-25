@@ -1277,6 +1277,8 @@ model FactoryRun {
   selectedTitleJson     String?
   costJson              String   @default("{}")
   comparisonJson        String   @default("[]")
+  generationMode        String   @default("FIXTURE")
+  modelGenerationJson   String   @default("{}")
   researchId            String?
   primaryArticleId      String?
   testRunId             String?
@@ -1303,6 +1305,7 @@ model FactoryVariant {
   titleSnapshot    String?
   reviewJson       String   @default("{}")
   costJson         String   @default("{}")
+  modelGenerationJson String @default("{}")
   isPrimary        Boolean  @default(false)
   rejected         Boolean  @default(false)
   rejectionReason  String?
