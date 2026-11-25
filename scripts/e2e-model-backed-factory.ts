@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * РћС‚РґРµР»СЊРЅС‹Р№ opt-in E2E РґР»СЏ MODEL_BACKED Content Factory.
+ * Отдельный opt-in E2E для MODEL_BACKED Content Factory.
  *
- * Mock-СЂРµР¶РёРј РІРєР»СЋС‡Р°РµС‚СЃСЏ РїСЂРё CONTENT_FACTORY_MODEL_BACKED_E2E=1.
- * REAL mode РІРєР»СЋС‡Р°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїР°СЂРѕР№ С„Р»Р°РіРѕРІ:
- *   CONTENT_FACTORY_MODEL_BACKED_E2E=1 Рё CONTENT_FACTORY_MODEL_BACKED_REAL=1.
- * REAL РёСЃРїРѕР»СЊР·СѓРµС‚ РЅР°СЃС‚СЂРѕРµРЅРЅСѓСЋ РІ /settings/models РјРѕРґРµР»СЊ Рё CLOSEROUTER_API_KEY,
- * СЂР°Р·СЂРµС€Р°РµС‚ С‚РѕР»СЊРєРѕ api.closerouter.dev Рё СЃРѕР±Р»СЋРґР°РµС‚ budget guard. РџСѓР±Р»РёРєР°С†РёСЏ РЅРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ.
+ * Mock-режим включается при CONTENT_FACTORY_MODEL_BACKED_E2E=1.
+ * REAL mode включается только парой флагов:
+ *   CONTENT_FACTORY_MODEL_BACKED_E2E=1 и CONTENT_FACTORY_MODEL_BACKED_REAL=1.
+ * REAL использует настроенную в /settings/models модель и CLOSEROUTER_API_KEY,
+ * разрешает только api.closerouter.dev и соблюдает budget guard. Публикация не выполняется.
  */
 import http from "node:http";
 import { execSync } from "node:child_process";
@@ -14,27 +14,27 @@ import { existsSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 
-// РљР°РЅРѕРЅРёС‡РµСЃРєРёР№ env-С„Р°Р№Р» СЌС‚РѕРіРѕ worktree; Р·РЅР°С‡РµРЅРёСЏ РЅРµ РІС‹РІРѕРґСЏС‚СЃСЏ.
+// Канонический env-файл этого worktree; значения не выводятся.
 try {
   process.loadEnvFile(path.join(process.cwd(), ".env"));
 } catch {
-  // РћС‚СЃСѓС‚СЃС‚РІРёРµ .env РґРѕРїСѓСЃРєР°РµС‚СЃСЏ: opt-in E2E Р·Р°РґР°С‘С‚ СЃРѕР±СЃС‚РІРµРЅРЅС‹Рµ С‚РµСЃС‚РѕРІС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РЅРёР¶Рµ.
+  // Отсутствие .env допускается: opt-in E2E задаёт собственные тестовые значения ниже.
 }
 
 if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
-  console.log("SKIP MODEL_BACKED FACTORY E2E: Р·Р°РґР°Р№С‚Рµ CONTENT_FACTORY_MODEL_BACKED_E2E=1.");
+  console.log("SKIP MODEL_BACKED FACTORY E2E: задайте CONTENT_FACTORY_MODEL_BACKED_E2E=1.");
   process.exit(0);
 }
 
-// Р РµР°Р»СЊРЅС‹Р№ РїСЂРѕРІР°Р№РґРµСЂ РІРєР»СЋС‡Р°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ СЏРІРЅС‹Рј РІС‚РѕСЂС‹Рј С„Р»Р°РіРѕРј. Mock вЂ” СЂРµР¶РёРј РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ.
+// Реальный провайдер включается только явным вторым флагом. Mock вЂ” режим по умолчанию.
 const REAL = process.env.CONTENT_FACTORY_MODEL_BACKED_REAL === "1";
 const RETAIN = process.env.CONTENT_FACTORY_MODEL_BACKED_RETAIN === "true";
 const FORCE_INVALID_CONCEPTS = process.env.CONTENT_FACTORY_MODEL_BACKED_FORCE_INVALID_CONCEPTS === "1";
 if (RETAIN && process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
-  throw new Error("RETAIN_FOR_REVIEW РјРѕР¶РЅРѕ РІРєР»СЋС‡РёС‚СЊ С‚РѕР»СЊРєРѕ РІ РѕС‚РґРµР»СЊРЅРѕРј model-backed E2E.");
+  throw new Error("RETAIN_FOR_REVIEW можно включить только в отдельном model-backed E2E.");
 }
 if (REAL && (process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED !== "true" || !process.env.CLOSEROUTER_API_KEY)) {
-  throw new Error("REAL mode С‚СЂРµР±СѓРµС‚ CONTENT_FACTORY_MODEL_BACKED_ENABLED=true Рё CLOSEROUTER_API_KEY.");
+  throw new Error("REAL mode требует CONTENT_FACTORY_MODEL_BACKED_ENABLED=true и CLOSEROUTER_API_KEY.");
 }
 
 const PORT = Number(process.env.MODEL_BACKED_E2E_PORT || 4015);
@@ -50,7 +50,7 @@ if (!REAL) {
 const activeDbUrl = dbUrl;
 
 function unwrap<T>(result: { ok: true; data: T; meta: unknown } | { ok: false; meta: unknown }): T {
-  if (!result.ok) throw new Error("MODEL_BACKED РіРµРЅРµСЂР°С†РёСЏ РЅРµ СѓРґР°Р»Р°СЃСЊ.");
+  if (!result.ok) throw new Error("MODEL_BACKED генерация не удалась.");
   return result.data;
 }
 
@@ -71,45 +71,45 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
     : /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i.test(url);
   if (!allowed) {
     externalNetworkAttempts += 1;
-    throw new Error(`РЎРµС‚РµРІРѕР№ РІС‹Р·РѕРІ РІРЅРµ СЂР°Р·СЂРµС€С‘РЅРЅРѕРіРѕ С…РѕСЃС‚Р° Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ: ${url}`);
+    throw new Error(`Сетевой вызов вне разрешённого хоста заблокирован: ${url}`);
   }
   if (url.includes("/chat/completions")) providerCalls += 1;
   return realFetch(input, init);
 };
 
 const titles = [1, 2, 3, 4, 5].map((index) => ({
-  text: `РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚: С‡РµСЃС‚РЅС‹Р№ РїСЂР°РєС‚РёС‡РµСЃРєРёР№ СЂР°Р·Р±РѕСЂ ${index}`,
+  text: `Семейный бюджет: честный практический разбор ${index}`,
   titleType: "DIRECT_USEFUL",
-  readerPromise: "РџРѕРЅСЏС‚СЊ, РєСѓРґР° СѓС…РѕРґСЏС‚ РґРµРЅСЊРіРё",
-  appeal: "РџСЂР°РєС‚РёС‡РµСЃРєР°СЏ РїРѕР»СЊР·Р°",
-  explanation: "РћР±РµС‰Р°РЅРёРµ РїСЂРѕРІРµСЂСЏРµС‚СЃСЏ РїРѕ С‚РµРєСЃС‚Сѓ",
+  readerPromise: "Понять, куда уходят деньги",
+  appeal: "Практическая польза",
+  explanation: "Обещание проверяется по тексту",
 }));
 const concepts = [1, 2, 3, 4].map((index) => ({
-  title: `Р‘СЋРґР¶РµС‚: РїР»Р°РЅ РґРµР№СЃС‚РІРёР№ ${index}`,
-  angle: `РћС‚ РїСЂРѕР±Р»РµРјС‹ Рє РїРµСЂРІРѕРјСѓ СЂРµР·СѓР»СЊС‚Р°С‚Сѓ, РІР°СЂРёР°РЅС‚ ${index}`,
-  format: "Р§РµРє-Р»РёСЃС‚",
-  opening: "РќР°С‡РЅРёС‚Рµ СЃ РєРѕРЅРєСЂРµС‚РЅРѕР№ СЃРёС‚СѓР°С†РёРё СЃ СЂР°СЃС…РѕРґР°РјРё.",
-  structure: ["РЎРёС‚СѓР°С†РёСЏ", "РЁР°Рі 1", "РЁР°Рі 2", "РС‚РѕРі"],
-  retentionStrategy: "РљР°Р¶РґС‹Р№ С€Р°Рі Р·Р°РєР°РЅС‡РёРІР°РµС‚СЃСЏ РїСЂРѕРІРµСЂСЏРµРјС‹Рј РґРµР№СЃС‚РІРёРµРј.",
-  readerPromise: "РџРѕРЅСЏС‚СЊ СЂР°СЃС…РѕРґС‹ Р±РµР· РЅРµРїРѕРґС‚РІРµСЂР¶РґС‘РЅРЅС‹С… РѕР±РµС‰Р°РЅРёР№.",
-  competitorDifference: "РќРµ РєРѕРїРёСЂРѕРІР°С‚СЊ РїРѕРґР±РѕСЂРєРё РєРѕРЅРєСѓСЂРµРЅС‚РѕРІ.",
-  contentGapCovered: "РќРµС‚ РѕС‚РІРµС‚Р° РЅР° РІРѕРїСЂРѕСЃ, С‡С‚Рѕ РґРµР»Р°С‚СЊ РІ РїРµСЂРІС‹Р№ РґРµРЅСЊ.",
-  cta: "Р—Р°РїРёСЃР°С‚СЊ СЂР°СЃС…РѕРґС‹ Р·Р° РЅРµРґРµР»СЋ.",
+  title: `Бюджет: план действий ${index}`,
+  angle: `От проблемы к первому результату, вариант ${index}`,
+  format: "Чек-лист",
+  opening: "Начните с конкретной ситуации с расходами.",
+  structure: ["Ситуация", "Шаг 1", "Шаг 2", "Итог"],
+  retentionStrategy: "Каждый шаг заканчивается проверяемым действием.",
+  readerPromise: "Понять расходы без неподтверждённых обещаний.",
+  competitorDifference: "Не копировать подборки конкурентов.",
+  contentGapCovered: "Нет ответа на вопрос, что делать в первый день.",
+  cta: "Записать расходы за неделю.",
 }));
 const brief = {
-  title: "РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚: С‡РµСЃС‚РЅС‹Р№ РїР»Р°РЅ",
-  outline: ["РЎРёС‚СѓР°С†РёСЏ", "РЁР°РіРё", "РС‚РѕРі"],
-  expectedResult: "РџРѕРЅСЏС‚СЊ СЃС‚СЂСѓРєС‚СѓСЂСѓ СЂР°СЃС…РѕРґРѕРІ",
-  uniqueAngle: "РџСЂР°РєС‚РёС‡РµСЃРєРёР№ РїР»Р°РЅ Р±РµР· РіР°СЂР°РЅС‚РёР№",
-  cta: "РќР°С‡Р°С‚СЊ СЃ РѕРґРЅРѕРіРѕ С€Р°РіР°",
-  requiredClaims: ["РЎРІРµСЂРёС‚СЊ С‡РёСЃР»Р° СЃ РІС‹РїРёСЃРєРѕР№"],
-  forbiddenClaims: ["РќРµ РѕР±РµС‰Р°С‚СЊ Р±С‹СЃС‚СЂС‹Р№ СЂРµР·СѓР»СЊС‚Р°С‚"],
+  title: "Семейный бюджет: честный план",
+  outline: ["Ситуация", "Шаги", "Итог"],
+  expectedResult: "Понять структуру расходов",
+  uniqueAngle: "Практический план без гарантий",
+  cta: "Начать с одного шага",
+  requiredClaims: ["Сверить числа с выпиской"],
+  forbiddenClaims: ["Не обещать быстрый результат"],
 };
 const article = {
   sections: [
-    { heading: "РЎРёС‚СѓР°С†РёСЏ", paragraphs: ["РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚ С‡Р°СЃС‚Рѕ С‚СЂРµР±СѓРµС‚ СЏСЃРЅРѕСЃС‚Рё, Р° РЅРµ СЃС‚СЂРѕРіРѕРіРѕ РєРѕРЅС‚СЂРѕР»СЏ."] },
-    { heading: "РЁР°РіРё", paragraphs: ["Р—Р°РїРёС€РёС‚Рµ СЂР°СЃС…РѕРґС‹ Р·Р° РЅРµРґРµР»СЋ Рё СЂР°Р·РґРµР»РёС‚Рµ РёС… РЅР° РѕР±СЏР·Р°С‚РµР»СЊРЅС‹Рµ Рё РїСЂРѕРёР·РІРѕР»СЊРЅС‹Рµ."] },
-    { heading: "РС‚РѕРі", paragraphs: ["Р’С‹Р±РµСЂРёС‚Рµ РѕРґРёРЅ РїРѕСЃРёР»СЊРЅС‹Р№ С€Р°Рі Рё РїСЂРѕРІРµСЂСЊС‚Рµ СЂРµР·СѓР»СЊС‚Р°С‚ С‡РµСЂРµР· РЅРµРґРµР»СЋ."] },
+    { heading: "Ситуация", paragraphs: ["Семейный бюджет часто требует ясности, а не строгого контроля."] },
+    { heading: "Шаги", paragraphs: ["Запишите расходы за неделю и разделите их на обязательные и произвольные."] },
+    { heading: "Итог", paragraphs: ["Выберите один посильный шаг и проверьте результат через неделю."] },
   ],
 };
 
@@ -150,9 +150,9 @@ async function startMockProvider() {
 async function main() {
   if (!REAL) {
     execSync("npx prisma migrate deploy", { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: dbUrl }, stdio: "pipe" });
-    step("1. РћС‚РґРµР»СЊРЅР°СЏ Р‘Р” Рё РјРёРіСЂР°С†РёРё", existsSync(dbPath), dbPath);
+    step("1. Отдельная БД и миграции", existsSync(dbPath), dbPath);
   } else {
-    step("1. REAL mode: РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РЅР°СЃС‚СЂРѕРµРЅРЅР°СЏ Р‘Р”", Boolean(process.env.DATABASE_URL), "DATABASE_URL РёР· .env");
+    step("1. REAL mode: используется настроенная БД", Boolean(process.env.DATABASE_URL), "DATABASE_URL из .env");
   }
   const server = REAL ? null : await startMockProvider();
   const prisma = new PrismaClient({ datasources: { db: { url: activeDbUrl } } });
@@ -172,18 +172,18 @@ async function main() {
       : await prisma.project.create({
           data: { name: `MODEL BACKED FACTORY E2E ${suffix}`, slug: `mb-factory-e2e-${suffix}`, environment: "TEST" },
         });
-    if (!project) throw new Error("РџСЂРѕРµРєС‚ РґР»СЏ REAL mode РЅРµ РЅР°Р№РґРµРЅ.");
+    if (!project) throw new Error("Проект для REAL mode не найден.");
     projectId = project.id;
     console.log(RETAIN
-      ? "RETAIN_FOR_MANUAL_REVIEW=ENABLED: Р°СЂС‚РµС„Р°РєС‚С‹ Р±СѓРґСѓС‚ СЃРѕС…СЂР°РЅРµРЅС‹ РґР»СЏ СЂСѓС‡РЅРѕР№ РїСЂРѕРІРµСЂРєРё."
-      : "RETAIN_FOR_MANUAL_REVIEW=DISABLED: РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєР°СЏ РѕС‡РёСЃС‚РєР°.");
+      ? "RETAIN_FOR_MANUAL_REVIEW=ENABLED: артефакты будут сохранены для ручной проверки."
+      : "RETAIN_FOR_MANUAL_REVIEW=DISABLED: по умолчанию выполняется автоматическая очистка.");
     if (REAL) {
       const existing = await prisma.testRun.findFirst({
         where: { projectId: project.id, status: "AWAITING_MANUAL_REVIEW", label: { startsWith: "mb-factory-real" } },
         orderBy: { createdAt: "desc" },
       });
       if (existing) {
-        console.log(`SKIP REAL RUN: СѓР¶Рµ РµСЃС‚СЊ СЃРѕС…СЂР°РЅС‘РЅРЅС‹Р№ ${existing.id} (${existing.label}). РћС‚РєСЂРѕР№С‚Рµ /model-review/${existing.id}; РЅРѕРІС‹Р№ РїР»Р°С‚РЅС‹Р№ РїСЂРѕРіРѕРЅ РЅРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ.`);
+        console.log(`SKIP REAL RUN: уже есть сохранённый ${existing.id} (${existing.label}). Откройте /model-review/${existing.id}; новый платный прогон не выполняется.`);
         await prisma.$disconnect();
         process.exit(0);
       }
@@ -222,24 +222,24 @@ async function main() {
     } else {
       const writer = await prisma.modelConfiguration.findUnique({ where: { projectId_slot: { projectId: project.id, slot: "closerouter-writer" } } });
       const reviewer = await prisma.modelConfiguration.findUnique({ where: { projectId_slot: { projectId: project.id, slot: "closerouter-reviewer" } } });
-      step("2a. РџСЂРѕРІР°Р№РґРµСЂ РЅР°СЃС‚СЂРѕРµРЅ РїРѕР»СЊР·РѕРІР°С‚РµР»РµРј", Boolean(writer && reviewer && writer.apiKeyEnv === "CLOSEROUTER_API_KEY"), `${writer?.modelId ?? "unknown"} / ${reviewer?.modelId ?? "unknown"}`);
+      step("2a. Провайдер настроен пользователем", Boolean(writer && reviewer && writer.apiKeyEnv === "CLOSEROUTER_API_KEY"), `${writer?.modelId ?? "unknown"} / ${reviewer?.modelId ?? "unknown"}`);
       const readiness = await readModelBackedReadiness({
         projectId: project.id, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE,
-        variables: { topic: "РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚", audience: "Р¶РµРЅС‰РёРЅС‹ 30вЂ“55" },
+        variables: { topic: "Семейный бюджет", audience: "женщины 30вЂ“55" },
       });
-      step("2b. Budget guard СЂР°Р·СЂРµС€Р°РµС‚ РІС‹Р·РѕРІ", readiness.status === "ALLOW", `${readiness.status}: ${readiness.blockers.join(" ")}`);
+      step("2b. Budget guard разрешает вызов", readiness.status === "ALLOW", `${readiness.status}: ${readiness.blockers.join(" ")}`);
       const callBudget = readiness.evaluation.budgets.find((budget) => budget.limitType === "CALL_COUNT" && budget.action === "BLOCK");
       const remaining = callBudget ? callBudget.limit - (callBudget.used ?? 0) : 0;
-      step("2c. РћСЃС‚Р°С‚РєР° CALL_COUNT С…РІР°С‚Р°РµС‚ РЅР° 4 РІС‹Р·РѕРІР°", remaining >= 4, `remaining=${remaining}`);
-      step("2d. role caps Рё timeout/retry Р·Р°РґР°РЅС‹", readiness.maxProviderCalls === 1 && readiness.requestedOutputTokens > 0 && readiness.timeoutSeconds > 0 && readiness.maxRetries === 0, `maxOutput=${readiness.requestedOutputTokens}, timeout=${readiness.timeoutSeconds}, retries=${readiness.maxRetries}`);
+      step("2c. Остатка CALL_COUNT хватает на 4 вызова", remaining >= 4, `remaining=${remaining}`);
+      step("2d. role caps и timeout/retry заданы", readiness.maxProviderCalls === 1 && readiness.requestedOutputTokens > 0 && readiness.timeoutSeconds > 0 && readiness.maxRetries === 0, `maxOutput=${readiness.requestedOutputTokens}, timeout=${readiness.timeoutSeconds}, retries=${readiness.maxRetries}`);
     }
-    step("2. Model Routing Рё budget РЅР°СЃС‚СЂРѕРµРЅС‹ С‡РµСЂРµР· WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
+    step("2. Model Routing и budget настроены через WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
 
     const base = { projectId: project.id, environment: "TEST", testRunId: testRun.id };
     const vars = {
-      topic: "РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚", audience: "Р¶РµРЅС‰РёРЅС‹ 30вЂ“55", pains: "РўСЂР°С‚С‹ Р·Р°РєР°РЅС‡РёРІР°СЋС‚СЃСЏ РґРѕ РєРѕРЅС†Р° РјРµСЃСЏС†Р°",
-      needs: "РџРѕРЅСЏС‚СЊ, РєСѓРґР° СѓС…РѕРґСЏС‚ РґРµРЅСЊРіРё", gaps: "РќРµС‚ РїСЂРѕСЃС‚РѕРіРѕ РїР»Р°РЅР° РЅР° РїРµСЂРІС‹Р№ РјРµСЃСЏС†",
-      goal: "PRACTICAL_SOLUTION", channel: "DZEN", title: "РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚: С‡РµСЃС‚РЅС‹Р№ РїР»Р°РЅ",
+      topic: "Семейный бюджет", audience: "женщины 30вЂ“55", pains: "Траты заканчиваются до конца месяца",
+      needs: "Понять, куда уходят деньги", gaps: "Нет простого плана на первый месяц",
+      goal: "PRACTICAL_SOLUTION", channel: "DZEN", title: "Семейный бюджет: честный план",
     };
     const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: vars, operationId: `${suffix}-titles` });
     step("3a. Titles", generatedTitles.ok && generatedTitles.meta.status === "OK", generatedTitles.meta.status);
@@ -382,11 +382,11 @@ async function main() {
     const traces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
     const persistedRun = await prisma.factoryRun.findUnique({ where: { id: run.id } });
     const persistedVariant = await prisma.factoryVariant.findUnique({ where: { id: variant.id } });
-    step("7. Requested/actual/usage Рё cost РІ ModelCallTrace", traces === 4, `traces=${traces}`);
-    step("8. Generation Mode Рё РјРµС‚Р°РґР°РЅРЅС‹Рµ СЃРѕС…СЂР°РЅРµРЅС‹", persistedRun?.generationMode === "MODEL_BACKED" && JSON.parse(persistedVariant?.modelGenerationJson ?? "{}").status === "OK", `${persistedRun?.generationMode}`);
-    step("9. РЎРµС‚РµРІС‹Рµ РІС‹Р·РѕРІС‹ С‚РѕР»СЊРєРѕ Рє СЂР°Р·СЂРµС€С‘РЅРЅРѕРјСѓ С…РѕСЃС‚Сѓ", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}, host=${REAL ? "api.closerouter.dev" : "localhost"}`);
-    step("10. РџСЂРѕРІР°Р№РґРµСЂ РІС‹Р·РІР°РЅ С‚РѕР»СЊРєРѕ РґР»СЏ 4 РіРµРЅРµСЂР°С†РёР№", providerCalls === 4, `calls=${providerCalls}`);
-    step("11. РџСѓР±Р»РёРєР°С†РёСЏ РЅРµ РІС‹РїРѕР»РЅСЏР»Р°СЃСЊ", (await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } })) === 0, "publications=0");
+    step("7. Requested/actual/usage и cost в ModelCallTrace", traces === 4, `traces=${traces}`);
+    step("8. Generation Mode и метаданные сохранены", persistedRun?.generationMode === "MODEL_BACKED" && JSON.parse(persistedVariant?.modelGenerationJson ?? "{}").status === "OK", `${persistedRun?.generationMode}`);
+    step("9. Сетевые вызовы только к разрешённому хосту", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}, host=${REAL ? "api.closerouter.dev" : "localhost"}`);
+    step("10. Провайдер вызван только для 4 генераций", providerCalls === 4, `calls=${providerCalls}`);
+    step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } })) === 0, "publications=0");
 
     if (!REAL) {
       await prisma.tokenBudget.updateMany({
@@ -397,17 +397,17 @@ async function main() {
       const beforeBlockTraces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
       const blocked = await runModelBackedGeneration({
         ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
-        variables: { topic: "РЎРµРјРµР№РЅС‹Р№ Р±СЋРґР¶РµС‚" }, operationId: `${suffix}-blocked`,
+        variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-blocked`,
       });
-      step("12. BLOCK РїСЂРё РёСЃС‡РµСЂРїР°РЅРЅРѕРј CALL_COUNT", !blocked.ok && blocked.meta.status === "BLOCKED_BY_BUDGET", blocked.meta.status);
-      step("13. BLOCK РЅРµ РІС‹Р·С‹РІР°РµС‚ provider", providerCalls === beforeBlockCalls, `calls=${providerCalls}`);
-      step("14. BLOCK РЅРµ СЃРѕР·РґР°С‘С‚ trace Рё ArticleVersion",
+      step("12. BLOCK при исчерпанном CALL_COUNT", !blocked.ok && blocked.meta.status === "BLOCKED_BY_BUDGET", blocked.meta.status);
+      step("13. BLOCK не вызывает provider", providerCalls === beforeBlockCalls, `calls=${providerCalls}`);
+      step("14. BLOCK не создаёт trace и ArticleVersion",
         (await prisma.modelCallTrace.count({ where: { projectId: project.id } })) === beforeBlockTraces,
         `traces=${beforeBlockTraces}`);
-      step("15. BLOCK Р·Р°С„РёРєСЃРёСЂРѕРІР°РЅ РІ AuditLog",
+      step("15. BLOCK зафиксирован в AuditLog",
         (await prisma.auditLog.count({ where: { projectId: project.id, action: "model.generation.budget_block" } })) >= 1,
         "audit event present");
-      step("16. Р РµР·РµСЂРІР°С†РёСЏ РґР»СЏ BLOCK РЅРµ СЃРѕР·РґР°РЅР°",
+      step("16. Резервация для BLOCK не создана",
         (await prisma.modelGenerationReservation.count({ where: { operationId: `${suffix}-blocked` } })) === 0,
         "reservations=0");
     }
@@ -438,16 +438,16 @@ async function main() {
       console.log("RETAINED_ARTIFACTS " + JSON.stringify(summary));
       console.log(`MANUAL_REVIEW_URL http://127.0.0.1:3188/model-review/${testRun.id}`);
       console.log(`CLEANUP_COMMAND npm run test:e2e:model-backed-factory:cleanup -- ${testRun.id}`);
-      console.log("RETAIN_FOR_MANUAL_REVIEW=ENABLED: cleanup РќР• РІС‹РїРѕР»РЅСЏР»СЃСЏ.");
+      console.log("RETAIN_FOR_MANUAL_REVIEW=ENABLED: cleanup НЕ выполнялся.");
       if (!REAL) console.log(`RETAINED_DB ${dbPath}`);
     } else {
       await prisma.modelGenerationReservation.deleteMany({ where: { testRunId: testRun.id } });
       await cleanupTestRunData(projectId!, testRunId!);
-      console.log("RETAIN_FOR_MANUAL_REVIEW=DISABLED: С‚РµСЃС‚РѕРІС‹Рµ РґР°РЅРЅС‹Рµ СѓРґР°Р»РµРЅС‹ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё.");
+      console.log("RETAIN_FOR_MANUAL_REVIEW=DISABLED: тестовые данные удалены автоматически.");
     }
     console.log(REAL
-      ? "MODEL BACKED FACTORY REAL E2E OK (СЂРµР°Р»СЊРЅС‹Р№ РїСЂРѕРІР°Р№РґРµСЂ; Р°С‚СЂРёР±СѓС†РёСЏ РІ REAL_SMOKE_ATTRIBUTION)."
-      : "MODEL BACKED FACTORY E2E OK (mock provider; РќР• СЂРµР°Р»СЊРЅР°СЏ РіРµРЅРµСЂР°С†РёСЏ РјРѕРґРµР»РµР№).");
+      ? "MODEL BACKED FACTORY REAL E2E OK (реальный провайдер; атрибуция в REAL_SMOKE_ATTRIBUTION)."
+      : "MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
   } catch (error) {
     if (RETAIN && testRunId) {
       const traces = await prisma.modelCallTrace.count({ where: { testRunId } });
@@ -462,7 +462,7 @@ async function main() {
           finishedAt: new Date(),
         },
       }).catch(() => null);
-      console.log(`PARTIAL_RETAINED_RUN ${testRunId}: traces=${traces}. cleanup РќР• РІС‹РїРѕР»РЅСЏР»СЃСЏ; Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРёР№ retry Р·Р°РїСЂРµС‰С‘РЅ.`);
+      console.log(`PARTIAL_RETAINED_RUN ${testRunId}: traces=${traces}. cleanup НЕ выполнялся; автоматический retry запрещён.`);
       console.log(`MANUAL_REVIEW_URL http://127.0.0.1:3188/model-review/${testRunId}`);
     }
     throw error;
@@ -478,7 +478,7 @@ async function main() {
           await new Promise((resolve) => setTimeout(resolve, 200));
         }
       }
-      if (existsSync(dbPath)) console.log(`WARN: РІСЂРµРјРµРЅРЅР°СЏ Р‘Р” РѕСЃС‚Р°Р»Р°СЃСЊ: ${dbPath}`);
+      if (existsSync(dbPath)) console.log(`WARN: временная БД осталась: ${dbPath}`);
     }
   }
 }

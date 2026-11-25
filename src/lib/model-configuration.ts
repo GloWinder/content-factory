@@ -179,7 +179,7 @@ export async function callOpenAICompatibleDetailed(
     }),
     signal: AbortSignal.timeout(options.timeoutMs ?? 120_000),
   });
-  const text = await response.text();
+  const text = new TextDecoder("utf-8").decode(await response.arrayBuffer());
   if (!response.ok) {
     throw new Error(`Model API ${response.status}: ${text.slice(0, 500)}`);
   }
