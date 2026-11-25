@@ -3,6 +3,7 @@ import {
   MODEL_BACKED_TASK_TYPES,
   diagnosePromptResponse,
   parsePromptResponse,
+  repairJsonSyntax,
 } from "@/lib/model-backed/prompt-registry";
 
 describe("MODEL_BACKED safe validation diagnostics", () => {
@@ -34,6 +35,15 @@ describe("MODEL_BACKED safe validation diagnostics", () => {
     const diagnostic = diagnosePromptResponse(MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, JSON.stringify({ titles: [] }), "length");
     expect(diagnostic.truncation).toBe(true);
     expect(diagnostic.finishReason).toBe("length");
+  });
+
+  it("repairs a safe trailing comma without changing semantics", () => {
+    expect(repairJsonSyntax('{"titles":[{"text":"x",}]}')).toBe('{"titles":[{"text":"x"}]}');
+    const parsed = parsePromptResponse(
+      MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
+      '```json\n{"titles":[{"text":"Честный заголовок 1","titleType":"DIRECT_USEFUL","readerPromise":"Понять расходы","appeal":"Польза","explanation":"Без обещаний",},{"text":"Честный заголовок 2","titleType":"DIRECT_USEFUL","readerPromise":"Понять расходы","appeal":"Польза","explanation":"Без обещаний",},{"text":"Честный заголовок 3","titleType":"DIRECT_USEFUL","readerPromise":"Понять расходы","appeal":"Польза","explanation":"Без обещаний",}]}\n```',
+    );
+    expect((parsed as { titles: unknown[] }).titles).toHaveLength(3);
   });
 
   it("strips a single fenced JSON block during parsing", () => {
