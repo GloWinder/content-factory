@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+/**
+ * Отдельный opt-in E2E для MODEL_BACKED Content Factory.
+ *
+ * Включается только при CONTENT_FACTORY_MODEL_BACKED_E2E=1.
+ * Использует локальный mock OpenAI-совместимый провайдер, отдельную временную БД
+ * и не делает реальных вызовов моделей. Публикация не выполняется.
+ */
+import http from "node:http";
+import { execSync } from "node:child_process";
+import { existsSync, unlinkSync } from "node:fs";
+import path from "node:path";
+import { PrismaClient } from "@prisma/client";
+
+if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
+  console.log("SKIP MODEL_BACKED FACTORY E2E: задайте CONTENT_FACTORY_MODEL_BACKED_E2E=1.");
+  process.exit(0);
+}
+
+const PORT = Number(process.env.MODEL_BACKED_E2E_PORT || 4015);
+const KEY = "MODEL_BACKED_E2E_KEY";
+const tempDir = path.join(process.cwd(), "..", "..", "AppData", "Local", "Temp", "opencode");
+const dbPath = path.join(tempDir, `model-backed-factory-e2e-${process.pid}.db`);
+const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
+process.env.DATABASE_URL = dbUrl;
+process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED = "true";
+process.env[KEY] = "e2e-local-key";
+
+function unwrap<T>(result: { ok: true; data: T; meta: unknown } | { ok: false; meta: unknown }): T {
+  if (!result.ok) throw new Error("MODEL_BACKED генерация не удалась.");
+  return result.data;
+}
+
+const steps: Array<{ name: string; ok: boolean; detail: string }> = [];
+function step(name: string, ok: boolean, detail: string) {
+  steps.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}: ${detail}`);
+  if (!ok) throw new Error(`${name}: ${detail}`);
+}
+
+let externalNetworkAttempts = 0;
+let providerCalls = 0;
+const realFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i.test(url)) {
+    externalNetworkAttempts += 1;
+    throw new Error(`Внешний сетевой вызов заблокирован opt-in E2E: ${url}`);
+  }
+  if (url.includes("/chat/completions")) providerCalls += 1;
+  return realFetch(input, init);
+};
+
+const titles = [1, 2, 3, 4, 5].map((index) => ({
+  text: `Семейный бюджет: честный практический разбор ${index}`,
+  titleType: "DIRECT_USEFUL",
+  readerPromise: "Понять, куда уходят деньги",
+  appeal: "Практическая польза",
+  explanation: "Обещание проверяется по тексту",
+}));
+const concepts = [1, 2, 3, 4].map((index) => ({
+  title: `Бюджет: план действий ${index}`,
+  angle: `От проблемы к первому результату, вариант ${index}`,
+  format: "Чек-лист",
+  opening: "Начните с конкретной ситуации с расходами.",
+  structure: ["Ситуация", "Шаг 1", "Шаг 2", "Итог"],
+  retentionStrategy: "Каждый шаг заканчивается проверяемым действием.",
+  readerPromise: "Понять расходы без неподтверждённых обещаний.",
+  competitorDifference: "Не копировать подборки конкурентов.",
+  contentGapCovered: "Нет ответа на вопрос, что делать в первый день.",
+  cta: "Записать расходы за неделю.",
+}));
+const brief = {
+  title: "Семейный бюджет: честный план",
+  outline: ["Ситуация", "Шаги", "Итог"],
+  expectedResult: "Понять структуру расходов",
+  uniqueAngle: "Практический план без гарантий",
+  cta: "Начать с одного шага",
+  requiredClaims: ["Сверить числа с выпиской"],
+  forbiddenClaims: ["Не обещать быстрый результат"],
+};
+const article = {
+  sections: [
+    { heading: "Ситуация", paragraphs: ["Семейный бюджет часто требует ясности, а не строгого контроля."] },
+    { heading: "Шаги", paragraphs: ["Запишите расходы за неделю и разделите их на обязательные и произвольные."] },
+    { heading: "Итог", paragraphs: ["Выберите один посильный шаг и проверьте результат через неделю."] },
+  ],
+};
+
+function payloadFor(system: string) {
+  if (system.includes("редактор заголовков")) return { titles };
+  if (system.includes("контент-стратег")) return { concepts };
+  if (system.includes("автор ТЗ")) return brief;
+  if (system.includes("автор практических статей")) return article;
+  return { titles };
+}
+
+async function startMockProvider() {
+  const server = http.createServer((request, response) => {
+    void (async () => {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const parsed = JSON.parse(raw) as { model?: string; messages?: Array<{ content?: string }> };
+      const actual = parsed.model ?? "unknown";
+      response.writeHead(200, { "Content-Type": "application/json", "x-zen-model": actual });
+      response.end(JSON.stringify({
+        model: actual,
+        choices: [{
+          message: { content: JSON.stringify(payloadFor(parsed.messages?.[0]?.content ?? "")) },
+          finish_reason: "stop",
+        }],
+        usage: {
+          prompt_tokens: 100, completion_tokens: 200, total_tokens: 300,
+          opencode: { list_cost: 0.0003, allowance: 0.0003, billing_source: "e2e-mock" },
+        },
+      }));
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(PORT, "127.0.0.1", resolve));
+  return server;
+}
+
+async function main() {
+  execSync("npx prisma migrate deploy", { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: dbUrl }, stdio: "pipe" });
+  step("1. Отдельная БД и миграции", existsSync(dbPath), dbPath);
+  const server = await startMockProvider();
+  const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
+  const suffix = `mbe-${process.pid}`;
+  let projectId: string | null = null;
+  let testRunId: string | null = null;
+  try {
+    const { runModelBackedGeneration } = await import("../src/lib/model-backed/generation-service");
+    const { MODEL_BACKED_TASK_TYPES } = await import("../src/lib/model-backed/prompt-registry");
+    const { toArticleConcepts, toArticleDraft, toFactoryBriefSnapshot, toFactoryTitles } = await import("../src/lib/model-backed/factory-adapters");
+    const { buildFactoryBrief } = await import("../src/lib/smart-content-factory");
+    const { cleanupTestRunData } = await import("../src/lib/test-run-service");
+
+    const project = await prisma.project.create({
+      data: { name: `MODEL BACKED FACTORY E2E ${suffix}`, slug: `mb-factory-e2e-${suffix}`, environment: "TEST" },
+    });
+    projectId = project.id;
+    const testRun = await prisma.testRun.create({
+      data: { projectId: project.id, label: `mb-factory-e2e-${suffix}`, status: "active" },
+    });
+    testRunId = testRun.id;
+    await prisma.project.update({ where: { id: project.id }, data: { activeTestRunId: testRun.id } });
+
+    const writer = await prisma.modelConfiguration.create({ data: {
+      projectId: project.id, name: "E2E Writer", slot: `mb-writer-${suffix}`, provider: "openai-compatible",
+      modelId: "e2e-writer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
+      temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
+    } });
+    const reviewer = await prisma.modelConfiguration.create({ data: {
+      projectId: project.id, name: "E2E Reviewer", slot: `mb-reviewer-${suffix}`, provider: "openai-compatible",
+      modelId: "e2e-reviewer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
+      temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
+    } });
+    await prisma.modelRoleConfiguration.create({ data: {
+      projectId: project.id, environment: "TEST", role: "WRITER_MODEL", enabled: true,
+      primaryModelConfigurationId: writer.id, reviewerModelConfigurationId: reviewer.id,
+      requireDifferentReviewer: true, testRunId: testRun.id,
+    } });
+    step("2. Model Routing настроен через WRITER_MODEL", true, "primary + reviewer");
+
+    const base = { projectId: project.id, environment: "TEST", testRunId: testRun.id };
+    const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: { topic: "Семейный бюджет" } });
+    const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: { topic: "Семейный бюджет" } });
+    const generatedBrief = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF, variables: { topic: "Семейный бюджет" } });
+    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: { topic: "Семейный бюджет" } });
+    for (const [name, result] of Object.entries({ generatedTitles, generatedConcepts, generatedBrief, generatedArticle })) {
+      step(`3. ${name}`, result.ok && result.meta.status === "OK", result.meta.status);
+      if (!result.ok) throw new Error(result.meta.error ?? result.meta.status);
+      step(`4. ${name} requested/actual/cost`, result.meta.requestedModel === "e2e-writer" && result.meta.actualModel === "e2e-writer" && result.meta.costStatus === "KNOWN", `${result.meta.requestedModel}→${result.meta.actualModel}, ${result.meta.costStatus}`);
+    }
+
+    const factoryTitles = toFactoryTitles(unwrap(generatedTitles), { targetAudience: "женщины 30–55" });
+    const concepts = toArticleConcepts(unwrap(generatedConcepts), { topic: "Семейный бюджет", audience: "женщины 30–55", channel: "DZEN" });
+    step("5. Titles и Concepts из модели", factoryTitles.length === 5 && concepts.length === 4 && concepts[0].provenance === "MODEL_BACKED", `${factoryTitles.length} titles, ${concepts.length} concepts`);
+
+    const run = await prisma.factoryRun.create({ data: {
+      projectId: project.id, channel: "DZEN", primaryGoal: "PRACTICAL_SOLUTION",
+      generationMode: "MODEL_BACKED", modelGenerationJson: JSON.stringify({ stage: "TITLES", ...generatedTitles.meta }),
+      topicOpportunitiesJson: "[]", testRunId: testRun.id,
+    } });
+    const topic = await prisma.topic.create({ data: {
+      projectId: project.id, title: "Семейный бюджет", slug: `mb-topic-${suffix}`,
+      status: "approved", testRunId: testRun.id,
+    } });
+    const snapshot = buildFactoryBrief({
+      concept: concepts[0],
+      topic: { title: "Семейный бюджет", audience: "женщины 30–55", pain: "Траты", need: "Ясность", intent: "HOWTO" },
+      goal: "PRACTICAL_SOLUTION", channel: "DZEN", title: factoryTitles[0].text,
+    });
+    const briefSnapshot = toFactoryBriefSnapshot(unwrap(generatedBrief), snapshot);
+    const variant = await prisma.factoryVariant.create({ data: {
+      projectId: project.id, factoryRunId: run.id, sourceTopicId: topic.id, topicId: topic.id,
+      conceptId: concepts[0].id, conceptSnapshot: JSON.stringify(concepts[0]),
+      briefSnapshot: JSON.stringify(briefSnapshot), modelGenerationJson: JSON.stringify({ stage: "BRIEF", ...generatedBrief.meta }),
+      channelProfileVersion: "dzen-project-standard-v1",
+    } });
+    const draft = toArticleDraft(unwrap(generatedArticle), factoryTitles[0].text);
+    await prisma.factoryVariant.update({ where: { id: variant.id }, data: {
+      modelGenerationJson: JSON.stringify({ stage: "ARTICLE", ...generatedArticle.meta }),
+    } });
+    step("6. Variant-specific Brief и ArticleVariant сохранены", briefSnapshot.uniqueAngle === brief.uniqueAngle && draft.markdown.includes("## Ситуация"), variant.id);
+
+    const traces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
+    const persistedRun = await prisma.factoryRun.findUnique({ where: { id: run.id } });
+    const persistedVariant = await prisma.factoryVariant.findUnique({ where: { id: variant.id } });
+    step("7. Requested/actual/usage и cost в ModelCallTrace", traces === 4, `traces=${traces}`);
+    step("8. Generation Mode и метаданные сохранены", persistedRun?.generationMode === "MODEL_BACKED" && JSON.parse(persistedVariant?.modelGenerationJson ?? "{}").status === "OK", `${persistedRun?.generationMode}`);
+    step("9. Внешняя сеть не использовалась", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}`);
+    step("10. Провайдер вызван только для 4 генераций", providerCalls === 4, `calls=${providerCalls}`);
+    step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id } })) === 0, "publications=0");
+
+    await cleanupTestRunData(projectId!, testRunId!);
+    console.log("MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
+  } finally {
+    await prisma.$disconnect();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (let attempt = 0; attempt < 5 && existsSync(dbPath); attempt += 1) {
+      try {
+        unlinkSync(dbPath);
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+    if (existsSync(dbPath)) console.log(`WARN: временная БД осталась: ${dbPath}`);
+  }
+}
+
+main().catch((error) => {
+  console.error(`MODEL BACKED FACTORY E2E FAILED: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+});
