@@ -33,7 +33,7 @@ const conceptsSchema = z.object({
   concepts: z.array(z.object({
     title: z.string().trim().min(5).max(160),
     angle: z.string().trim().min(5).max(240),
-    format: z.string().trim().min(3).max(80),
+    format: z.string().trim().min(3).max(160),
     opening: z.string().trim().min(5).max(300),
     structure: stringList(1, 8),
     retentionStrategy: z.string().trim().min(5).max(240),
