@@ -156,6 +156,7 @@ export default async function TokenEfficiencyPage({
     budgetEvaluation.budgets.map((row) => [row.budgetId, row]),
   );
   const editBudgetId = first(query.edit);
+  const savedBudgetId = first(query.saved);
   const editBudget = editBudgetId ? budgets.find((budget) => budget.id === editBudgetId) ?? null : null;
 
   return (
@@ -572,6 +573,10 @@ export default async function TokenEfficiencyPage({
       {tab === "budgets" && (
         <div className="space-y-4">
           <Section title="Budgets" description="WARN / REQUIRE_APPROVAL / PAUSE / BLOCK. Проверка до следующего вызова.">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Link href={`/token-efficiency?tab=budgets&environment=${encodeURIComponent(environment)}`} className="btn !px-2 !py-1 !text-[10px]">Создать бюджет</Link>
+              <span className="text-[10px] text-fog/70">Create и Edit разделены; composite key в Edit mode read-only.</span>
+            </div>
             <div className="overflow-auto">
               <table className="w-full min-w-[1040px] text-left text-[10px] text-fog-2">
                 <thead className="text-fog/60"><tr><th className="p-1">Scope</th><th>Period</th><th>Limit</th><th>Used</th><th>Action</th><th>Status</th><th>Enabled</th><th>Version</th><th>Действия</th></tr></thead>
@@ -579,7 +584,7 @@ export default async function TokenEfficiencyPage({
                   {budgets.map((budget) => {
                     const evaluation = budgetByScope.get(budget.id);
                     return (
-                      <tr key={budget.id} className={`border-t border-line-soft ${budget.enabled ? "" : "opacity-60"}`}>
+                      <tr key={budget.id} className={`border-t border-line-soft ${budget.enabled ? "" : "opacity-60"} ${budget.id === editBudgetId || budget.id === savedBudgetId ? "bg-lime/10 ring-1 ring-lime/30" : ""}`}>
                         <td className="p-1">{budget.scopeType}{budget.scopeValue ? ` / ${budget.scopeValue}` : ""}</td>
                         <td>{budget.periodType}</td>
                         <td>{budget.limitType} {budget.limitValue}</td>
@@ -605,7 +610,7 @@ export default async function TokenEfficiencyPage({
           </Section>
           <section id="budget-editor">
             <Section title={editBudget ? "Редактирование бюджета" : "Создать budget"} description="Composite key в Edit mode read-only. BLOCK запрещает следующий вызов при превышении лимита.">
-              <BudgetEditor environment={environment} editBudget={editBudget} />
+              <BudgetEditor key={editBudget?.id ?? "create-budget"} environment={environment} editBudget={editBudget} budgets={budgets} readinessStatus={budgetEvaluation.status} readinessBlockers={budgetEvaluation.budgets.filter((budget) => budget.status !== "OK").map((budget) => `${budget.scopeType}/${budget.periodType}/${budget.limitType}: ${budget.status}`)} />
             </Section>
           </section>
         </div>

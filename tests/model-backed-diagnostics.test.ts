@@ -46,6 +46,12 @@ describe("MODEL_BACKED safe validation diagnostics", () => {
     expect((parsed as { titles: unknown[] }).titles).toHaveLength(3);
   });
 
+  it("rejects arbitrary mixed text instead of extracting JSON", () => {
+    expect(() => parsePromptResponse(MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, "Sure, here is the JSON: {\"titles\":[]} and more text")).toThrow();
+    const diagnostic = diagnosePromptResponse(MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, "Sure, here is the JSON: {\"titles\":[]}", "stop");
+    expect(diagnostic.errorType).toBe("malformed_json");
+  });
+
   it("strips a single fenced JSON block during parsing", () => {
     const parsed = parsePromptResponse(
       MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,

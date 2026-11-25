@@ -214,14 +214,31 @@ export async function upsertTokenBudgetAction(
     const raw = formToObject(formData);
     const parsed = parseWith(tokenBudgetSchema, raw);
     if (!parsed.success) return parsed.state;
+    const environment = parsed.data.environment;
+    const existing = raw.budgetId
+      ? await prisma.tokenBudget.findFirst({ where: { id: raw.budgetId, projectId: project.id } })
+      : await prisma.tokenBudget.findFirst({
+          where: {
+            projectId: project.id,
+            environment,
+            scopeType: parsed.data.scopeType,
+            scopeValue: parsed.data.scopeValue ?? null,
+            periodType: parsed.data.periodType,
+            limitType: parsed.data.limitType,
+          },
+        });
     const budget = await upsertTokenBudget({
       projectId: project.id,
       budgetId: raw.budgetId || null,
       ...parsed.data,
       actorId: "local-user",
     });
+    const before = existing
+      ? `limit ${existing.limitValue}, action ${existing.action}, enabled ${String(existing.enabled)}`
+      : "новая запись";
+    const after = `limit ${budget.limitValue}, action ${budget.action}, enabled ${String(budget.enabled)}`;
     revalidateToken();
-    return actionOk(`Budget сохранён: ${budget.scopeType}/${budget.periodType}/${budget.limitType}, version ${budget.version}.`);
+    return actionOk(`Budget сохранён: id=${budget.id}; ${budget.scopeType}/${budget.periodType}/${budget.limitType}, version ${budget.version}. Было: ${before}. Стало: ${after}.`);
   });
 }
 
