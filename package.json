@@ -36,6 +36,7 @@
     "test:e2e:preferences": "tsx scripts/e2e-preferences.ts",
     "test:e2e:token-efficiency": "tsx scripts/e2e-token-efficiency.ts",
     "test:e2e:budget-editor-ux": "tsx scripts/e2e-budget-editor-ux.ts",
+    "test:e2e:model-review-display": "tsx scripts/e2e-model-review-display.ts",
     "preferences:import": "tsx scripts/import-preference-history.ts",
     "benchmark:diagnose": "tsx scripts/diagnose-benchmark-models.ts",
     "topic-discovery:package": "tsx scripts/build-topic-discovery-package.ts",

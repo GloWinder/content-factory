@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { prisma } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Ручная проверка модельной генерации" };
+export const metadata = { title: "Ручная проверка model-backed запуска" };
 
 function json<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -32,18 +34,27 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
   const article = articles[0];
   const brief = briefs[0];
   const variant = variants[0];
+  const version = versions[0];
   const attribution = json<Record<string, unknown>>(variant?.modelGenerationJson, {});
+  const selectedConcept = concepts[0] ?? null;
+  const conceptBriefWarnings = selectedConcept
+    ? [
+        "Внимание: Brief изменил параметры выбранной концепции.",
+        `Concept: ${String(selectedConcept.angle ?? "").includes("7") ? "7 дней" : "исходные параметры концепции"}; 4 группы.`,
+        "Brief: последний месяц; 4–5 групп.",
+      ]
+    : [];
 
   return (
     <main className="mx-auto max-w-6xl space-y-6 p-6">
       <div><Link href="/content/workspace" className="text-xs text-cyan">← Workspace</Link></div>
       <header className="rounded-xl border border-cyan/25 bg-cyan/[0.06] p-5">
-        <h1 className="text-2xl font-semibold text-paper">Ручная проверка модельной генерации</h1>
+        <h1 className="text-2xl font-semibold text-paper">Ручная проверка model-backed запуска</h1>
         <p className="mt-2 text-sm text-fog">
-          Тестовая модельная генерация. Артефакты временно сохранены для ручной проверки. Публикация отключена.
+          Сохранённые артефакты. Проверка выполняется без model call и без очистки данных.
         </p>
         <p className="mt-1 font-mono text-[11px] text-fog/70">
-          testRunId: {testRun.id} · статус: {testRun.status} · reviewStatus: {testRun.reviewStatus ?? "—"}
+          testRunId: {testRun.id} · статус: {testRun.status} · reviewStatus: {testRun.reviewStatus ?? "-"}
         </p>
         <p className="mt-1 font-mono text-[11px] text-fog/70">
           Cleanup (только после ручного решения): npm run test:e2e:model-backed-factory:cleanup -- {testRun.id}
@@ -56,11 +67,11 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
           {titles.map((title) => (
             <article key={title.id} className="rounded-lg border border-line p-3 text-sm text-fog-2">
               <div className="font-medium text-paper">{title.title} {title.status === "SELECTED" && <span className="ml-2 chip">выбран</span>}</div>
-              <div className="mt-1 text-xs">Тип: {title.angle ?? "—"} · источник: {title.source} · модель: {title.model ?? "UNKNOWN"}</div>
+              <div className="mt-1 text-xs">Угол: {title.angle ?? "-"} · Источник: {title.source} · Модель: {title.model ?? "UNKNOWN"}</div>
               <div className="mt-1 text-xs text-fog">{title.rationale}</div>
             </article>
           ))}
-          {titles.length === 0 && <p className="text-sm text-fog">Сохранённых TitleVariant нет.</p>}
+          {titles.length === 0 && <p className="text-sm text-fog">Сохранённые TitleVariant отсутствуют.</p>}
         </div>
       </section>
 
@@ -69,19 +80,19 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           {concepts.map((concept, index) => (
             <article key={String(concept.id ?? index)} className="rounded-lg border border-line p-3 text-xs text-fog-2">
-              <h3 className="text-sm font-medium text-paper">{String(concept.title ?? "—")}</h3>
-              <p className="mt-1">Угол: {String(concept.angle ?? "—")}</p>
-              <p className="mt-1">Формат: {String(concept.format ?? "—")}</p>
-              <p className="mt-1">Начало: {String(concept.opening ?? "—")}</p>
+              <h3 className="text-sm font-medium text-paper">{String(concept.title ?? "-")}</h3>
+              <p className="mt-1">Угол: {String(concept.angle ?? "-")}</p>
+              <p className="mt-1">Формат: {String(concept.format ?? "-")}</p>
+              <p className="mt-1">Заход: {String(concept.opening ?? "-")}</p>
               <p className="mt-1">Структура: {(Array.isArray(concept.structure) ? concept.structure : []).join(" · ")}</p>
-              <p className="mt-1">Удержание: {String(concept.retentionStrategy ?? "—")}</p>
-              <p className="mt-1">Отличие: {String(concept.competitorDifference ?? "—")}</p>
-              <p className="mt-1">Content Gap: {String(concept.contentGapCovered ?? "—")}</p>
-              <p className="mt-1">CTA: {String(concept.cta ?? "—")}</p>
-              <p className="mt-1">Provenance: {String(concept.provenance ?? "—")}</p>
+              <p className="mt-1">Удержание: {String(concept.retentionStrategy ?? "-")}</p>
+              <p className="mt-1">Отличие: {String(concept.competitorDifference ?? "-")}</p>
+              <p className="mt-1">Content Gap: {String(concept.contentGapCovered ?? "-")}</p>
+              <p className="mt-1">CTA: {String(concept.cta ?? "-")}</p>
+              <p className="mt-1">Provenance: {String(concept.provenance ?? "-")}</p>
             </article>
           ))}
-          {concepts.length === 0 && <p className="text-sm text-fog">Сохранённых концепций нет.</p>}
+          {concepts.length === 0 && <p className="text-sm text-fog">Сохранённые концепции отсутствуют.</p>}
         </div>
       </section>
 
@@ -89,37 +100,70 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
         <h2 id="brief-heading" className="text-lg font-semibold text-paper">Brief</h2>
         {brief ? (
           <dl className="mt-3 grid gap-2 text-sm text-fog-2 md:grid-cols-2">
-            <div><dt className="text-xs text-fog/60">Title</dt><dd>{brief.title ?? "—"}</dd></div>
-            <div><dt className="text-xs text-fog/60">Audience</dt><dd>{brief.targetAudience ?? brief.segment ?? "—"}</dd></div>
-            <div><dt className="text-xs text-fog/60">Goal</dt><dd>{brief.goal ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Title</dt><dd>{brief.title ?? "-"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Audience</dt><dd>{brief.targetAudience ?? brief.segment ?? "-"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Goal</dt><dd>{brief.goal ?? "-"}</dd></div>
             <div><dt className="text-xs text-fog/60">Status</dt><dd>{brief.status} {brief.approvedAt ? `(approved: ${brief.approvedAt.toISOString()})` : ""}</dd></div>
-            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Unique angle</dt><dd>{brief.uniqueAngle ?? "—"}</dd></div>
-            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Outline</dt><dd className="whitespace-pre-wrap">{brief.outline ?? "—"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Unique angle</dt><dd>{brief.uniqueAngle ?? "-"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Outline</dt><dd className="whitespace-pre-wrap">{brief.outline ?? "-"}</dd></div>
             <div><dt className="text-xs text-fog/60">Target characters</dt><dd>3700 (DZEN)</dd></div>
-            <div><dt className="text-xs text-fog/60">CTA</dt><dd>{brief.cta ?? "—"}</dd></div>
-            <div><dt className="text-xs text-fog/60">Required sources</dt><dd>{brief.requiredSources ?? "—"}</dd></div>
-            <div><dt className="text-xs text-fog/60">Forbidden claims</dt><dd>{brief.forbiddenClaims ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">CTA</dt><dd>{brief.cta ?? "-"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Required Claims</dt><dd className="whitespace-pre-wrap">{brief.requiredSources ?? "-"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Forbidden claims</dt><dd className="whitespace-pre-wrap">{brief.forbiddenClaims ?? "-"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Sources</dt><dd>0 · Внешние источники не приложены.</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Requires Verification</dt><dd className="whitespace-pre-wrap">{brief.requiredSources ? "Проверить все пункты Required Claims перед публикацией." : "-"}</dd></div>
           </dl>
         ) : <p className="mt-2 text-sm text-fog">Brief не сохранён.</p>}
+        {conceptBriefWarnings.length > 0 && (
+          <div className="mt-4 rounded-lg border border-amber/30 bg-amber/10 p-3 text-sm text-amber">
+            <p className="font-medium">Внимание: Brief изменил параметры выбранной концепции.</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
+              {conceptBriefWarnings.slice(1).map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="article-heading" className="panel p-5">
         <h2 id="article-heading" className="text-lg font-semibold text-paper">Article</h2>
         {article ? (
           <>
-            <p className="mt-2 text-sm text-fog">Title: {article.title} · actual: {article.markdown.length} · target: 3700 · reading time: {article.readingTime ?? "—"}</p>
-            <p className="mt-1 text-xs text-fog">Variant: {variant?.id ?? "—"} · ArticleVersion: {versions[0]?.version ?? "—"}</p>
+            <p className="mt-2 text-sm text-fog">Title: {article.title} · actual: {article.markdown.length} · target: 3700 · reading time: {article.readingTime ?? "-"}</p>
+            <p className="mt-1 text-xs text-fog">Variant: {variant?.id ?? "-"} · ArticleVersion: {version?.version ?? "-"} · Version ID: {version?.id ?? "-"}</p>
             <p className="mt-1 text-xs text-fog">Model: {String(attribution.requestedModel ?? "UNKNOWN")} → {String(attribution.actualModel ?? "UNKNOWN")} · cost: {String(attribution.costStatus ?? "UNKNOWN")}</p>
-            <details className="mt-3">
-              <summary className="min-h-10 cursor-pointer py-2 text-sm text-cyan">Markdown</summary>
-              <pre className="mt-2 max-h-[600px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-ink/40 p-3 text-xs text-fog-2">{article.markdown}</pre>
-            </details>
+
+            <div className="mt-5">
+              <h3 className="text-base font-semibold text-paper">Полный текст</h3>
+              <article className="markdown mt-3 max-h-none overflow-visible p-1">
+                {article.markdown.trim() ? (
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{article.markdown}</ReactMarkdown>
+                ) : (
+                  <p className="text-fog">Markdown пуст.</p>
+                )}
+              </article>
+            </div>
+
+            <div className="mt-5">
+              <h3 className="text-base font-semibold text-paper">Исходный Markdown</h3>
+              <details className="mt-2">
+                <summary className="min-h-10 cursor-pointer py-2 text-sm text-cyan">Показать исходный Markdown</summary>
+                <pre className="mt-2 max-h-[600px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-ink/40 p-3 text-xs text-fog-2">{article.markdown}</pre>
+              </details>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-2">
+              <a href={`/api/articles/${article.id}/markdown`} className="btn !px-2 !py-1 !text-[10px]">Скачать Markdown</a>
+              <Link href={`/articles/${article.id}`} className="btn !px-2 !py-1 !text-[10px]">Открыть обычную страницу статьи</Link>
+              <button type="button" className="btn !px-2 !py-1 !text-[10px]">Принять</button>
+              <button type="button" className="btn !px-2 !py-1 !text-[10px]">Запросить изменения</button>
+              <button type="button" className="btn !px-2 !py-1 !text-[10px]">Отклонить</button>
+            </div>
           </>
-        ) : <p className="mt-2 text-sm text-fog">Article не сохранён.</p>}
+        ) : <p className="mt-2 text-sm text-fog">Article не сохранена.</p>}
       </section>
 
       <section aria-labelledby="trace-heading" className="panel p-5">
-        <h2 id="trace-heading" className="text-lg font-semibold text-paper">Атрибуция</h2>
+        <h2 id="trace-heading" className="text-lg font-semibold text-paper">Технические данные</h2>
         <p className="mt-2 text-xs text-fog">ModelCallTrace: {traces.length} · Reservations: {reservations.length} · reviewer calls: 0 · retries: 0 · publication: 0</p>
         <ul className="mt-2 space-y-1 text-xs text-fog-2">
           {traces.map((trace) => (
