@@ -30,10 +30,9 @@
 | OPT-IN MODEL-BACKED E2E (mock ALLOW+BLOCK) | PASSED |
 | OPT-IN MODEL-BACKED E2E (REAL provider) | PASSED |
 | ARTIFACT RETENTION | IMPLEMENTED_MOCK_PROVEN |
-| REAL RETAINED SMOKE TEST | FAILED_PARTIAL (4 traces сохранены, контентные артефакты не созданы) |
+| REAL RETAINED SMOKE TEST | BLOCKED_BY_BUDGET (readiness before call) |
 | REAL MODEL GENERATION | PASSED |
 | MODEL ATTRIBUTION | PASSED |
-| APPLICATION BUDGET GUARD | IMPLEMENTED |
 | CALL COUNT GUARD | IMPLEMENTED |
 | TOKEN GUARD | IMPLEMENTED (input/output estimate + role caps) |
 | CONCURRENCY PROTECTION | IMPLEMENTED (in-process serialization, `concurrency=1`) |
@@ -62,7 +61,7 @@
 - Добавлен отдельный cleanup-скрипт `npm run test:e2e:model-backed-factory:cleanup -- <testRunId>`: требует явный id, печатает preview удаляемых типов, идемпотентен, не трогает model configurations, budgets и чужие TestRun.
 - Экран ручного чтения: `/model-review/<testRunId>` на сервере `3188`.
 - Mock retain E2E: PASS — сохранены 5 Titles, 3 Concepts, Brief, ArticleVariant, Draft, ArticleVersion, 4 traces, 4 reservations; explicit cleanup по testRunId прошел успешно (проверено на mock-БД).
-- Real retained smoke test прервался на валидации Concepts после того, как все 4 provider calls уже были выполнены. Новый платный прогон **не запускался**; TestRun `cmwwenmze0001737soc4zbk4s` переведён в `PARTIAL_REVIEW_REQUIRED` с 4 сохранёнными traces. Контентные артефакты (Titles/Concepts/Brief/Article) в этом或部分 prerelease-запуске не созданы, поэтому оценка качества по-прежнему невозможна.
+- Real retained smoke test прервался на валидации Concepts после того, как все 4 provider calls уже были выполнены. Новый платный прогон **не запускался**; TestRun `cmwwenmze0001737soc4zbk4s` переведён в `PARTIAL_REVIEW_REQUIRED` с 4 сохранёнными traces. Контентные артефакты (Titles/Concepts/Brief/Article) в этом частичном запуске не созданы, поэтому оценка качества по-прежнему невозможна.
 - Скрипт теперь помечает такие частичные прогоны как `PARTIAL_REVIEW_REQUIRED` и запрещает автоматический retry.
 
 ## Что реализовано
@@ -113,7 +112,7 @@
 
 ## Оценка качества real output
 
-Read-only quality review сохранённых артефактов: `docs/model-backed-content-factory/real-model-quality-review.md`. Успешный smoke run (`cmww9xn7u0001730s3d8pojez`) был очищён штатным `cleanupTestRunData`, поэтому полные тексты Titles/Concepts/Brief/Article и traces не сохранены. Качество не может быть оценено по фактам без выдумывания; `MODEL-BACKED QUALITY = NOT_READY (ARTIFACTS_NOT_RETAINED)`, `waitingFor = MODEL_BACKED_QUALITY_REVISION`.
+Read-only quality review сохранённых артефактов: `docs/model-backed-content-factory/real-model-quality-review.md`. Успешный smoke run (`cmww9xn7u0001730s3d8pojez`) был очищён штатным `cleanupTestRunData`, поэтому полные тексты Titles/Concepts/Brief/Article и traces не сохранены. Качество не может быть оценено по фактам без выдумывания; `MODEL-BACKED QUALITY = NOT_READY (ARTIFACTS_NOT_RETAINED)`, `waitingFor = MODEL_BACKED_REAL_RECOVERY_APPROVAL`.
 
 ## Проверки
 
