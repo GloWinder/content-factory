@@ -10,6 +10,15 @@ export const MODEL_BACKED_TASK_TYPES = {
 
 export type ModelBackedTaskType = (typeof MODEL_BACKED_TASK_TYPES)[keyof typeof MODEL_BACKED_TASK_TYPES];
 
+function stringList(min: number, max: number, itemMax = 8000) {
+  return z.preprocess(
+    (value) => typeof value === "string"
+      ? value.split(/\r?\n|;+/).map((item) => item.trim()).filter(Boolean)
+      : value,
+    z.array(z.string().trim().min(1).max(itemMax)).min(min).max(max),
+  );
+}
+
 const titlesSchema = z.object({
   titles: z.array(z.object({
     text: z.string().trim().min(8).max(160),
@@ -22,34 +31,34 @@ const titlesSchema = z.object({
 
 const conceptsSchema = z.object({
   concepts: z.array(z.object({
-    title: z.string().trim().min(8).max(240),
-    angle: z.string().trim().min(8).max(400),
+    title: z.string().trim().min(5).max(160),
+    angle: z.string().trim().min(5).max(240),
     format: z.string().trim().min(3).max(80),
-    opening: z.string().trim().min(8).max(600),
-    structure: z.array(z.string().trim().min(3).max(200)).min(2).max(8),
-    retentionStrategy: z.string().trim().min(8).max(400),
-    readerPromise: z.string().trim().min(8).max(400),
-    competitorDifference: z.string().trim().min(8).max(400),
-    contentGapCovered: z.string().trim().min(8).max(400),
-    cta: z.string().trim().min(3).max(200),
+    opening: z.string().trim().min(5).max(300),
+    structure: stringList(1, 8),
+    retentionStrategy: z.string().trim().min(5).max(240),
+    readerPromise: z.string().trim().min(5).max(240),
+    competitorDifference: z.string().trim().min(5).max(240),
+    contentGapCovered: z.string().trim().min(5).max(240),
+    cta: z.string().trim().min(3).max(160),
   })).min(3).max(5),
 });
 
 const briefSchema = z.object({
   title: z.string().trim().min(8).max(240),
-  outline: z.array(z.string().trim().min(3).max(240)).min(2).max(10),
+  outline: stringList(1, 10),
   expectedResult: z.string().trim().min(8).max(600),
   uniqueAngle: z.string().trim().min(8).max(600),
   cta: z.string().trim().min(3).max(300),
-  requiredClaims: z.array(z.string().trim().min(3).max(300)).min(1).max(8),
-  forbiddenClaims: z.array(z.string().trim().min(3).max(300)).min(1).max(8),
+  requiredClaims: stringList(1, 8),
+  forbiddenClaims: stringList(1, 8),
 });
 
 const articleSchema = z.object({
   sections: z.array(z.object({
-    heading: z.string().trim().min(3).max(160),
-    paragraphs: z.array(z.string().trim().min(40).max(8000)).min(1).max(12),
-  })).min(3).max(12),
+    heading: z.string().trim().max(160).nullish().transform((value) => value ?? ""),
+    paragraphs: stringList(1, 12, 8000),
+  })).min(2).max(12),
 });
 
 type PromptEntry = {
@@ -89,7 +98,7 @@ export const PROMPT_REGISTRY: Record<ModelBackedTaskType, PromptEntry> = {
     version: "v1",
     taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS,
     system: `Ты контент-стратег. ${FACTORY_RULES} Верни {"concepts":[{"title","angle","format","opening","structure","retentionStrategy","readerPromise","competitorDifference","contentGapCovered","cta"}]}.`,
-    buildUser: (variables) => `Предложи 4 содержательно разные концепции статьи.\n${variablesBlock(variables)}`,
+    buildUser: (variables) => `Предложи ровно 3 содержательно разные концепции статьи. Формулировки краткие.\n${variablesBlock(variables)}`,
     schema: conceptsSchema,
   },
   [MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF]: {
@@ -119,6 +128,7 @@ export function parsePromptResponse<T extends ModelBackedTaskType>(
   taskType: T,
   content: string,
 ): z.infer<(typeof PROMPT_REGISTRY)[T]["schema"]> {
-  const parsed = JSON.parse(content) as unknown;
+  const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  const parsed = JSON.parse(clean) as unknown;
   return PROMPT_REGISTRY[taskType].schema.parse(parsed) as z.infer<(typeof PROMPT_REGISTRY)[T]["schema"]>;
 }

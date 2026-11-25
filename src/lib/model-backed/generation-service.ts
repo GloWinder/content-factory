@@ -223,6 +223,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     system: prompt.system,
     user: userPrompt,
     sessionId: input.factoryRunId ? `factory-${input.factoryRunId}` : undefined,
+    maxTokens: reservation.assessment.requestedOutputTokens,
   });
   const status: ModelGenerationStatus = !call.ok
     ? "CALL_FAILED"
@@ -238,11 +239,13 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     await releaseReservation({ operationId: input.operationId, reason: call.error ?? "Provider call failed." });
   }
   let data: unknown = null;
+  let parseError: string | null = null;
   if (call.ok && !call.mismatch && call.content) {
     try {
       data = parsePromptResponse(input.taskType, call.content);
-    } catch {
+    } catch (error) {
       data = null;
+      parseError = error instanceof Error ? error.message.slice(0, 600) : "Неизвестная ошибка валидации.";
     }
   }
 
@@ -299,7 +302,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     traceId: trace?.id ?? null,
     error: call.error ?? (call.mismatch
       ? "MODEL_MISMATCH: фактическая модель отличается от запрошенной."
-      : data === null ? "Ответ модели не прошёл валидацию Prompt Registry." : null),
+      : data === null ? parseError ?? "Ответ модели не прошёл валидацию Prompt Registry." : null),
     budget: budgetMeta,
   };
   return data !== null ? { ok: true, data, meta } : { ok: false, meta };

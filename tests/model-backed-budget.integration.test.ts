@@ -215,7 +215,7 @@ describe("MODEL_BACKED application-level budget guard", () => {
 
   it("serializes parallel operations and does not exceed the call budget", async () => {
     await resetUsage();
-    await setBudgets({ callCount: 2, inputTokens: 10000, outputTokens: 5000 });
+    await setBudgets({ callCount: 1, inputTokens: 10000, outputTokens: 5000 });
     const results = await Promise.allSettled([call(`${suffix}-parallel-a`), call(`${suffix}-parallel-b`)]);
     const values = results.map((result) => (result.status === "fulfilled" ? result.value : null));
     expect(values.filter((value) => value?.ok).length).toBe(1);

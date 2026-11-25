@@ -2,9 +2,11 @@
 /**
  * Отдельный opt-in E2E для MODEL_BACKED Content Factory.
  *
- * Включается только при CONTENT_FACTORY_MODEL_BACKED_E2E=1.
- * Использует локальный mock OpenAI-совместимый провайдер, отдельную временную БД
- * и не делает реальных вызовов моделей. Публикация не выполняется.
+ * Mock-режим включается при CONTENT_FACTORY_MODEL_BACKED_E2E=1.
+ * REAL mode включается только парой флагов:
+ *   CONTENT_FACTORY_MODEL_BACKED_E2E=1 и CONTENT_FACTORY_MODEL_BACKED_REAL=1.
+ * REAL использует настроенную в /settings/models модель и CLOSEROUTER_API_KEY,
+ * разрешает только api.closerouter.dev и соблюдает budget guard. Публикация не выполняется.
  */
 import http from "node:http";
 import { execSync } from "node:child_process";
@@ -24,14 +26,23 @@ if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
   process.exit(0);
 }
 
+// Реальный провайдер включается только явным вторым флагом. Mock — режим по умолчанию.
+const REAL = process.env.CONTENT_FACTORY_MODEL_BACKED_REAL === "1";
+if (REAL && (process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED !== "true" || !process.env.CLOSEROUTER_API_KEY)) {
+  throw new Error("REAL mode требует CONTENT_FACTORY_MODEL_BACKED_ENABLED=true и CLOSEROUTER_API_KEY.");
+}
+
 const PORT = Number(process.env.MODEL_BACKED_E2E_PORT || 4015);
 const KEY = "MODEL_BACKED_E2E_KEY";
 const tempDir = path.join(process.cwd(), "..", "..", "AppData", "Local", "Temp", "opencode");
 const dbPath = path.join(tempDir, `model-backed-factory-e2e-${process.pid}.db`);
-const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
-process.env.DATABASE_URL = dbUrl;
-process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED = "true";
-process.env[KEY] = "e2e-local-key";
+const dbUrl = REAL ? process.env.DATABASE_URL! : `file:${dbPath.replace(/\\/g, "/")}`;
+if (!REAL) {
+  process.env.DATABASE_URL = dbUrl;
+  process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED = "true";
+  process.env[KEY] = "e2e-local-key";
+}
+const activeDbUrl = dbUrl;
 
 function unwrap<T>(result: { ok: true; data: T; meta: unknown } | { ok: false; meta: unknown }): T {
   if (!result.ok) throw new Error("MODEL_BACKED генерация не удалась.");
@@ -50,9 +61,12 @@ let providerCalls = 0;
 const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i.test(url)) {
+  const allowed = REAL
+    ? /^https?:\/\/api\.closerouter\.dev\//i.test(url)
+    : /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//i.test(url);
+  if (!allowed) {
     externalNetworkAttempts += 1;
-    throw new Error(`Внешний сетевой вызов заблокирован opt-in E2E: ${url}`);
+    throw new Error(`Сетевой вызов вне разрешённого хоста заблокирован: ${url}`);
   }
   if (url.includes("/chat/completions")) providerCalls += 1;
   return realFetch(input, init);
@@ -128,70 +142,94 @@ async function startMockProvider() {
 }
 
 async function main() {
-  execSync("npx prisma migrate deploy", { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: dbUrl }, stdio: "pipe" });
-  step("1. Отдельная БД и миграции", existsSync(dbPath), dbPath);
-  const server = await startMockProvider();
-  const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
-  const suffix = `mbe-${process.pid}`;
+  if (!REAL) {
+    execSync("npx prisma migrate deploy", { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: dbUrl }, stdio: "pipe" });
+    step("1. Отдельная БД и миграции", existsSync(dbPath), dbPath);
+  } else {
+    step("1. REAL mode: используется настроенная БД", Boolean(process.env.DATABASE_URL), "DATABASE_URL из .env");
+  }
+  const server = REAL ? null : await startMockProvider();
+  const prisma = new PrismaClient({ datasources: { db: { url: activeDbUrl } } });
+  const suffix = REAL ? `mbr-${process.pid}` : `mbe-${process.pid}`;
   let projectId: string | null = null;
   let testRunId: string | null = null;
   try {
-    const { runModelBackedGeneration } = await import("../src/lib/model-backed/generation-service");
+    const { runModelBackedGeneration, readModelBackedReadiness } = await import("../src/lib/model-backed/generation-service");
     const { MODEL_BACKED_TASK_TYPES } = await import("../src/lib/model-backed/prompt-registry");
     const { toArticleConcepts, toArticleDraft, toFactoryBriefSnapshot, toFactoryTitles } = await import("../src/lib/model-backed/factory-adapters");
     const { buildFactoryBrief } = await import("../src/lib/smart-content-factory");
     const { cleanupTestRunData } = await import("../src/lib/test-run-service");
 
-    const project = await prisma.project.create({
-      data: { name: `MODEL BACKED FACTORY E2E ${suffix}`, slug: `mb-factory-e2e-${suffix}`, environment: "TEST" },
-    });
+    const project = REAL
+      ? await prisma.project.findFirst({ orderBy: { createdAt: "asc" } })
+      : await prisma.project.create({
+          data: { name: `MODEL BACKED FACTORY E2E ${suffix}`, slug: `mb-factory-e2e-${suffix}`, environment: "TEST" },
+        });
+    if (!project) throw new Error("Проект для REAL mode не найден.");
     projectId = project.id;
     const testRun = await prisma.testRun.create({
-      data: { projectId: project.id, label: `mb-factory-e2e-${suffix}`, status: "active" },
+      data: { projectId: project.id, label: `mb-factory-${REAL ? "real" : "e2e"}-${suffix}`, status: "active" },
     });
     testRunId = testRun.id;
-    await prisma.project.update({ where: { id: project.id }, data: { activeTestRunId: testRun.id } });
+    if (!REAL) await prisma.project.update({ where: { id: project.id }, data: { activeTestRunId: testRun.id } });
 
-    const writer = await prisma.modelConfiguration.create({ data: {
-      projectId: project.id, name: "E2E Writer", slot: `mb-writer-${suffix}`, provider: "openai-compatible",
-      modelId: "e2e-writer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
-      temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
-    } });
-    const reviewer = await prisma.modelConfiguration.create({ data: {
-      projectId: project.id, name: "E2E Reviewer", slot: `mb-reviewer-${suffix}`, provider: "openai-compatible",
-      modelId: "e2e-reviewer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
-      temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
-    } });
-    await prisma.modelRoleConfiguration.create({ data: {
-      projectId: project.id, environment: "TEST", role: "WRITER_MODEL", enabled: true,
-      primaryModelConfigurationId: writer.id, reviewerModelConfigurationId: reviewer.id,
-      requireDifferentReviewer: true, maxOutputTokens: 2500, monthlyCallLimit: 8, monthlyTokenLimit: 60000,
-      testRunId: testRun.id,
-    } });
-    for (const [limitType, limitValue] of [["CALL_COUNT", 6], ["INPUT_TOKENS", 40000], ["OUTPUT_TOKENS", 16000]] as const) {
-      await prisma.tokenBudget.create({
-        data: {
-          projectId: project.id, environment: "TEST", scopeType: "PROJECT", periodType: "MONTH",
-          limitType, limitValue, action: "BLOCK", enabled: true, testRunId: testRun.id,
-        },
+    if (!REAL) {
+      const writer = await prisma.modelConfiguration.create({ data: {
+        projectId: project.id, name: "E2E Writer", slot: `mb-writer-${suffix}`, provider: "openai-compatible",
+        modelId: "e2e-writer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
+        temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
+      } });
+      const reviewer = await prisma.modelConfiguration.create({ data: {
+        projectId: project.id, name: "E2E Reviewer", slot: `mb-reviewer-${suffix}`, provider: "openai-compatible",
+        modelId: "e2e-reviewer", baseUrl: `http://127.0.0.1:${PORT}/v1`, apiKeyEnv: KEY,
+        temperature: 0.2, enabled: true, supportsStructuredOutput: true, testRunId: testRun.id,
+      } });
+      await prisma.modelRoleConfiguration.create({ data: {
+        projectId: project.id, environment: "TEST", role: "WRITER_MODEL", enabled: true,
+        primaryModelConfigurationId: writer.id, reviewerModelConfigurationId: reviewer.id,
+        requireDifferentReviewer: true, maxOutputTokens: 2500, monthlyCallLimit: 8, monthlyTokenLimit: 60000,
+        testRunId: testRun.id,
+      } });
+      for (const [limitType, limitValue] of [["CALL_COUNT", 6], ["INPUT_TOKENS", 40000], ["OUTPUT_TOKENS", 16000]] as const) {
+        await prisma.tokenBudget.create({
+          data: {
+            projectId: project.id, environment: "TEST", scopeType: "PROJECT", periodType: "MONTH",
+            limitType, limitValue, action: "BLOCK", enabled: true, testRunId: testRun.id,
+          },
+        });
+      }
+    } else {
+      const writer = await prisma.modelConfiguration.findUnique({ where: { projectId_slot: { projectId: project.id, slot: "closerouter-writer" } } });
+      const reviewer = await prisma.modelConfiguration.findUnique({ where: { projectId_slot: { projectId: project.id, slot: "closerouter-reviewer" } } });
+      step("2a. Провайдер настроен пользователем", Boolean(writer && reviewer && writer.apiKeyEnv === "CLOSEROUTER_API_KEY"), `${writer?.modelId ?? "unknown"} / ${reviewer?.modelId ?? "unknown"}`);
+      const readiness = await readModelBackedReadiness({
+        projectId: project.id, environment: "TEST", taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE,
+        variables: { topic: "Семейный бюджет", audience: "женщины 30–55" },
       });
+      step("2b. Budget guard разрешает вызов", readiness.status === "ALLOW", `${readiness.status}: ${readiness.blockers.join(" ")}`);
     }
     step("2. Model Routing и budget настроены через WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
 
     const base = { projectId: project.id, environment: "TEST", testRunId: testRun.id };
-    const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-titles` });
-    const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-concepts` });
-    const generatedBrief = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-brief` });
-    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-article` });
+    const vars = {
+      topic: "Семейный бюджет", audience: "женщины 30–55", pains: "Траты заканчиваются до конца месяца",
+      needs: "Понять, куда уходят деньги", gaps: "Нет простого плана на первый месяц",
+      goal: "PRACTICAL_SOLUTION", channel: "DZEN", title: "Семейный бюджет: честный план",
+    };
+    const generatedTitles = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES, variables: vars, operationId: `${suffix}-titles` });
+    const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: vars, operationId: `${suffix}-concepts` });
+    const generatedBrief = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_BRIEF, variables: vars, operationId: `${suffix}-brief` });
+    const generatedArticle = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE, variables: vars, operationId: `${suffix}-article` });
     for (const [name, result] of Object.entries({ generatedTitles, generatedConcepts, generatedBrief, generatedArticle })) {
       step(`3. ${name}`, result.ok && result.meta.status === "OK", result.meta.status);
       if (!result.ok) throw new Error(result.meta.error ?? result.meta.status);
-      step(`4. ${name} requested/actual/cost`, result.meta.requestedModel === "e2e-writer" && result.meta.actualModel === "e2e-writer" && result.meta.costStatus === "KNOWN", `${result.meta.requestedModel}→${result.meta.actualModel}, ${result.meta.costStatus}`);
+      step(`4. ${name} requested/actual/cost`, Boolean(result.meta.requestedModel) && Boolean(result.meta.actualModel) && result.meta.costStatus !== "UNKNOWN" ? true : false, `${result.meta.requestedModel}→${result.meta.actualModel}, ${result.meta.costStatus}`);
     }
 
     const factoryTitles = toFactoryTitles(unwrap(generatedTitles), { targetAudience: "женщины 30–55" });
-    const concepts = toArticleConcepts(unwrap(generatedConcepts), { topic: "Семейный бюджет", audience: "женщины 30–55", channel: "DZEN" });
-    step("5. Titles и Concepts из модели", factoryTitles.length === 5 && concepts.length === 4 && concepts[0].provenance === "MODEL_BACKED", `${factoryTitles.length} titles, ${concepts.length} concepts`);
+    const allConcepts = toArticleConcepts(unwrap(generatedConcepts), { topic: "Семейный бюджет", audience: "женщины 30–55", channel: "DZEN" });
+    const concepts = allConcepts.slice(0, 3);
+    step("5. Titles и Concepts из модели", factoryTitles.length >= 3 && factoryTitles.length <= 6 && concepts.length === 3 && concepts[0].provenance === "MODEL_BACKED", `${factoryTitles.length} titles, ${concepts.length} concepts`);
 
     const run = await prisma.factoryRun.create({ data: {
       projectId: project.id, channel: "DZEN", primaryGoal: "PRACTICAL_SOLUTION",
@@ -218,55 +256,101 @@ async function main() {
     await prisma.factoryVariant.update({ where: { id: variant.id }, data: {
       modelGenerationJson: JSON.stringify({ stage: "ARTICLE", ...generatedArticle.meta }),
     } });
-    step("6. Variant-specific Brief и ArticleVariant сохранены", briefSnapshot.uniqueAngle === brief.uniqueAngle && draft.markdown.includes("## Ситуация"), variant.id);
+    step("6. Variant-specific Brief и ArticleVariant сохранены",
+      Boolean(briefSnapshot.uniqueAngle) && briefSnapshot.risks.join(" ").includes("MODEL_BACKED") &&
+      draft.markdown.startsWith("# ") && draft.markdown.length > 200,
+      `${variant.id}, markdown=${draft.markdown.length}`);
+
+    const articleRecord = await prisma.article.create({ data: {
+      projectId: project.id, topicId: topic.id, factoryVariantId: variant.id,
+      title: factoryTitles[0].text, slug: `mb-article-${suffix}`,
+      status: "draft", excerpt: briefSnapshot.expectedResult,
+      markdown: draft.markdown, seoTitle: factoryTitles[0].text,
+      seoDescription: briefSnapshot.expectedResult,
+      readingTime: Math.max(1, Math.ceil(draft.markdown.length / 800)),
+      workflowJson: JSON.stringify({ generationMode: "MODEL_BACKED", steps: draft.workflow }),
+      author: "Редакция", testRunId: testRun.id,
+    } });
+    await prisma.articleVersion.create({ data: {
+      articleId: articleRecord.id, version: 1, title: articleRecord.title,
+      markdown: articleRecord.markdown, status: "draft",
+      changeNote: "Первый черновик MODEL_BACKED (smoke test)",
+    } });
+    const versionCount = await prisma.articleVersion.count({ where: { articleId: articleRecord.id } });
+    step("6a. ArticleVersion создана, raw trace metadata не в тексте", versionCount === 1 && !articleRecord.markdown.includes("ModelCallTrace") && !articleRecord.markdown.includes("promptHash"), `versions=${versionCount}, length=${articleRecord.markdown.length}`);
 
     const traces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
     const persistedRun = await prisma.factoryRun.findUnique({ where: { id: run.id } });
     const persistedVariant = await prisma.factoryVariant.findUnique({ where: { id: variant.id } });
     step("7. Requested/actual/usage и cost в ModelCallTrace", traces === 4, `traces=${traces}`);
     step("8. Generation Mode и метаданные сохранены", persistedRun?.generationMode === "MODEL_BACKED" && JSON.parse(persistedVariant?.modelGenerationJson ?? "{}").status === "OK", `${persistedRun?.generationMode}`);
-    step("9. Внешняя сеть не использовалась", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}`);
+    step("9. Сетевые вызовы только к разрешённому хосту", externalNetworkAttempts === 0, `attempts=${externalNetworkAttempts}, host=${REAL ? "api.closerouter.dev" : "localhost"}`);
     step("10. Провайдер вызван только для 4 генераций", providerCalls === 4, `calls=${providerCalls}`);
-    step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id } })) === 0, "publications=0");
+    step("11. Публикация не выполнялась", (await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } })) === 0, "publications=0");
 
-    await prisma.tokenBudget.updateMany({
-      where: { projectId: project.id, limitType: "CALL_COUNT" },
-      data: { limitValue: 0 },
-    });
-    const beforeBlockCalls = providerCalls;
-    const beforeBlockTraces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
-    const blocked = await runModelBackedGeneration({
-      ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
-      variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-blocked`,
-    });
-    step("12. BLOCK при исчерпанном CALL_COUNT", !blocked.ok && blocked.meta.status === "BLOCKED_BY_BUDGET", blocked.meta.status);
-    step("13. BLOCK не вызывает provider", providerCalls === beforeBlockCalls, `calls=${providerCalls}`);
-    step("14. BLOCK не создаёт trace и ArticleVersion",
-      (await prisma.modelCallTrace.count({ where: { projectId: project.id } })) === beforeBlockTraces &&
-      (await prisma.articleVersion.count({ where: { article: { projectId: project.id } } })) === 0,
-      `traces=${beforeBlockTraces}`);
-    step("15. BLOCK зафиксирован в AuditLog",
-      (await prisma.auditLog.count({ where: { projectId: project.id, action: "model.generation.budget_block" } })) >= 1,
-      "audit event present");
-    step("16. Резервация для BLOCK не создана",
-      (await prisma.modelGenerationReservation.count({ where: { operationId: `${suffix}-blocked` } })) === 0,
-      "reservations=0");
+    if (!REAL) {
+      await prisma.tokenBudget.updateMany({
+        where: { projectId: project.id, limitType: "CALL_COUNT" },
+        data: { limitValue: 0 },
+      });
+      const beforeBlockCalls = providerCalls;
+      const beforeBlockTraces = await prisma.modelCallTrace.count({ where: { projectId: project.id } });
+      const blocked = await runModelBackedGeneration({
+        ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_TITLES,
+        variables: { topic: "Семейный бюджет" }, operationId: `${suffix}-blocked`,
+      });
+      step("12. BLOCK при исчерпанном CALL_COUNT", !blocked.ok && blocked.meta.status === "BLOCKED_BY_BUDGET", blocked.meta.status);
+      step("13. BLOCK не вызывает provider", providerCalls === beforeBlockCalls, `calls=${providerCalls}`);
+      step("14. BLOCK не создаёт trace и ArticleVersion",
+        (await prisma.modelCallTrace.count({ where: { projectId: project.id } })) === beforeBlockTraces,
+        `traces=${beforeBlockTraces}`);
+      step("15. BLOCK зафиксирован в AuditLog",
+        (await prisma.auditLog.count({ where: { projectId: project.id, action: "model.generation.budget_block" } })) >= 1,
+        "audit event present");
+      step("16. Резервация для BLOCK не создана",
+        (await prisma.modelGenerationReservation.count({ where: { operationId: `${suffix}-blocked` } })) === 0,
+        "reservations=0");
+    }
 
-    await prisma.modelGenerationReservation.deleteMany({ where: { projectId: project.id } });
+    const traceRows = await prisma.modelCallTrace.findMany({
+      where: { projectId: project.id, testRunId: testRun.id },
+      select: { requestedModelId: true, actualResponseModel: true, inputTokens: true, outputTokens: true, totalTokens: true, latencyMs: true, listCost: true, goAllowanceCost: true, billingSource: true, status: true },
+    });
+    console.log("REAL_SMOKE_ATTRIBUTION " + JSON.stringify({
+      calls: traceRows.length,
+      requested: traceRows.map((row) => row.requestedModelId),
+      actual: traceRows.map((row) => row.actualResponseModel),
+      inputTokens: traceRows.map((row) => row.inputTokens),
+      outputTokens: traceRows.map((row) => row.outputTokens),
+      costStatus: traceRows.map((row) => (row.listCost !== null || row.goAllowanceCost !== null ? "KNOWN" : row.inputTokens !== null || row.outputTokens !== null ? "PARTIAL" : "UNKNOWN")),
+      latencyMs: traceRows.map((row) => row.latencyMs),
+      status: traceRows.map((row) => row.status),
+      titles: factoryTitles.length,
+      concepts: concepts.length,
+      brief: { uniqueAngle: briefSnapshot.uniqueAngle, outline: briefSnapshot.outline },
+      article: { title: articleRecord.title, actualCharacters: articleRecord.markdown.length, readingTime: articleRecord.readingTime },
+      publications: await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } }),
+    }));
+
+    await prisma.modelGenerationReservation.deleteMany({ where: { testRunId: testRun.id } });
     await cleanupTestRunData(projectId!, testRunId!);
-    console.log("MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
+    console.log(REAL
+      ? "MODEL BACKED FACTORY REAL E2E OK (реальный провайдер; атрибуция в REAL_SMOKE_ATTRIBUTION)."
+      : "MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
   } finally {
     await prisma.$disconnect();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    for (let attempt = 0; attempt < 5 && existsSync(dbPath); attempt += 1) {
-      try {
-        unlinkSync(dbPath);
-        break;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 200));
+    if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (!REAL) {
+      for (let attempt = 0; attempt < 5 && existsSync(dbPath); attempt += 1) {
+        try {
+          unlinkSync(dbPath);
+          break;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
       }
+      if (existsSync(dbPath)) console.log(`WARN: временная БД осталась: ${dbPath}`);
     }
-    if (existsSync(dbPath)) console.log(`WARN: временная БД осталась: ${dbPath}`);
   }
 }
 

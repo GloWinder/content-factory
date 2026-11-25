@@ -53,7 +53,7 @@ export function costStatusOf(usage: ModelUsage): CostStatus {
  */
 export async function callStructuredModel(
   model: Pick<ModelConfiguration, "modelId" | "baseUrl" | "apiKeyEnv" | "temperature">,
-  input: { system: string; user: string; timeoutMs?: number; sessionId?: string },
+  input: { system: string; user: string; timeoutMs?: number; sessionId?: string; maxTokens?: number },
 ): Promise<StructuredModelCall> {
   const requestedModel = model.modelId ?? null;
   const base = {
@@ -76,7 +76,7 @@ export async function callStructuredModel(
     const detailed = await callOpenAICompatibleDetailed(
       model,
       [{ role: "system", content: input.system }, { role: "user", content: input.user }],
-      { json: true, timeoutMs: input.timeoutMs ?? 120_000, sessionId: input.sessionId },
+      { json: true, timeoutMs: input.timeoutMs ?? 120_000, sessionId: input.sessionId, maxTokens: input.maxTokens },
     );
     const usage: ModelUsage = {
       inputTokens: detailed.usage?.prompt ?? null,

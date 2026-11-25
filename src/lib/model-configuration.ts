@@ -154,7 +154,7 @@ export async function callOpenAICompatibleDetailed(
     "modelId" | "baseUrl" | "apiKeyEnv" | "temperature"
   >,
   messages: Array<{ role: "system" | "user"; content: string }>,
-  options: { json?: boolean; timeoutMs?: number; sessionId?: string } = {},
+  options: { json?: boolean; timeoutMs?: number; sessionId?: string; maxTokens?: number } = {},
 ): Promise<OpenAICompatibleDetailedResult> {
   if (!model.modelId || !model.baseUrl || !model.apiKeyEnv) {
     throw new Error("ModelConfiguration не настроена полностью.");
@@ -174,6 +174,7 @@ export async function callOpenAICompatibleDetailed(
       model: model.modelId,
       messages,
       temperature: model.temperature,
+      ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
       ...(options.json ? { response_format: { type: "json_object" } } : {}),
     }),
     signal: AbortSignal.timeout(options.timeoutMs ?? 120_000),

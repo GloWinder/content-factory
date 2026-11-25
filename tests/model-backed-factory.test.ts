@@ -30,6 +30,7 @@ afterEach(() => {
 
 describe("MODEL_BACKED configuration boundary", () => {
   it("defaults to fixture mode and never enables real calls implicitly", () => {
+    delete process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED;
     expect(normalizeGenerationMode(null)).toBe("FIXTURE");
     expect(normalizeGenerationMode("MODEL")).toBe("FIXTURE");
     expect(normalizeGenerationMode("MODEL_BACKED")).toBe("MODEL_BACKED");

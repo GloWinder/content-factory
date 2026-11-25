@@ -1262,8 +1262,12 @@ export async function evaluateTokenBudgets(input: {
             : 0;
     const projected = used + pending + (budget.limitType === "TOTAL_TOKENS" || budget.limitType === "INPUT_TOKENS" ? input.estimatedTokens ?? 0 : 0);
     const ratio = budget.limitValue > 0 ? projected / budget.limitValue : 1;
+    // CALL_COUNT: лимит 4 разрешает ровно 4 вызова; токенные лимиты блокируются при достижении.
+    const exceeded = budget.limitType === "CALL_COUNT"
+      ? projected > budget.limitValue
+      : ratio >= 1;
     const status =
-      ratio >= 1
+      exceeded
         ? budget.action === "BLOCK"
           ? "BLOCK"
           : budget.action === "PAUSE"
