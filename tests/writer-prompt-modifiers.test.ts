@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import {
+  WRITER_PRESETS,
+  applyPreset,
+  compileWriterPrompt,
+  ensureDefaultWriterProfile,
+  normalizeCategory,
+  normalizeScope,
+  normalizeSource,
+  normalizeStrength,
+  sortModifiers,
+  type PromptModifier,
+} from "@/lib/writer-prompt-modifiers";
+
+describe("writer prompt modifiers core", () => {
+  it("normalizes allowed values and falls back safely", () => {
+    expect(normalizeCategory("tone")).toBe("CUSTOM");
+    expect(normalizeCategory("TONE")).toBe("TONE");
+    expect(normalizeStrength("REQUIRED")).toBe("REQUIRED");
+    expect(normalizeStrength("unknown")).toBe("PREFERRED");
+    expect(normalizeScope("ARTICLE")).toBe("ARTICLE");
+    expect(normalizeScope("unknown")).toBe("PROJECT");
+    expect(normalizeSource("PRESET")).toBe("PRESET");
+    expect(normalizeSource("unknown")).toBe("USER_CREATED");
+  });
+
+  it("sorts modifiers by strength, priority, category and id", () => {
+    const modifiers = [
+      { id: "b", strength: "PREFERRED", priority: 10, category: "STYLE" },
+      { id: "a", strength: "REQUIRED", priority: 10, category: "TONE" },
+      { id: "c", strength: "FORBIDDEN", priority: 1, category: "FORBIDDEN_PATTERN" },
+    ] as PromptModifier[];
+    expect(sortModifiers(modifiers).map((item) => item.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("compiles deterministic output and stable hash", () => {
+    const profile = { id: "profile-1", version: 1, name: "Profile", description: "Desc", language: "ru-RU" };
+    const modifiers = [
+      { id: "m1", profileId: "profile-1", category: "TONE", instruction: "Пиши мягко.", strength: "REQUIRED", priority: 10, enabled: true, scope: "PROJECT", source: "USER_CREATED", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+    ] as PromptModifier[];
+    const first = compileWriterPrompt({ profile, modifiers, audience: "женщины 30–55", targetCharacters: 3700 });
+    const second = compileWriterPrompt({ profile, modifiers, audience: "женщины 30–55", targetCharacters: 3700 });
+    expect(first.compiledHash).toBe(second.compiledHash);
+    expect(first.modifierIds).toEqual(["m1"]);
+    expect(first.sections.some((section) => section.title === "Required Modifiers")).toBe(true);
+    expect(first.sections.some((section) => section.title === "Forbidden Patterns")).toBe(false);
+  });
+
+  it("detects required conflicts", () => {
+    const profile = { id: "profile-1", version: 1, name: "Profile", description: null, language: "ru-RU" };
+    const modifiers = [
+      { id: "m1", profileId: "profile-1", category: "STYLE", instruction: "Пиши коротко.", strength: "REQUIRED", priority: 10, enabled: true, scope: "PROJECT", source: "USER_CREATED", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+      { id: "m2", profileId: "profile-1", category: "STYLE", instruction: "Пиши длинно.", strength: "REQUIRED", priority: 20, enabled: true, scope: "PROJECT", source: "USER_CREATED", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+    ] as PromptModifier[];
+    const compiled = compileWriterPrompt({ profile, modifiers });
+    expect(compiled.rejectedConflicts.length).toBeGreaterThan(0);
+  });
+
+  it("excludes disabled modifiers", () => {
+    const profile = { id: "profile-1", version: 1, name: "Profile", description: null, language: "ru-RU" };
+    const modifiers = [
+      { id: "m1", profileId: "profile-1", category: "TONE", instruction: "Не пиши строго.", strength: "REQUIRED", priority: 10, enabled: false, scope: "PROJECT", source: "USER_CREATED", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+    ] as PromptModifier[];
+    const compiled = compileWriterPrompt({ profile, modifiers });
+    expect(compiled.modifierIds).toEqual([]);
+  });
+
+  it("has six visible presets", () => {
+    expect(WRITER_PRESETS.map((preset) => preset.key)).toEqual([
+      "conversational", "calm_expert", "practical_helper", "soft", "not_too_strict", "dzen",
+    ]);
+  });
+});

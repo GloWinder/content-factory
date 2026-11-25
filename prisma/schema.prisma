@@ -50,6 +50,7 @@ model Project {
   statusHistory                    StatusHistory[]
   brandProfile                     BrandProfile?
   brandVersions                    BrandVersion[]
+  writerProfiles                   WriterProfile[]
   channels                         Channel[]
   wordstatRuns                     WordstatRun[]
   comprehensiveResearches          ComprehensiveResearch[]
@@ -660,6 +661,7 @@ model ExpertAnswer {
 model Article {
   id              String    @id @default(cuid())
   projectId       String
+  writerProfileId String?
   topicId         String?
   briefId         String?
   channelId       String?
@@ -686,6 +688,7 @@ model Article {
   updatedAt       DateTime  @updatedAt
 
   project             Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  writerProfile       WriterProfile?        @relation(fields: [writerProfileId], references: [id], onDelete: SetNull)
   topic               Topic?                @relation(fields: [topicId], references: [id], onDelete: SetNull)
   brief               Brief?                @relation(fields: [briefId], references: [id], onDelete: SetNull)
   channel             Channel?              @relation(fields: [channelId], references: [id], onDelete: SetNull)
@@ -2656,3 +2659,43 @@ model ComprehensiveLog {
 
   @@index([researchId, createdAt])
 }
+
+model WriterProfile {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  description String?
+  language    String   @default("ru-RU")
+  active      Boolean  @default(true)
+  isDefault   Boolean  @default(false)
+  version     Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  modifiers PromptModifier[]
+  articles  Article[]
+
+  @@unique([projectId, name])
+  @@index([projectId, active])
+}
+
+model PromptModifier {
+  id             String   @id @default(cuid())
+  profileId      String
+  category       String
+  instruction    String
+  strength       String   @default("PREFERRED")
+  priority       Int      @default(100)
+  enabled        Boolean  @default(true)
+  scope          String   @default("PROJECT")
+  source         String   @default("USER_CREATED")
+  provenanceJson String   @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  profile WriterProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, enabled, priority])
+}
+
