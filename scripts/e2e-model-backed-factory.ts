@@ -406,6 +406,24 @@ async function main() {
     console.log(REAL
       ? "MODEL BACKED FACTORY REAL E2E OK (реальный провайдер; атрибуция в REAL_SMOKE_ATTRIBUTION)."
       : "MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
+  } catch (error) {
+    if (RETAIN && testRunId) {
+      const traces = await prisma.modelCallTrace.count({ where: { testRunId } });
+      await prisma.testRun.update({
+        where: { id: testRunId },
+        data: {
+          status: "PARTIAL_REVIEW_REQUIRED",
+          retainedForManualReview: true,
+          retainedAt: new Date(),
+          reviewStatus: "PARTIAL_REVIEW_REQUIRED",
+          cleanupEligibleAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          finishedAt: new Date(),
+        },
+      }).catch(() => null);
+      console.log(`PARTIAL_RETAINED_RUN ${testRunId}: traces=${traces}. cleanup НЕ выполнялся; автоматический retry запрещён.`);
+      console.log(`MANUAL_REVIEW_URL http://127.0.0.1:3188/model-review/${testRunId}`);
+    }
+    throw error;
   } finally {
     await prisma.$disconnect();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
