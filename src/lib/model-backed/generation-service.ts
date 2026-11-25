@@ -4,17 +4,31 @@ import { resolveEffectiveRouting } from "@/lib/model-routing-service";
 import { recordModelCallTrace } from "@/lib/token-efficiency-service";
 import { callStructuredModel, type CostStatus, type ModelUsage } from "@/lib/model-backed/model-client";
 import {
+  assessModelBackedReadiness,
+  commitReservation,
+  releaseReservation,
+  reserveModelGeneration,
+} from "@/lib/model-backed/budget-guard";
+import {
+  isModelBackedOptInEnabled,
+  normalizeGenerationMode,
+  type GenerationMode,
+} from "@/lib/model-backed/generation-config";
+
+export { isModelBackedOptInEnabled, normalizeGenerationMode, type GenerationMode };
+import {
   PROMPT_REGISTRY,
   parsePromptResponse,
   promptHash,
   type ModelBackedTaskType,
 } from "@/lib/model-backed/prompt-registry";
 
-export type GenerationMode = "FIXTURE" | "MODEL_BACKED";
-
 export type ModelGenerationStatus =
   | "OK"
   | "MODEL_BACKED_DISABLED"
+  | "BLOCKED_BY_BUDGET"
+  | "BLOCKED_BY_BUDGET_CONFIGURATION"
+  | "DUPLICATE_OPERATION"
   | "BLOCKED_BY_MISSING_CREDENTIALS"
   | "NO_MODEL_CONFIGURED"
   | "MODEL_MISMATCH"
@@ -40,21 +54,21 @@ export type ModelGenerationMeta = {
   finishReason: string | null;
   traceId: string | null;
   error: string | null;
+  budget: {
+    operationId: string;
+    status: string;
+    estimatedInputTokens: number;
+    requestedOutputTokens: number;
+    blockers: string[];
+  } | null;
 };
-
-export function normalizeGenerationMode(value: string | null | undefined): GenerationMode {
-  return value === "MODEL_BACKED" ? "MODEL_BACKED" : "FIXTURE";
-}
-
-export function isModelBackedOptInEnabled(env: NodeJS.ProcessEnv = process.env) {
-  return env.CONTENT_FACTORY_MODEL_BACKED_ENABLED === "true";
-}
 
 function blockedMeta(input: {
   taskType: ModelBackedTaskType;
   environment: string;
   status: ModelGenerationStatus;
   error: string;
+  budget?: ModelGenerationMeta["budget"];
 }): ModelGenerationMeta {
   const prompt = PROMPT_REGISTRY[input.taskType];
   return {
@@ -85,6 +99,7 @@ function blockedMeta(input: {
     finishReason: null,
     traceId: null,
     error: input.error,
+    budget: input.budget ?? null,
   };
 }
 
@@ -113,6 +128,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
   factoryRunId?: string | null;
   factoryVariantId?: string | null;
   testRunId?: string | null;
+  operationId: string;
 }): Promise<ModelBackedResult> {
   if (!isModelBackedOptInEnabled()) {
     return {
@@ -160,9 +176,52 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
   }
 
   const prompt = PROMPT_REGISTRY[input.taskType];
+  const userPrompt = prompt.buildUser(input.variables);
+  const reservation = await reserveModelGeneration({
+    projectId: input.projectId,
+    environment: input.environment,
+    role: routing.role ?? "WRITER_MODEL",
+    taskType: input.taskType,
+    modelConfigurationId: modelId,
+    system: prompt.system,
+    user: userPrompt,
+    roleLimits: {
+      maxOutputTokens: routing.limits.maxOutputTokens,
+      monthlyCallLimit: routing.limits.monthlyCallLimit,
+      monthlyTokenLimit: routing.limits.monthlyTokenLimit,
+      timeoutSeconds: routing.limits.timeoutSeconds,
+      maxRetries: routing.limits.maxRetries,
+      concurrency: routing.limits.concurrency,
+    },
+    operationId: input.operationId,
+    testRunId: input.testRunId,
+  });
+  const budgetMeta: ModelGenerationMeta["budget"] = {
+    operationId: input.operationId,
+    status: reservation.assessment.status,
+    estimatedInputTokens: reservation.assessment.estimatedInputTokens,
+    requestedOutputTokens: reservation.assessment.requestedOutputTokens,
+    blockers: reservation.assessment.blockers,
+  };
+  if (!reservation.ok) {
+    const status: ModelGenerationStatus = reservation.status === "BLOCKED_BY_BUDGET_CONFIGURATION"
+      ? "BLOCKED_BY_BUDGET_CONFIGURATION"
+      : reservation.status === "DUPLICATE_OPERATION" ? "DUPLICATE_OPERATION" : "BLOCKED_BY_BUDGET";
+    return {
+      ok: false,
+      meta: blockedMeta({
+        taskType: input.taskType,
+        environment: input.environment,
+        status,
+        error: reservation.assessment.blockers.join(" ") || "Бюджет заблокировал вызов.",
+        budget: budgetMeta,
+      }),
+    };
+  }
+
   const call = await callStructuredModel(model, {
     system: prompt.system,
-    user: prompt.buildUser(input.variables),
+    user: userPrompt,
     sessionId: input.factoryRunId ? `factory-${input.factoryRunId}` : undefined,
   });
   const status: ModelGenerationStatus = !call.ok
@@ -170,6 +229,14 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     : call.mismatch
       ? "MODEL_MISMATCH"
       : "INVALID_RESPONSE";
+  if (call.ok) {
+    await commitReservation({
+      operationId: input.operationId,
+      usage: { inputTokens: call.usage.inputTokens, outputTokens: call.usage.outputTokens, costStatus: call.costStatus },
+    });
+  } else {
+    await releaseReservation({ operationId: input.operationId, reason: call.error ?? "Provider call failed." });
+  }
   let data: unknown = null;
   if (call.ok && !call.mismatch && call.content) {
     try {
@@ -233,8 +300,56 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     error: call.error ?? (call.mismatch
       ? "MODEL_MISMATCH: фактическая модель отличается от запрошенной."
       : data === null ? "Ответ модели не прошёл валидацию Prompt Registry." : null),
+    budget: budgetMeta,
   };
   return data !== null ? { ok: true, data, meta } : { ok: false, meta };
+}
+
+export async function readModelBackedReadiness(input: {
+  projectId: string;
+  environment: string;
+  taskType: ModelBackedTaskType;
+  variables: Record<string, string>;
+}) {
+  const routing = await resolveEffectiveRouting({
+    projectId: input.projectId,
+    environment: input.environment,
+    agentId: null,
+    taskType: input.taskType,
+    mode: "QUALITY",
+  });
+  const prompt = PROMPT_REGISTRY[input.taskType];
+  const assessment = await assessModelBackedReadiness({
+    projectId: input.projectId,
+    environment: input.environment,
+    role: routing.role ?? "WRITER_MODEL",
+    taskType: input.taskType,
+    modelConfigurationId: routing.effectiveModelConfigurationId,
+    system: prompt.system,
+    user: prompt.buildUser(input.variables),
+    roleLimits: {
+      maxOutputTokens: routing.limits.maxOutputTokens,
+      monthlyCallLimit: routing.limits.monthlyCallLimit,
+      monthlyTokenLimit: routing.limits.monthlyTokenLimit,
+      timeoutSeconds: routing.limits.timeoutSeconds,
+      maxRetries: routing.limits.maxRetries,
+      concurrency: routing.limits.concurrency,
+    },
+  });
+  return {
+    ...assessment,
+    writerModelId: routing.effectiveModelConfigurationId,
+    writerModelName: routing.effectiveModelName,
+    writerProviderModelId: routing.effectiveProviderModelId,
+    reviewerModelName: routing.reviewerModelName,
+    reviewerRequired: routing.reviewerRequired,
+    routingSource: routing.source,
+    waitingFor: routing.waitingFor,
+    role: routing.role,
+    timeoutSeconds: routing.limits.timeoutSeconds,
+    maxRetries: routing.limits.maxRetries,
+    concurrency: routing.limits.concurrency,
+  };
 }
 
 export function emptyUsage() {

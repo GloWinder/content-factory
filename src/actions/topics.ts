@@ -728,6 +728,7 @@ export async function createArticleFromTopicAction(
         factoryRunId: factoryVariant.factoryRunId,
         factoryVariantId: factoryVariant.id,
         testRunId: project.activeTestRunId,
+        operationId: `${factoryVariant.id}:article`,
       });
       if (!generated.ok) {
         return actionFail(`MODEL_BACKED статья не создана: ${generated.meta.error ?? generated.meta.status}`);

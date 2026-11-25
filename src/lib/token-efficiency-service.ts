@@ -1201,9 +1201,18 @@ export async function evaluateTokenBudgets(input: {
   taskType?: string | null;
   modelConfigurationId?: string | null;
   estimatedTokens?: number;
+  /** Уже зарезервированные, но ещё не завершённые вызовы MODEL_BACKED. */
+  pendingCalls?: number;
+  pendingInputTokens?: number;
+  pendingOutputTokens?: number;
+  /** Пустой период счётчика — это 0 вызовов/токенов, но не UNKNOWN provider usage. */
+  zeroWhenNoTraces?: boolean;
+  /** Позволяет оценивать бюджет внутри транзакции резервации. */
+  client?: Prisma.TransactionClient;
 }) {
   const environment = normalizeModelEnvironment(input.environment);
-  const budgets = await prisma.tokenBudget.findMany({
+  const db = input.client ?? prisma;
+  const budgets = await db.tokenBudget.findMany({
     where: { projectId: input.projectId, environment, enabled: true },
   });
   const results = [];
@@ -1217,7 +1226,7 @@ export async function evaluateTokenBudgets(input: {
       // project/global budgets apply to all scopes in this project
     }
     const start = periodStart(budget.periodType as "DAY" | "WEEK" | "MONTH");
-    const traces = await prisma.modelCallTrace.findMany({
+    const traces = await db.modelCallTrace.findMany({
       where: {
         projectId: input.projectId,
         environment,
@@ -1234,12 +1243,24 @@ export async function evaluateTokenBudgets(input: {
         providerReportedCost: true,
       },
     });
-    const used = budgetUsageValue(traces as ModelCallTrace[], budget.limitType);
+    const rawUsed = budgetUsageValue(traces as ModelCallTrace[], budget.limitType);
+    const counterType = ["CALL_COUNT", "INPUT_TOKENS", "OUTPUT_TOKENS", "TOTAL_TOKENS"].includes(budget.limitType);
+    const used = rawUsed === null && input.zeroWhenNoTraces && traces.length === 0 && counterType
+      ? 0
+      : rawUsed;
     if (used === null) {
       results.push({ budgetId: budget.id, status: "UNKNOWN", used: null, limit: budget.limitValue, action: budget.action });
       continue;
     }
-    const projected = used + (budget.limitType === "TOTAL_TOKENS" || budget.limitType === "INPUT_TOKENS" ? input.estimatedTokens ?? 0 : 0);
+    const pending =
+      budget.limitType === "CALL_COUNT"
+        ? input.pendingCalls ?? 0
+        : budget.limitType === "INPUT_TOKENS" || budget.limitType === "TOTAL_TOKENS"
+          ? input.pendingInputTokens ?? 0
+          : budget.limitType === "OUTPUT_TOKENS"
+            ? input.pendingOutputTokens ?? 0
+            : 0;
+    const projected = used + pending + (budget.limitType === "TOTAL_TOKENS" || budget.limitType === "INPUT_TOKENS" ? input.estimatedTokens ?? 0 : 0);
     const ratio = budget.limitValue > 0 ? projected / budget.limitValue : 1;
     const status =
       ratio >= 1
@@ -1260,6 +1281,7 @@ export async function evaluateTokenBudgets(input: {
       periodType: budget.periodType,
       limitType: budget.limitType,
       used,
+      pending,
       projected,
       limit: budget.limitValue,
       ratio: Number(ratio.toFixed(4)),

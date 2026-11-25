@@ -1325,6 +1325,32 @@ model FactoryVariant {
   @@index([sourceTopicId])
 }
 
+// --- MODEL_BACKED generation reservations ---
+
+model ModelGenerationReservation {
+  id                    String    @id @default(cuid())
+  projectId             String
+  operationId           String    @unique
+  environment           String
+  role                  String
+  taskType              String
+  modelConfigurationId  String?
+  estimatedInputTokens  Int
+  requestedOutputTokens Int
+  actualInputTokens     Int?
+  actualOutputTokens    Int?
+  costStatus            String    @default("UNKNOWN")
+  status                String    @default("ACTIVE")
+  decision              String    @default("ALLOW")
+  blockersJson          String    @default("[]")
+  testRunId             String?
+  createdAt             DateTime  @default(now())
+  resolvedAt            DateTime?
+
+  @@index([projectId, environment, status, createdAt])
+  @@index([testRunId])
+}
+
 // --- Content Critic Ground Truth Benchmark ---
 
 model ModelConfiguration {

@@ -114,6 +114,29 @@ export type WorkspaceData = {
     createdAt: Date;
   }>;
   demo: boolean;
+  modelBacked: {
+    decision: string;
+    blockers: string[];
+    notes: string[];
+    writerModelName: string | null;
+    writerProviderModelId: string | null;
+    reviewerModelName: string | null;
+    reviewerRequired: boolean;
+    routingSource: string | null;
+    waitingFor: string | null;
+    estimatedInputTokens: number;
+    maxOutputTokens: number | null;
+    requestedOutputTokens: number;
+    maxProviderCalls: number;
+    maxRetries: number;
+    concurrency: number;
+    timeoutSeconds: number;
+    budgetConfigured: boolean;
+    budgetStatus: string;
+    remainingAllowance: Array<{ limitType: string | null; limit: number; projected: number | null; status: string }>;
+    pricingStatus: string;
+    credentialConfigured: boolean;
+  };
 };
 
 const MODE_LABELS: Record<Mode, string> = { SIMPLE: "Простой", MANAGED: "Управляемый", EXPERT: "Экспертный" };
@@ -289,11 +312,19 @@ function WorkflowProgress({ stages }: { stages: Array<{ key: string; label: stri
 }
 
 function FactoryStart({ data }: { data: WorkspaceData }) {
+  const [requestedGenerationMode, setRequestedGenerationMode] = useState("FIXTURE");
+  const modelBlocked = data.modelBacked.decision !== "ALLOW";
   return <div className="mt-7 space-y-6">
     <section className="panel p-5 sm:p-7" aria-labelledby="factory-start-title">
       <h1 id="factory-start-title" className="text-2xl font-semibold text-paper">Найдём темы для вашего проекта</h1>
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-fog">Проверим уже собранные данные проекта и Wordstat. Если подтверждений нет, покажем идеи и неизвестное отдельно — без выдуманного спроса. Поисковая выдача и страницы конкурентов автоматически в этом шаге не загружаются.</p>
-      <ActionForm action={startSmartFactoryAction} submitLabel="Найти востребованные темы" className="mt-5 grid gap-4 md:grid-cols-2" resetOnSuccess>
+      <ActionForm
+        action={startSmartFactoryAction}
+        submitLabel="Найти востребованные темы"
+        className="mt-5 grid gap-4 md:grid-cols-2"
+        resetOnSuccess
+        disabled={requestedGenerationMode === "MODEL_BACKED" && data.modelBacked.decision !== "ALLOW"}
+      >
         <input type="hidden" name="projectId" value={data.projectId} />
         <label className="text-sm text-fog">Площадка
           <select className="field mt-1 min-h-11 w-full" name="channel" defaultValue="DZEN">
@@ -302,7 +333,12 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
           </select>
         </label>
         <label className="text-sm text-fog">Режим генерации
-          <select className="field mt-1 min-h-11 w-full" name="generationMode" defaultValue="FIXTURE">
+          <select
+            className="field mt-1 min-h-11 w-full"
+            name="generationMode"
+            value={requestedGenerationMode}
+            onChange={(event) => setRequestedGenerationMode(event.target.value)}
+          >
             <option value="FIXTURE">FIXTURE · без вызовов моделей</option>
             <option value="MODEL_BACKED">MODEL_BACKED · opt-in, требует настроенную модель</option>
           </select>
@@ -342,6 +378,15 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
           <input className="field mt-1 min-h-11 w-full" name="targetAction" placeholder="Например: попробовать один шаг из инструкции" maxLength={500} />
         </label>
       </ActionForm>
+      {requestedGenerationMode === "MODEL_BACKED" && <section className="panel mt-4 p-4" aria-label="Ограничения MODEL_BACKED">
+        <h2 className="text-sm font-semibold text-paper">Модель и ограничения запуска</h2>
+        <p className="mt-2 text-xs text-fog">Writer: {data.modelBacked.writerModelName ?? "не настроена"} · модель провайдера: {data.modelBacked.writerProviderModelId ?? "UNKNOWN"} · Reviewer: {data.modelBacked.reviewerModelName ?? (data.modelBacked.reviewerRequired ? "требуется" : "не требуется")} · actual model пока неизвестна.</p>
+        <p className="mt-1 text-xs text-fog">Максимум provider calls: {data.modelBacked.maxProviderCalls} · input estimate: {data.modelBacked.estimatedInputTokens} · output cap: {data.modelBacked.maxOutputTokens ?? data.modelBacked.requestedOutputTokens} · retries: {data.modelBacked.maxRetries} · concurrency: {data.modelBacked.concurrency} · timeout: {data.modelBacked.timeoutSeconds}s · publication: disabled.</p>
+        <p className="mt-1 text-xs text-fog">Бюджет: {data.modelBacked.budgetConfigured ? `configured (${data.modelBacked.budgetStatus})` : "missing"} · pricing: {data.modelBacked.pricingStatus} · monetary cost: UNKNOWN.</p>
+        {data.modelBacked.remainingAllowance.map((item) => <p key={String(item.limitType)} className="mt-1 font-mono text-[10px] text-fog/70">{item.limitType}: {String(item.projected ?? "UNKNOWN")} / {item.limit} · {item.status}</p>)}
+        {data.modelBacked.blockers.length > 0 && <ul className="mt-2 space-y-1 text-[11px] text-amber">{data.modelBacked.blockers.map((item) => <li key={item}>• {item}</li>)}</ul>}
+        {data.modelBacked.notes.map((item) => <p key={item} className="mt-1 text-[11px] text-fog">ℹ {item}</p>)}
+      </section>}
     </section>
     {data.factoryRuns.map((run) => {
       const selected = run.selectedOpportunity;
@@ -409,7 +454,7 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
         {selected && <div className="panel p-5" aria-label="Честные заголовки">
           <h2 className="text-xl font-semibold text-paper">Яркие честные заголовки</h2>
           <p className="mt-1 text-sm text-fog">Яркость не равна обману. После черновика обещание проверяется повторно.</p>
-          {run.titles.length === 0 ? <ActionButton action={createFactoryTitlesAction} fields={{ runId: run.id }} label="Подготовить заголовки" variant="primary" className="mt-4" /> : <div className="mt-4 grid gap-3 md:grid-cols-2">{run.titles.map((title) => <article key={title.id} className={`rounded-xl border p-4 ${run.selectedTitle?.id === title.id ? "border-lime/45 bg-lime/5" : "border-line"}`}>
+          {run.titles.length === 0 ? <ActionButton action={createFactoryTitlesAction} fields={{ runId: run.id }} label="Подготовить заголовки" variant="primary" className="mt-4" disabled={run.generationMode === "MODEL_BACKED" && modelBlocked} /> : <div className="mt-4 grid gap-3 md:grid-cols-2">{run.titles.map((title) => <article key={title.id} className={`rounded-xl border p-4 ${run.selectedTitle?.id === title.id ? "border-lime/45 bg-lime/5" : "border-line"}`}>
             <h3 className="font-semibold text-paper">{title.text}</h3>
             <p className="mt-2 text-xs text-cyan">Тип: {title.titleType} · Appeal: {title.appeal} · Honesty: {title.honesty} · Clickbait: {title.clickbaitRisk} · Обещание: {title.unsupportedPromiseRisk}</p>
             <p className="mt-2 text-sm text-fog">{title.explanation}</p>
@@ -422,7 +467,7 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
         {run.titles.length > 0 && <div className="panel p-5" aria-label="Концепции статьи">
           <h2 className="text-xl font-semibold text-paper">Концепции статьи</h2>
           <p className="mt-1 text-sm text-fog">Выберите от одной до трёх содержательно разных концепций. Цель Дзена — около 3700 знаков как редакционная норма, не лимит площадки.</p>
-          {run.concepts.length === 0 ? <ActionButton action={createFactoryConceptsAction} fields={{ runId: run.id, topicId: selected?.topicId ?? "" }} label="Подготовить 4 разные концепции" variant="primary" className="mt-4" /> : <div className="mt-4 grid gap-4 lg:grid-cols-2">{run.concepts.map((concept) => <article key={concept.id} className={`rounded-xl border p-4 ${run.selectedConceptIds.includes(concept.id) ? "border-lime/45 bg-lime/5" : "border-line"}`}>
+          {run.concepts.length === 0 ? <ActionButton action={createFactoryConceptsAction} fields={{ runId: run.id, topicId: selected?.topicId ?? "" }} label="Подготовить 4 разные концепции" variant="primary" className="mt-4" disabled={run.generationMode === "MODEL_BACKED" && modelBlocked} /> : <div className="mt-4 grid gap-4 lg:grid-cols-2">{run.concepts.map((concept) => <article key={concept.id} className={`rounded-xl border p-4 ${run.selectedConceptIds.includes(concept.id) ? "border-lime/45 bg-lime/5" : "border-line"}`}>
             <div className="flex items-start justify-between gap-3"><h3 className="font-semibold text-paper">{concept.title}</h3><span className="chip">{concept.format}</span></div>
             <p className="mt-2 text-sm text-cyan">Угол: {concept.angle}</p>
             <p className="mt-2 text-sm text-fog">Обещание: {concept.readerPromise} · Открытие: {concept.opening}</p>
@@ -444,7 +489,7 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
                 </ActionForm>
               </div> : null;
             })()}
-            <ActionButton action={createFactoryVariantsAction} fields={{ runId: run.id }} label={`Создать ${run.selectedConceptIds.length} независимых вариантов`} variant="primary" className="mt-3" />
+            <ActionButton action={createFactoryVariantsAction} fields={{ runId: run.id }} label={`Создать ${run.selectedConceptIds.length} независимых вариантов`} variant="primary" className="mt-3" disabled={run.generationMode === "MODEL_BACKED" && modelBlocked} />
           </div>}
         </div>}
 
@@ -470,7 +515,7 @@ function FactoryStart({ data }: { data: WorkspaceData }) {
               {variant.briefId && <ActionButton action={approveBriefAction} fields={{ briefId: variant.briefId }} label="Утвердить ТЗ" variant="primary" className="self-end" />}
               {variant.briefId && <Link className="btn self-end" href={`/briefs/${variant.briefId}`}>Изменить ТЗ</Link>}
             </div>}
-            {variant.briefApprovedAt && !variant.articleId && <ActionButton action={createArticleFromTopicAction} fields={{ topicId: variant.topicId }} label="Создать черновик статьи" variant="primary" className="mt-3" />}
+            {variant.briefApprovedAt && !variant.articleId && <ActionButton action={createArticleFromTopicAction} fields={{ topicId: variant.topicId }} label="Создать черновик статьи" variant="primary" className="mt-3" disabled={run.generationMode === "MODEL_BACKED" && modelBlocked} />}
             {variant.articleId && <div className="mt-3 space-y-2">
               <p className="text-sm text-fog">Черновик создан: {variant.actualCharacters} знаков. Проверка: {variant.review?.blocking === false ? "блокирующих причин нет" : variant.review ? "есть блокирующие причины" : "не выполнялась"} · длина: {variant.review?.length?.status ?? "не оценена"}</p>
               <div className="flex flex-wrap gap-2">

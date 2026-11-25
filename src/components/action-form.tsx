@@ -39,6 +39,7 @@ export function ActionForm({
   variant = "primary",
   footer,
   resetOnSuccess = false,
+  disabled = false,
 }: {
   action: Action;
   children: ReactNode;
@@ -47,6 +48,7 @@ export function ActionForm({
   variant?: "primary" | "default" | "danger";
   footer?: ReactNode;
   resetOnSuccess?: boolean;
+  disabled?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, null);
   const buttonClass =
@@ -60,8 +62,8 @@ export function ActionForm({
     >
       {children}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className={buttonClass} disabled={pending}>
-          {pending ? "Выполняем…" : submitLabel}
+        <button type="submit" className={buttonClass} disabled={pending || disabled}>
+          {pending ? "Выполняем…" : disabled ? "Недоступно" : submitLabel}
         </button>
         {footer}
       </div>
@@ -77,6 +79,7 @@ export function ActionButton({
   variant = "default",
   confirmText,
   className = "",
+  disabled = false,
 }: {
   action: Action;
   fields: Record<string, string>;
@@ -84,6 +87,7 @@ export function ActionButton({
   variant?: "default" | "primary" | "danger" | "ghost";
   confirmText?: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(action, null);
   const cls =
@@ -108,7 +112,7 @@ export function ActionButton({
       {Object.entries(fields).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
-      <button type="submit" className={`${cls} !px-2.5 !py-1.5 !text-[11px]`} disabled={pending}>
+      <button type="submit" className={`${cls} !px-2.5 !py-1.5 !text-[11px]`} disabled={pending || disabled}>
         {pending ? "…" : label}
       </button>
       {state && (

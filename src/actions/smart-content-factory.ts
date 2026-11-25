@@ -247,6 +247,7 @@ export async function createFactoryConceptsAction(_prev: ActionState, formData: 
         },
         factoryRunId: run.id,
         testRunId: run.testRunId,
+        operationId: `${run.id}:concepts`,
       });
       if (!generated.ok) throw new Error(`MODEL_BACKED концепции не созданы: ${generated.meta.error ?? generated.meta.status}`);
       const concepts = toArticleConcepts(generated.data, {
@@ -473,6 +474,7 @@ export async function createFactoryVariantsAction(_prev: ActionState, formData: 
           },
           factoryRunId: run.id,
           testRunId: run.testRunId,
+          operationId: `${run.id}:brief:${concept.id}`,
         });
         if (!generated.ok) return actionFail(`MODEL_BACKED ТЗ варианта «${concept.title}» не создано: ${generated.meta.error ?? generated.meta.status}`);
         snapshot = toFactoryBriefSnapshot(generated.data, snapshot);
@@ -859,6 +861,7 @@ export async function createFactoryTitlesAction(_prev: ActionState, formData: Fo
         variables: { topic: topic.title, audience, pain, need, goal: run.primaryGoal, channel: run.channel },
         factoryRunId: run.id,
         testRunId: run.testRunId,
+        operationId: `${run.id}:titles`,
       });
       if (!generated.ok) return actionFail(`MODEL_BACKED заголовки не созданы: ${generated.meta.error ?? generated.meta.status}`);
       titles = toFactoryTitles(generated.data, { targetAudience: audience });

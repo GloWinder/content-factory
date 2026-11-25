@@ -7,6 +7,7 @@ import { CoreContentWorkspace, type WorkspaceData } from "@/components/core-cont
 import { listProjects } from "@/lib/project";
 import type { TopicOpportunity } from "@/lib/smart-content-factory";
 import type { ArticleConcept } from "@/lib/smart-content-factory";
+import { readModelBackedReadiness } from "@/lib/model-backed/generation-service";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Создать статью" };
@@ -100,6 +101,42 @@ export default async function WorkspacePage() {
     projectId: project.id,
     projects: projects.map((item) => ({ id: item.id, name: item.name })),
     demo: isDemo,
+    modelBacked: await (async () => {
+      const readiness = await readModelBackedReadiness({
+        projectId: project.id,
+        environment: normalizeEnvironment(project.environment),
+        taskType: "FACTORY_ARTICLE",
+        variables: { topic: "smoke-test", audience: "аудитория проекта" },
+      });
+      return {
+        decision: readiness.status,
+        blockers: readiness.blockers,
+        notes: readiness.notes,
+        writerModelName: readiness.writerModelName,
+        writerProviderModelId: readiness.writerProviderModelId,
+        reviewerModelName: readiness.reviewerModelName,
+        reviewerRequired: readiness.reviewerRequired,
+        routingSource: readiness.routingSource,
+        waitingFor: readiness.waitingFor,
+        estimatedInputTokens: readiness.estimatedInputTokens,
+        maxOutputTokens: readiness.requestedOutputTokens,
+        requestedOutputTokens: readiness.requestedOutputTokens,
+        maxProviderCalls: readiness.maxProviderCalls,
+        maxRetries: readiness.maxRetries,
+        concurrency: readiness.concurrency,
+        timeoutSeconds: readiness.timeoutSeconds,
+        budgetConfigured: readiness.evaluation.budgets.some((budget) => budget.action === "BLOCK"),
+        budgetStatus: readiness.evaluation.status,
+        remainingAllowance: readiness.evaluation.budgets.map((budget) => ({
+          limitType: budget.limitType ?? null,
+          limit: budget.limit,
+          projected: budget.projected ?? null,
+          status: budget.status,
+        })),
+        pricingStatus: "UNKNOWN",
+        credentialConfigured: Boolean(readiness.writerProviderModelId),
+      };
+    })(),
     factoryRuns: factoryRuns.map((run) => ({
       id: run.id,
       channel: run.channel,
