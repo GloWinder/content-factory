@@ -69,6 +69,10 @@ export function BudgetEditor({ environment, editBudget }: { environment: string;
       <input type="hidden" name="environment" value={environment} />
       {editBudget && <input type="hidden" name="budgetId" value={editBudget.id} />}
       {editBudget && <input type="hidden" name="expectedVersion" value={editBudget.version} />}
+      {editBudget && <input type="hidden" name="scopeType" value={editBudget.scopeType} />}
+      {editBudget && <input type="hidden" name="scopeValue" value={editBudget.scopeValue ?? ""} />}
+      {editBudget && <input type="hidden" name="periodType" value={editBudget.periodType} />}
+      {editBudget && <input type="hidden" name="limitType" value={editBudget.limitType} />}
       <div className="rounded-lg border border-line-soft bg-ink/30 p-3 text-xs text-fog-2">
         <div className="font-medium text-paper">{isEdit ? "Редактирование бюджета" : "Создание бюджета"}</div>
         <div className="mt-1 font-mono text-[10px] text-cyan">{compositeKey}</div>
