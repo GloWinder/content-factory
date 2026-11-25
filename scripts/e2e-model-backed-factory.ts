@@ -29,6 +29,7 @@ if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
 // Р РµР°Р»СЊРЅС‹Р№ РїСЂРѕРІР°Р№РґРµСЂ РІРєР»СЋС‡Р°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ СЏРІРЅС‹Рј РІС‚РѕСЂС‹Рј С„Р»Р°РіРѕРј. Mock вЂ” СЂРµР¶РёРј РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ.
 const REAL = process.env.CONTENT_FACTORY_MODEL_BACKED_REAL === "1";
 const RETAIN = process.env.CONTENT_FACTORY_MODEL_BACKED_RETAIN === "true";
+const FORCE_INVALID_CONCEPTS = process.env.CONTENT_FACTORY_MODEL_BACKED_FORCE_INVALID_CONCEPTS === "1";
 if (RETAIN && process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
   throw new Error("RETAIN_FOR_REVIEW РјРѕР¶РЅРѕ РІРєР»СЋС‡РёС‚СЊ С‚РѕР»СЊРєРѕ РІ РѕС‚РґРµР»СЊРЅРѕРј model-backed E2E.");
 }
@@ -276,6 +277,34 @@ async function main() {
     step("6a. Titles persisted", (await prisma.titleVariant.count({ where: { testRunId: testRun.id } })) === factoryTitles.length, `titles=${factoryTitles.length}`);
 
     const generatedConcepts = await runModelBackedGeneration({ ...base, taskType: MODEL_BACKED_TASK_TYPES.FACTORY_CONCEPTS, variables: vars, operationId: `${suffix}-concepts` });
+    if (FORCE_INVALID_CONCEPTS) {
+      step("3b-force. Concepts invalid fixture", !generatedConcepts.ok, generatedConcepts.meta.status);
+      const titlesPersisted = await prisma.titleVariant.count({ where: { testRunId: testRun.id } });
+      const conceptsPersisted = await prisma.factoryRun.findUnique({ where: { id: run.id } }).then((item) => (item?.conceptsJson ?? "[]") !== "[]");
+      const briefCalls = await prisma.modelCallTrace.count({ where: { testRunId: testRun.id, taskType: "FACTORY_BRIEF" } });
+      const articleCalls = await prisma.modelCallTrace.count({ where: { testRunId: testRun.id, taskType: "FACTORY_ARTICLE" } });
+      const traces = await prisma.modelCallTrace.count({ where: { testRunId: testRun.id } });
+      const reservations = await prisma.modelGenerationReservation.count({ where: { testRunId: testRun.id } });
+      step("FAIL-FAST: 5 Titles сохранены", titlesPersisted === 5, `titles=${titlesPersisted}`);
+      step("FAIL-FAST: Concepts records отсутствуют", !conceptsPersisted, `conceptsPersisted=${conceptsPersisted}`);
+      step("FAIL-FAST: Brief provider calls = 0", briefCalls === 0, `brief=${briefCalls}`);
+      step("FAIL-FAST: Article provider calls = 0", articleCalls === 0, `article=${articleCalls}`);
+      step("FAIL-FAST: traces только Titles + Concepts", traces === 2, `traces=${traces}`);
+      step("FAIL-FAST: downstream reservations = 0", reservations <= 2, `reservations=${reservations}`);
+      if (RETAIN) {
+        await prisma.testRun.update({
+          where: { id: testRun.id },
+          data: { status: "PARTIAL_REVIEW_REQUIRED", retainedForManualReview: true, retainedAt: new Date(), reviewStatus: "PARTIAL_REVIEW_REQUIRED", cleanupEligibleAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), finishedAt: new Date() },
+        });
+        console.log(`PARTIAL_RETAINED_RUN ${testRun.id}: traces=${traces}. cleanup НЕ выполнялся.`);
+        console.log(`MANUAL_REVIEW_URL http://127.0.0.1:3188/model-review/${testRun.id}`);
+      } else {
+        await prisma.modelGenerationReservation.deleteMany({ where: { testRunId: testRun.id } });
+        await cleanupTestRunData(projectId!, testRunId!);
+      }
+      console.log("MOCK PARTIAL REGRESSION OK (Titles retained, Concepts invalid, downstream blocked).");
+      process.exit(0);
+    }
     step("3b. Concepts", generatedConcepts.ok && generatedConcepts.meta.status === "OK", generatedConcepts.meta.status);
     if (!generatedConcepts.ok) throw new Error(generatedConcepts.meta.error ?? generatedConcepts.meta.status);
     step("4b. Concepts requested/actual/cost", Boolean(generatedConcepts.meta.requestedModel) && Boolean(generatedConcepts.meta.actualModel) && generatedConcepts.meta.costStatus !== "UNKNOWN", `${generatedConcepts.meta.requestedModel}→${generatedConcepts.meta.actualModel}, ${generatedConcepts.meta.costStatus}`);
