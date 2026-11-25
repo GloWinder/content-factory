@@ -18,6 +18,7 @@ import {
 export { isModelBackedOptInEnabled, normalizeGenerationMode, type GenerationMode };
 import {
   PROMPT_REGISTRY,
+  diagnosePromptResponse,
   parsePromptResponse,
   promptHash,
   type ModelBackedTaskType,
@@ -33,6 +34,10 @@ export type ModelGenerationStatus =
   | "NO_MODEL_CONFIGURED"
   | "MODEL_MISMATCH"
   | "INVALID_RESPONSE"
+  | "MALFORMED_JSON"
+  | "EMPTY_CONTENT"
+  | "SCHEMA_MISMATCH"
+  | "TRUNCATED_RESPONSE"
   | "CALL_FAILED";
 
 export type ModelGenerationMeta = {
@@ -54,6 +59,7 @@ export type ModelGenerationMeta = {
   finishReason: string | null;
   traceId: string | null;
   error: string | null;
+  validation: import("@/lib/model-backed/prompt-registry").PromptValidationDiagnostic | null;
   budget: {
     operationId: string;
     status: string;
@@ -99,6 +105,7 @@ function blockedMeta(input: {
     finishReason: null,
     traceId: null,
     error: input.error,
+    validation: null,
     budget: input.budget ?? null,
   };
 }
@@ -225,11 +232,21 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     sessionId: input.factoryRunId ? `factory-${input.factoryRunId}` : undefined,
     maxTokens: reservation.assessment.requestedOutputTokens,
   });
+  let data: unknown = null;
+  const diagnostics = call.ok && !call.mismatch && call.content
+    ? diagnosePromptResponse(input.taskType, call.content, call.finishReason)
+    : null;
   const status: ModelGenerationStatus = !call.ok
     ? "CALL_FAILED"
     : call.mismatch
       ? "MODEL_MISMATCH"
-      : "INVALID_RESPONSE";
+      : diagnostics?.errorType === "malformed_json"
+        ? "MALFORMED_JSON"
+        : diagnostics?.errorType === "empty_content"
+          ? "EMPTY_CONTENT"
+          : diagnostics?.errorType === "schema_mismatch"
+            ? diagnostics.truncation ? "TRUNCATED_RESPONSE" : "SCHEMA_MISMATCH"
+            : "INVALID_RESPONSE";
   if (call.ok) {
     await commitReservation({
       operationId: input.operationId,
@@ -238,14 +255,12 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
   } else {
     await releaseReservation({ operationId: input.operationId, reason: call.error ?? "Provider call failed." });
   }
-  let data: unknown = null;
-  let parseError: string | null = null;
-  if (call.ok && !call.mismatch && call.content) {
+  if (diagnostics?.errorType === "ok" && call.content) {
     try {
       data = parsePromptResponse(input.taskType, call.content);
     } catch (error) {
-      data = null;
-      parseError = error instanceof Error ? error.message.slice(0, 600) : "Неизвестная ошибка валидации.";
+      diagnostics.errorType = "schema_mismatch";
+      diagnostics.errorSummary = error instanceof Error ? error.message.slice(0, 600) : "Неизвестная ошибка валидации.";
     }
   }
 
@@ -279,6 +294,7 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
       factoryVariantId: input.factoryVariantId ?? null,
       mismatch: call.mismatch,
       costStatus: call.costStatus,
+      validation: diagnostics,
     },
   });
 
@@ -302,7 +318,8 @@ export async function runModelBackedGeneration<T extends ModelBackedTaskType>(in
     traceId: trace?.id ?? null,
     error: call.error ?? (call.mismatch
       ? "MODEL_MISMATCH: фактическая модель отличается от запрошенной."
-      : data === null ? parseError ?? "Ответ модели не прошёл валидацию Prompt Registry." : null),
+      : data === null ? diagnostics?.errorSummary ?? "Ответ модели не прошёл валидацию Prompt Registry." : null),
+    validation: diagnostics,
     budget: budgetMeta,
   };
   return data !== null ? { ok: true, data, meta } : { ok: false, meta };

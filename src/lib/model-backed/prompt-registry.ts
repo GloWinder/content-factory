@@ -124,6 +124,106 @@ export function promptHash(taskType: ModelBackedTaskType) {
   return createHash("sha256").update(`${entry.id}@${entry.version}\n${entry.system}`).digest("hex");
 }
 
+export type PromptValidationDiagnostic = {
+  errorType: "ok" | "malformed_json" | "schema_mismatch" | "empty_content";
+  rootType: string;
+  topLevelKeys: string[];
+  arrayLengths: Record<string, number>;
+  failingPaths: Array<{ path: string; code: string; expected?: string; received?: string; message: string }>;
+  contentLength: number;
+  finishReason: string | null;
+  truncation: boolean;
+  errorSummary: string | null;
+};
+
+function collectArrayLengths(value: unknown, path = "", depth = 0, result: Record<string, number> = {}) {
+  if (depth > 2) return result;
+  if (Array.isArray(value)) {
+    result[path || "root"] = value.length;
+    value.forEach((item, index) => collectArrayLengths(item, `${path}[${index}]`, depth + 1, result));
+  } else if (value && typeof value === "object") {
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      collectArrayLengths(nested, path ? `${path}.${key}` : key, depth, result);
+    }
+  }
+  return result;
+}
+
+export function diagnosePromptResponse<T extends ModelBackedTaskType>(
+  taskType: T,
+  content: string | null,
+  finishReason: string | null = null,
+): PromptValidationDiagnostic {
+  const contentLength = content?.length ?? 0;
+  if (!content || !content.trim()) {
+    return {
+      errorType: "empty_content",
+      rootType: "null",
+      topLevelKeys: [],
+      arrayLengths: {},
+      failingPaths: [],
+      contentLength,
+      finishReason,
+      truncation: false,
+      errorSummary: "Model API вернул пустой content.",
+    };
+  }
+  let parsed: unknown;
+  try {
+    const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    parsed = JSON.parse(clean) as unknown;
+  } catch (error) {
+    return {
+      errorType: "malformed_json",
+      rootType: "string",
+      topLevelKeys: [],
+      arrayLengths: {},
+      failingPaths: [{ path: "root", code: "invalid_json", message: error instanceof Error ? error.message.slice(0, 300) : "JSON parse error" }],
+      contentLength,
+      finishReason,
+      truncation: finishReason !== null && finishReason !== "stop",
+      errorSummary: "Model API вернул синтаксически повреждённый JSON.",
+    };
+  }
+  const topLevelKeys = Array.isArray(parsed) ? [`length:${parsed.length}`] : parsed && typeof parsed === "object" ? Object.keys(parsed as object) : [];
+  const arrayLengths = collectArrayLengths(parsed);
+  try {
+    PROMPT_REGISTRY[taskType].schema.parse(parsed);
+    return {
+      errorType: "ok",
+      rootType: Array.isArray(parsed) ? "array" : typeof parsed,
+      topLevelKeys,
+      arrayLengths,
+      failingPaths: [],
+      contentLength,
+      finishReason,
+      truncation: finishReason !== null && finishReason !== "stop",
+      errorSummary: null,
+    };
+  } catch (error) {
+    const issues = error instanceof z.ZodError ? error.issues : [];
+    return {
+      errorType: "schema_mismatch",
+      rootType: Array.isArray(parsed) ? "array" : typeof parsed,
+      topLevelKeys,
+      arrayLengths,
+      failingPaths: issues.map((issue) => ({
+        path: issue.path.join(".") || "root",
+        code: issue.code,
+        expected: "expected" in issue ? String(issue.expected) : undefined,
+        received: "received" in issue ? String(issue.received) : undefined,
+        message: issue.message,
+      })),
+      contentLength,
+      finishReason,
+      truncation: finishReason !== null && finishReason !== "stop",
+      errorSummary: issues.length
+        ? `Schema mismatch: ${issues.map((issue) => `${issue.path.join(".") || "root"} (${issue.code})`).join("; ")}`
+        : "Ответ модели не прошёл валидацию Prompt Registry.",
+    };
+  }
+}
+
 export function parsePromptResponse<T extends ModelBackedTaskType>(
   taskType: T,
   content: string,
