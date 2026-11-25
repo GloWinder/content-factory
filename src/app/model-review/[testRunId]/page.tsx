@@ -35,6 +35,9 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
   const brief = briefs[0];
   const variant = variants[0];
   const version = versions[0];
+  const previousVersion = versions.find((item) => item.version === 1) ?? versions[versions.length - 1];
+  const oldLines = (previousVersion?.markdown ?? "").split(/\r?\n/);
+  const newLines = (article?.markdown ?? "").split(/\r?\n/);
   const attribution = json<Record<string, unknown>>(variant?.modelGenerationJson, {});
   const selectedConcept = concepts[0] ?? null;
   const conceptBriefWarnings = selectedConcept
@@ -160,6 +163,40 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
             </div>
           </>
         ) : <p className="mt-2 text-sm text-fog">Article не сохранена.</p>}
+      </section>
+
+      <section aria-labelledby="versions-heading" className="panel p-5">
+        <h2 id="versions-heading" className="text-lg font-semibold text-paper">Версии статьи ({versions.length})</h2>
+        <ul className="mt-3 space-y-2 text-xs text-fog-2">
+          {versions.map((item) => (
+            <li key={item.id} className="rounded-lg border border-line p-2">
+              <span className="font-medium text-paper">v{item.version}</span> · {item.status} · {item.markdown.length} символов · {item.createdAt.toISOString()}
+              {item.changeNote ? <div className="mt-1 whitespace-pre-wrap text-fog">{item.changeNote}</div> : null}
+            </li>
+          ))}
+        </ul>
+        {versions.length >= 2 && (
+          <details className="mt-3">
+            <summary className="min-h-10 cursor-pointer py-2 text-sm text-cyan">Краткий diff v1 → v2</summary>
+            <p className="mt-2 text-xs text-fog">
+              Удалено строк: {oldLines.filter((line) => !newLines.includes(line)).length} · Добавлено строк: {newLines.filter((line) => !oldLines.includes(line)).length}
+            </p>
+            <div className="mt-2 grid gap-3 md:grid-cols-2">
+              <div>
+                <h4 className="text-xs font-medium text-fog/60">Удалено</h4>
+                <ul className="mt-1 space-y-1 text-xs text-rose">
+                  {oldLines.filter((line) => !newLines.includes(line)).slice(0, 12).map((line, index) => <li key={`removed-${index}`}>- {line || "∅"}</li>)}
+                </ul>
+              </div>
+              <div>
+                <h4 className="text-xs font-medium text-fog/60">Добавлено</h4>
+                <ul className="mt-1 space-y-1 text-xs text-lime">
+                  {newLines.filter((line) => !oldLines.includes(line)).slice(0, 12).map((line, index) => <li key={`added-${index}`}>+ {line || "∅"}</li>)}
+                </ul>
+              </div>
+            </div>
+          </details>
+        )}
       </section>
 
       <section aria-labelledby="trace-heading" className="panel p-5">

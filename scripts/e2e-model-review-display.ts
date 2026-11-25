@@ -27,6 +27,7 @@ async function main() {
   check("required claims label", html.includes("Required Claims"), "claims are not called sources");
   check("sources zero", html.includes("Внешние источники не приложены"), "missing sources are shown honestly");
   check("character count", html.includes("3646"), "article character count is visible");
+  check("versions", html.includes("Версии статьи") && html.includes("v2"), "article versions are visible");
   const download = await fetch("http://127.0.0.1:3188/api/articles/cmwwlfqtb000f73bkji5es5ac/markdown");
   check("download markdown", download.ok, `HTTP ${download.status}`);
   const markdown = await download.text();
