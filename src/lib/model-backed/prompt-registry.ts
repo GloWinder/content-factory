@@ -10,11 +10,24 @@ export const MODEL_BACKED_TASK_TYPES = {
 
 export type ModelBackedTaskType = (typeof MODEL_BACKED_TASK_TYPES)[keyof typeof MODEL_BACKED_TASK_TYPES];
 
+function normalizeListItem(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const parts = Object.values(value as Record<string, unknown>)
+      .map((item) => (typeof item === "string" ? item.trim() : typeof item === "number" ? String(item) : null))
+      .filter((item): item is string => Boolean(item));
+    if (parts.length) return parts.join(": ");
+  }
+  return String(value ?? "").trim();
+}
+
 function stringList(min: number, max: number, itemMax = 8000) {
   return z.preprocess(
     (value) => typeof value === "string"
       ? value.split(/\r?\n|;+/).map((item) => item.trim()).filter(Boolean)
-      : value,
+      : Array.isArray(value)
+        ? value.map(normalizeListItem).filter(Boolean)
+        : value,
     z.array(z.string().trim().min(1).max(itemMax)).min(min).max(max),
   );
 }
