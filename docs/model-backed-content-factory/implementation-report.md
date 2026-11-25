@@ -52,7 +52,7 @@
 | REAL WORDSTAT / SERP / COMPETITOR RETRIEVAL | NOT_IMPLEMENTED (вне scope) |
 | PUBLICATION / PUBLICATION ANALYZER | NOT_IMPLEMENTED (вне scope) |
 | ENV FILE PATH | `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env` |
-| waitingFor | MODEL_BACKED_REAL_RECOVERY_APPROVAL |
+| waitingFor | MODEL_BACKED_CONCEPTS_RESPONSE_REVIEW |
 
 ### Retention iteration
 

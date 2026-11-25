@@ -73,11 +73,37 @@ for (...) { if (!result.ok) throw ...; }
 - При failure TestRun в retain mode помечается `PARTIAL_REVIEW_REQUIRED`, traces сохраняются, cleanup не выполняется.
 - Mock regression добавлен: Titles VALID, Concepts INVALID_RESPONSE, Brief/Article provider calls = 0, downstream reservations = 0, downstream budget не расходуется, TestRun = FAILED_PARTIAL; cleanup по testRunId удаляет partial artifacts.
 
-## 7. Ограничения диагностики
+## 7. Новый partial run: точная безопасная диагностика
 
-Для run `cmwwenmze0001737soc4zbk4s` точная причина INVALID_RESPONSE установить нельзя: raw response не сохранялся, а безопасный validation snapshot не был реализован до этого запуска. Доступно только: `finish_reason=stop`, usage present, outputTokens=1888, requested=actual, provider metadata `costStatus=PARTIAL`.
+Run `cmwwhswxn000173vgwma1pba6` (label `mb-factory-real-mbr-18424`) завершился частично. Сохранённые TitleVariant: 5, Concepts/Brief/Article: 0, ModelCallTrace: 2 (Titles `OK`, Concepts `MALFORMED_JSON`).
 
-## 8. Статусы
+Safe validation diagnostic для Concepts:
+
+- errorType: `MALFORMED_JSON`
+- failing path: `root`
+- issue code: `invalid_json`
+- message: `Expected double-quoted property name in JSON at position 5574 (line 50 column 258)`
+- rootType: `string`
+- topLevelKeys: `[]`
+- arrayLengths: `{}`
+- contentLength: `5575`
+- finishReason: `stop`
+- truncation: `false`
+- requestedModel: `anthropic/claude-haiku-5.5`
+- actualModel: `anthropic/claude-haiku-5.5`
+- usage: input 453 / output 2155 / total 2608 tokens
+- costStatus: `PARTIAL`
+- latencyMs: 28325
+- configured structured output: `supportsStructuredOutput=true`
+- runtime evidence: provider вернул HTTP 200, `finish_reason=stop`, JSON-парсер отклонил тело на позиции 5574; raw response не сохранялся
+
+Подтверждённая причина для этого run: **Model API вернул синтаксически повреждённый JSON** (malformed JSON), не schema mismatch и не truncation.
+
+## 8. Ограничения диагностики
+
+Для старого run `cmwwenmze0001737soc4zbk4s` точная причина INVALID_RESPONSE установить нельзя: raw response не сохранялся, а безопасный validation snapshot тогда не был реализован. Доступно только: `finish_reason=stop`, usage present, outputTokens=1888, requested=actual, provider metadata `costStatus=PARTIAL`.
+
+## 9. Статусы
 
 ```
 PARTIAL STAGE RETENTION = IMPLEMENTED_MOCK_PROVEN
