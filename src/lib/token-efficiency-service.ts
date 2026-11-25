@@ -1101,6 +1101,38 @@ export async function listTokenBudgets(projectId: string, environment: string) {
   });
 }
 
+export async function setTokenBudgetEnabled(input: {
+  projectId: string;
+  budgetId: string;
+  enabled: boolean;
+  actorId?: string;
+}) {
+  const existing = await prisma.tokenBudget.findFirst({
+    where: { id: input.budgetId, projectId: input.projectId },
+  });
+  if (!existing) throw new TokenEfficiencyError("Budget не найден.", 404, "BUDGET_NOT_FOUND");
+  const saved = await prisma.tokenBudget.update({
+    where: { id: existing.id },
+    data: {
+      enabled: input.enabled,
+      version: { increment: 1 },
+      updatedBy: input.actorId ?? "local-user",
+    },
+  });
+  await prisma.auditLog.create({
+    data: {
+      projectId: input.projectId,
+      action: input.enabled ? "token.budget.enable" : "token.budget.disable",
+      entityType: "tokenBudget",
+      entityId: saved.id,
+      summary: `Token budget ${saved.scopeType}/${saved.periodType}/${saved.limitType} ${input.enabled ? "включён" : "отключён"}.`,
+      details: JSON.stringify({ before: existing.enabled, after: saved.enabled }),
+      actor: input.actorId ?? "local-user",
+    },
+  });
+  return saved;
+}
+
 export async function upsertTokenBudget(input: {
   projectId: string;
   budgetId?: string | null;

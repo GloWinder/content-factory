@@ -15,6 +15,7 @@ import {
   evaluateTokenExperimentById,
   rollbackContextPackage,
   updateRecommendationStatus,
+  setTokenBudgetEnabled,
   upsertTokenBudget,
 } from "@/lib/token-efficiency-service";
 import {
@@ -221,6 +222,24 @@ export async function upsertTokenBudgetAction(
     });
     revalidateToken();
     return actionOk(`Budget сохранён: ${budget.scopeType}/${budget.periodType}/${budget.limitType}, version ${budget.version}.`);
+  });
+}
+
+export async function toggleTokenBudgetAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction("token.budget.toggle", async () => {
+    const project = await getDefaultProject();
+    const raw = formToObject(formData);
+    if (!raw.budgetId) return { ok: false, message: "Не указан Budget." };
+    const budget = await prisma.tokenBudget.findFirst({ where: { id: raw.budgetId, projectId: project.id } });
+    if (!budget) return { ok: false, message: "Budget не найден." };
+    const saved = await setTokenBudgetEnabled({
+      projectId: project.id,
+      budgetId: budget.id,
+      enabled: raw.enabled !== "false",
+      actorId: "local-user",
+    });
+    revalidateToken();
+    return actionOk(`Budget ${saved.enabled ? "включён" : "отключён"}: ${saved.scopeType}/${saved.periodType}/${saved.limitType}.`);
   });
 }
 

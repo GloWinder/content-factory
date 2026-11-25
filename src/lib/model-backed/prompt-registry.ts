@@ -224,11 +224,17 @@ export function diagnosePromptResponse<T extends ModelBackedTaskType>(
   }
 }
 
+export function repairJsonSyntax(value: string) {
+  // Только безопасная нормализация синтаксиса: убираем trailing commas.
+  // Семантика, поля, enum и границы массивов по-прежнему проверяются Zod.
+  return value.replace(/,\s*([}\]])/g, "$1");
+}
+
 export function parsePromptResponse<T extends ModelBackedTaskType>(
   taskType: T,
   content: string,
 ): z.infer<(typeof PROMPT_REGISTRY)[T]["schema"]> {
   const clean = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
-  const parsed = JSON.parse(clean) as unknown;
+  const parsed = JSON.parse(repairJsonSyntax(clean)) as unknown;
   return PROMPT_REGISTRY[taskType].schema.parse(parsed) as z.infer<(typeof PROMPT_REGISTRY)[T]["schema"]>;
 }
