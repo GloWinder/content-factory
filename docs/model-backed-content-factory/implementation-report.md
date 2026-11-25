@@ -11,10 +11,10 @@
 | MODEL-BACKED CONTENT FACTORY | IMPLEMENTED (конфигурационная граница и mock-проверка) |
 | GENERATION MODE | IMPLEMENTED |
 | MODEL_BACKED MODE | IMPLEMENTED (opt-in) |
-| MODEL-BACKED TITLES | IMPLEMENTED (mock-proven) |
-| MODEL-BACKED CONCEPTS | IMPLEMENTED (mock-proven) |
-| VARIANT-SPECIFIC BRIEF | IMPLEMENTED (mock-proven) |
-| MODEL-BACKED ARTICLE VARIANT | IMPLEMENTED (mock-proven) |
+| MODEL-BACKED TITLES | EXECUTED (real smoke, quality pending) |
+| MODEL-BACKED CONCEPTS | EXECUTED (real smoke, quality pending) |
+| VARIANT-SPECIFIC BRIEF | EXECUTED (real smoke, quality pending) |
+| MODEL-BACKED ARTICLE VARIANT | EXECUTED (real smoke, quality pending) |
 | PROMPT REGISTRY | IMPLEMENTED |
 | REQUESTED MODEL / ACTUAL MODEL | IMPLEMENTED |
 | USAGE / COST STATUS | IMPLEMENTED |
@@ -28,12 +28,16 @@
 | MONETARY COST GUARD | NOT_IMPLEMENTED / UNKNOWN (pricing отсутствует) |
 | SAFE E2E (без моделей) | PASSED |
 | OPT-IN MODEL-BACKED E2E (mock ALLOW+BLOCK) | PASSED |
-| REAL MODEL GENERATION | BLOCKED_BY_LOCAL_CONFIGURATION |
+| OPT-IN MODEL-BACKED E2E (REAL provider) | PASSED |
+| REAL MODEL GENERATION | PASSED |
+| MODEL ATTRIBUTION | PASSED |
+| MODEL-BACKED QUALITY | NOT_READY |
+| MODEL-BACKED MANUAL REVIEW | NOT_READY |
 | PRODUCTION READY FACTORY | NOT_IMPLEMENTED |
 | REAL WORDSTAT / SERP / COMPETITOR RETRIEVAL | NOT_IMPLEMENTED (вне scope) |
 | PUBLICATION / PUBLICATION ANALYZER | NOT_IMPLEMENTED (вне scope) |
 | ENV FILE PATH | `C:\Users\ADMIN\Desktop\content-factory-model-backed\.env` |
-| waitingFor | MODEL_BACKED_FACTORY_LOCAL_CONFIGURATION |
+| waitingFor | MODEL_BACKED_CONTENT_FACTORY_MANUAL_REVIEW |
 
 ## Что реализовано
 
@@ -71,9 +75,15 @@
 
 ## Что НЕ считается реализованным
 
-- Реальные внешние модели: локальная конфигурация (env, модели, reviewer, роли, бюджет, credential) не выполнена. Статус `BLOCKED_BY_LOCAL_CONFIGURATION`. Real model call в этой итерации не выполнялся.
+- Реальный внешний вызов выполнен в отдельном smoke test (CloseRouter). Монетарная стоимость остаётся UNKNOWN, публикация и Analyzer не подключались. Качество контента ещё не принято вручную.
 - Mock E2E не является реальной генерацией или диагностикой моделей.
 - publication, Analyzer, автоматическая корректировка правил, реальный Wordstat/SERP/competitor retrieval — вне этой итерации.
+
+## Real smoke test
+
+Выполнен отдельный opt-in REAL-запуск (`CONTENT_FACTORY_MODEL_BACKED_E2E=1` + `CONTENT_FACTORY_MODEL_BACKED_REAL=1`) через существующий `openai-compatible` adapter CloseRouter. Requested и actual model совпадают: `anthropic/claude-haiku-5.5`. 4 writer calls, 0 reviewer calls, 0 validation retries, 4 `ModelCallTrace`, все резервации `COMMITTED`, публикаций 0. Usage: input 1631 / output 4905 tokens, monetary cost UNKNOWN (provider не вернул list cost/allowance). Подробности и ограничения — `docs/model-backed-content-factory/real-model-smoke-report.md`.
+
+Качество текстов, уникальность концепций и соответствие DZEN-объёму (фактически 2912 против целевых 3700 знаков) требуют ручной проверки. По этой причине `MODEL-BACKED QUALITY = NOT_READY` и `MODEL-BACKED MANUAL REVIEW = NOT_READY`, хотя технический real call и атрибуция прошли.
 
 ## Проверки
 
@@ -94,6 +104,7 @@
 | `npm run test:e2e:research-fixture-worker` | PASS |
 | `npm run test:e2e:model-backed-factory` без opt-in | SKIP (явный статус, exit 0) |
 | `CONTENT_FACTORY_MODEL_BACKED_E2E=1 npm run test:e2e:model-backed-factory` | PASS: ALLOW — 4 генерации, 4 trace; BLOCK — provider calls=0, trace/ArticleVersion не созданы, AuditLog есть, резервация не создана; внешняя сеть = 0, публикаций = 0 |
+| `CONTENT_FACTORY_MODEL_BACKED_E2E=1 CONTENT_FACTORY_MODEL_BACKED_REAL=1 npm run test:e2e:model-backed-factory` | PASS: реальный CloseRouter, 4 calls, requested=actual, usage записан, только `api.closerouter.dev`, публикаций 0 |
 | Secret scan | PASS: найдены только существующие тестовые литералы `test-app-password` в Safe E2E; provider API keys отсутствуют |
 
 Opt-in E2E использует локальный mock OpenAI-совместимый провайдер на порту `4015`, отдельную временную SQLite-БД и не публикует материалы. Реальные модели не вызывались. Browser walkthrough на `3188`: при выборе `MODEL_BACKED` отображается панель «Модель и ограничения запуска», кнопка недоступна (`Недоступно`) из-за отсутствующего активного budget, console errors = 0.
