@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { upsertTokenBudgetAction } from "@/actions/token-efficiency";
 
@@ -46,6 +46,9 @@ function emptyState(editBudget?: Budget | null) {
 export function BudgetEditor({ environment, editBudget }: { environment: string; editBudget?: Budget | null }) {
   const [values, setValues] = useState(emptyState(editBudget));
   const isEdit = Boolean(editBudget);
+  useEffect(() => {
+    if (editBudget) document.getElementById("budget-editor")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [editBudget]);
   const requiredFilled =
     values.scopeType.trim() !== "" &&
     values.periodType.trim() !== "" &&

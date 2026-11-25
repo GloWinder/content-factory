@@ -603,9 +603,11 @@ export default async function TokenEfficiencyPage({
             </div>
             {budgets.length === 0 && <EmptyState title="Budgets нет" description="Добавьте бюджет на день/неделю/месяц." />}
           </Section>
-          <Section title={editBudget ? "Редактирование бюджета" : "Создать budget"} description="Composite key в Edit mode read-only. BLOCK запрещает следующий вызов при превышении лимита.">
-            <BudgetEditor environment={environment} editBudget={editBudget} />
-          </Section>
+          <section id="budget-editor">
+            <Section title={editBudget ? "Редактирование бюджета" : "Создать budget"} description="Composite key в Edit mode read-only. BLOCK запрещает следующий вызов при превышении лимита.">
+              <BudgetEditor environment={environment} editBudget={editBudget} />
+            </Section>
+          </section>
         </div>
       )}
 
