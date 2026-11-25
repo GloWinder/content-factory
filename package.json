@@ -32,6 +32,7 @@
     "test:e2e:research-fixture-worker": "tsx scripts/e2e-research-fixture-worker.ts",
     "test:e2e:research-simple-ux": "tsx scripts/e2e-research-simple-ux.ts",
     "test:e2e:model-backed-factory": "tsx scripts/e2e-model-backed-factory.ts",
+    "test:e2e:model-backed-factory:cleanup": "tsx scripts/cleanup-model-backed-run.ts",
     "test:e2e:preferences": "tsx scripts/e2e-preferences.ts",
     "test:e2e:token-efficiency": "tsx scripts/e2e-token-efficiency.ts",
     "preferences:import": "tsx scripts/import-preference-history.ts",

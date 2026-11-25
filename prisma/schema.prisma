@@ -1243,6 +1243,10 @@ model TestRun {
   finishedAt  DateTime?
   cleanedAt   DateTime?
   summaryJson String?
+  retainedForManualReview Boolean @default(false)
+  retainedAt  DateTime?
+  reviewStatus String?
+  cleanupEligibleAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

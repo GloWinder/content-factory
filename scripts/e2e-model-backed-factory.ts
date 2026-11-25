@@ -28,6 +28,10 @@ if (process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
 
 // Реальный провайдер включается только явным вторым флагом. Mock — режим по умолчанию.
 const REAL = process.env.CONTENT_FACTORY_MODEL_BACKED_REAL === "1";
+const RETAIN = process.env.CONTENT_FACTORY_MODEL_BACKED_RETAIN === "true";
+if (RETAIN && process.env.CONTENT_FACTORY_MODEL_BACKED_E2E !== "1") {
+  throw new Error("RETAIN_FOR_REVIEW можно включить только в отдельном model-backed E2E.");
+}
 if (REAL && (process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED !== "true" || !process.env.CLOSEROUTER_API_KEY)) {
   throw new Error("REAL mode требует CONTENT_FACTORY_MODEL_BACKED_ENABLED=true и CLOSEROUTER_API_KEY.");
 }
@@ -159,6 +163,7 @@ async function main() {
     const { toArticleConcepts, toArticleDraft, toFactoryBriefSnapshot, toFactoryTitles } = await import("../src/lib/model-backed/factory-adapters");
     const { buildFactoryBrief } = await import("../src/lib/smart-content-factory");
     const { cleanupTestRunData } = await import("../src/lib/test-run-service");
+    const { markRunAwaitingManualReview, retainedArtifactSummary } = await import("../src/lib/model-backed/retention");
 
     const project = REAL
       ? await prisma.project.findFirst({ orderBy: { createdAt: "asc" } })
@@ -167,6 +172,20 @@ async function main() {
         });
     if (!project) throw new Error("Проект для REAL mode не найден.");
     projectId = project.id;
+    console.log(RETAIN
+      ? "RETAIN_FOR_MANUAL_REVIEW=ENABLED: артефакты будут сохранены для ручной проверки."
+      : "RETAIN_FOR_MANUAL_REVIEW=DISABLED: по умолчанию выполняется автоматическая очистка.");
+    if (REAL) {
+      const existing = await prisma.testRun.findFirst({
+        where: { projectId: project.id, status: "AWAITING_MANUAL_REVIEW", label: { startsWith: "mb-factory-real" } },
+        orderBy: { createdAt: "desc" },
+      });
+      if (existing) {
+        console.log(`SKIP REAL RUN: уже есть сохранённый ${existing.id} (${existing.label}). Откройте /model-review/${existing.id}; новый платный прогон не выполняется.`);
+        await prisma.$disconnect();
+        process.exit(0);
+      }
+    }
     const testRun = await prisma.testRun.create({
       data: { projectId: project.id, label: `mb-factory-${REAL ? "real" : "e2e"}-${suffix}`, status: "active" },
     });
@@ -207,6 +226,10 @@ async function main() {
         variables: { topic: "Семейный бюджет", audience: "женщины 30–55" },
       });
       step("2b. Budget guard разрешает вызов", readiness.status === "ALLOW", `${readiness.status}: ${readiness.blockers.join(" ")}`);
+      const callBudget = readiness.evaluation.budgets.find((budget) => budget.limitType === "CALL_COUNT" && budget.action === "BLOCK");
+      const remaining = callBudget ? callBudget.limit - (callBudget.used ?? 0) : 0;
+      step("2c. Остатка CALL_COUNT хватает на 4 вызова", remaining >= 4, `remaining=${remaining}`);
+      step("2d. role caps и timeout/retry заданы", readiness.maxProviderCalls === 1 && readiness.requestedOutputTokens > 0 && readiness.timeoutSeconds > 0 && readiness.maxRetries === 0, `maxOutput=${readiness.requestedOutputTokens}, timeout=${readiness.timeoutSeconds}, retries=${readiness.maxRetries}`);
     }
     step("2. Model Routing и budget настроены через WRITER_MODEL", true, "primary + reviewer + BLOCK budgets");
 
@@ -234,23 +257,58 @@ async function main() {
     const run = await prisma.factoryRun.create({ data: {
       projectId: project.id, channel: "DZEN", primaryGoal: "PRACTICAL_SOLUTION",
       generationMode: "MODEL_BACKED", modelGenerationJson: JSON.stringify({ stage: "TITLES", ...generatedTitles.meta }),
-      topicOpportunitiesJson: "[]", testRunId: testRun.id,
+      topicOpportunitiesJson: "[]", conceptsJson: JSON.stringify(concepts),
+      selectedConceptIdsJson: JSON.stringify([concepts[0].id]),
+      selectedTitleJson: JSON.stringify(factoryTitles[0]),
+      testRunId: testRun.id,
     } });
     const topic = await prisma.topic.create({ data: {
       projectId: project.id, title: "Семейный бюджет", slug: `mb-topic-${suffix}`,
       status: "approved", testRunId: testRun.id,
     } });
+    for (const [index, title] of factoryTitles.entries()) {
+      await prisma.titleVariant.create({
+        data: {
+          projectId: project.id, topicId: topic.id, title: title.text,
+          slug: `mb-title-${index + 1}-${suffix}`, angle: title.titleType,
+          rationale: `${title.readerPromise} · ${title.explanation}`,
+          source: "MODEL_BACKED", status: index === 0 ? "SELECTED" : "PROPOSED",
+          generationReason: "FACTORY_MODEL_BACKED", selectedAt: index === 0 ? new Date() : null,
+          model: generatedTitles.meta.actualModel ?? generatedTitles.meta.requestedModel,
+          tokenUsage: JSON.stringify(generatedTitles.meta.usage),
+          latencyMs: generatedTitles.meta.latencyMs, testRunId: testRun.id,
+        },
+      });
+    }
     const snapshot = buildFactoryBrief({
       concept: concepts[0],
       topic: { title: "Семейный бюджет", audience: "женщины 30–55", pain: "Траты", need: "Ясность", intent: "HOWTO" },
       goal: "PRACTICAL_SOLUTION", channel: "DZEN", title: factoryTitles[0].text,
     });
     const briefSnapshot = toFactoryBriefSnapshot(unwrap(generatedBrief), snapshot);
+    const brief = await prisma.brief.create({ data: {
+      projectId: project.id, topicId: topic.id, title: briefSnapshot.title, h1: briefSnapshot.title,
+      outline: String(briefSnapshot.outline ?? ""), expectedResult: briefSnapshot.expectedResult,
+      uniqueAngle: briefSnapshot.uniqueAngle, cta: briefSnapshot.cta,
+      segment: "женщины 30–55", searchIntent: "HOWTO", informationGap: concepts[0].contentGapCovered,
+      requiredSources: (briefSnapshot.requiredClaims ?? []).join("; "),
+      forbiddenClaims: (briefSnapshot.forbiddenClaims ?? []).join("; "),
+      readinessCriteria: "MODEL_BACKED smoke test: ручная проверка перед утверждением.",
+      goal: "PRACTICAL_SOLUTION", targetAudience: "женщины 30–55",
+      keyPoints: (briefSnapshot.structure ?? []).join("\n"), expertQuestions: "",
+      status: "draft", testRunId: testRun.id,
+      ...(RETAIN ? {
+        approvedAt: new Date(), approvedBy: "model-backed-smoke-test",
+        approvalSnapshotJson: JSON.stringify({ scenario: "MODEL_BACKED_RETAIN_SMOKE", briefSnapshot }),
+        status: "approved",
+      } : {}),
+    } });
     const variant = await prisma.factoryVariant.create({ data: {
       projectId: project.id, factoryRunId: run.id, sourceTopicId: topic.id, topicId: topic.id,
-      conceptId: concepts[0].id, conceptSnapshot: JSON.stringify(concepts[0]),
+      briefId: brief.id, conceptId: concepts[0].id, conceptSnapshot: JSON.stringify(concepts[0]),
       briefSnapshot: JSON.stringify(briefSnapshot), modelGenerationJson: JSON.stringify({ stage: "BRIEF", ...generatedBrief.meta }),
       channelProfileVersion: "dzen-project-standard-v1",
+      ...(RETAIN ? { titleSnapshot: JSON.stringify(factoryTitles[0]) } : {}),
     } });
     const draft = toArticleDraft(unwrap(generatedArticle), factoryTitles[0].text);
     await prisma.factoryVariant.update({ where: { id: variant.id }, data: {
@@ -332,15 +390,26 @@ async function main() {
       publications: await prisma.publication.count({ where: { projectId: project.id, testRunId: testRun.id } }),
     }));
 
-    await prisma.modelGenerationReservation.deleteMany({ where: { testRunId: testRun.id } });
-    await cleanupTestRunData(projectId!, testRunId!);
+    if (RETAIN) {
+      await markRunAwaitingManualReview({ testRunId: testRun.id });
+      const summary = await retainedArtifactSummary(testRun.id);
+      console.log("RETAINED_ARTIFACTS " + JSON.stringify(summary));
+      console.log(`MANUAL_REVIEW_URL http://127.0.0.1:3188/model-review/${testRun.id}`);
+      console.log(`CLEANUP_COMMAND npm run test:e2e:model-backed-factory:cleanup -- ${testRun.id}`);
+      console.log("RETAIN_FOR_MANUAL_REVIEW=ENABLED: cleanup НЕ выполнялся.");
+      if (!REAL) console.log(`RETAINED_DB ${dbPath}`);
+    } else {
+      await prisma.modelGenerationReservation.deleteMany({ where: { testRunId: testRun.id } });
+      await cleanupTestRunData(projectId!, testRunId!);
+      console.log("RETAIN_FOR_MANUAL_REVIEW=DISABLED: тестовые данные удалены автоматически.");
+    }
     console.log(REAL
       ? "MODEL BACKED FACTORY REAL E2E OK (реальный провайдер; атрибуция в REAL_SMOKE_ATTRIBUTION)."
       : "MODEL BACKED FACTORY E2E OK (mock provider; НЕ реальная генерация моделей).");
   } finally {
     await prisma.$disconnect();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (!REAL) {
+    if (!REAL && !RETAIN) {
       for (let attempt = 0; attempt < 5 && existsSync(dbPath); attempt += 1) {
         try {
           unlinkSync(dbPath);

@@ -1,0 +1,134 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { prisma } from "@/lib/db";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Ручная проверка модельной генерации" };
+
+function json<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try { return JSON.parse(raw) as T; } catch { return fallback; }
+}
+
+export default async function ModelReviewPage({ params }: { params: Promise<{ testRunId: string }> }) {
+  const { testRunId } = await params;
+  const testRun = await prisma.testRun.findUnique({ where: { id: testRunId } });
+  if (!testRun) notFound();
+
+  const [titles, factoryRuns, briefs, variants, articles, traces, reservations] = await Promise.all([
+    prisma.titleVariant.findMany({ where: { testRunId }, orderBy: { createdAt: "asc" } }),
+    prisma.factoryRun.findMany({ where: { testRunId }, orderBy: { createdAt: "desc" } }),
+    prisma.brief.findMany({ where: { testRunId }, orderBy: { createdAt: "desc" } }),
+    prisma.factoryVariant.findMany({ where: { factoryRun: { testRunId } }, orderBy: { createdAt: "desc" } }),
+    prisma.article.findMany({ where: { testRunId }, orderBy: { createdAt: "desc" } }),
+    prisma.modelCallTrace.findMany({ where: { testRunId }, orderBy: { createdAt: "asc" } }),
+    prisma.modelGenerationReservation.findMany({ where: { testRunId }, orderBy: { createdAt: "asc" } }),
+  ]);
+  const versions = await prisma.articleVersion.findMany({
+    where: { articleId: { in: articles.map((article) => article.id) } },
+    orderBy: { version: "desc" },
+  });
+  const concepts = json<Array<Record<string, unknown>>>(factoryRuns[0]?.conceptsJson, []);
+  const article = articles[0];
+  const brief = briefs[0];
+  const variant = variants[0];
+  const attribution = json<Record<string, unknown>>(variant?.modelGenerationJson, {});
+
+  return (
+    <main className="mx-auto max-w-6xl space-y-6 p-6">
+      <div><Link href="/content/workspace" className="text-xs text-cyan">← Workspace</Link></div>
+      <header className="rounded-xl border border-cyan/25 bg-cyan/[0.06] p-5">
+        <h1 className="text-2xl font-semibold text-paper">Ручная проверка модельной генерации</h1>
+        <p className="mt-2 text-sm text-fog">
+          Тестовая модельная генерация. Артефакты временно сохранены для ручной проверки. Публикация отключена.
+        </p>
+        <p className="mt-1 font-mono text-[11px] text-fog/70">
+          testRunId: {testRun.id} · статус: {testRun.status} · reviewStatus: {testRun.reviewStatus ?? "—"}
+        </p>
+        <p className="mt-1 font-mono text-[11px] text-fog/70">
+          Cleanup (только после ручного решения): npm run test:e2e:model-backed-factory:cleanup -- {testRun.id}
+        </p>
+      </header>
+
+      <section aria-labelledby="titles-heading" className="panel p-5">
+        <h2 id="titles-heading" className="text-lg font-semibold text-paper">Заголовки ({titles.length})</h2>
+        <div className="mt-3 space-y-2">
+          {titles.map((title) => (
+            <article key={title.id} className="rounded-lg border border-line p-3 text-sm text-fog-2">
+              <div className="font-medium text-paper">{title.title} {title.status === "SELECTED" && <span className="ml-2 chip">выбран</span>}</div>
+              <div className="mt-1 text-xs">Тип: {title.angle ?? "—"} · источник: {title.source} · модель: {title.model ?? "UNKNOWN"}</div>
+              <div className="mt-1 text-xs text-fog">{title.rationale}</div>
+            </article>
+          ))}
+          {titles.length === 0 && <p className="text-sm text-fog">Сохранённых TitleVariant нет.</p>}
+        </div>
+      </section>
+
+      <section aria-labelledby="concepts-heading" className="panel p-5">
+        <h2 id="concepts-heading" className="text-lg font-semibold text-paper">Концепции ({concepts.length})</h2>
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
+          {concepts.map((concept, index) => (
+            <article key={String(concept.id ?? index)} className="rounded-lg border border-line p-3 text-xs text-fog-2">
+              <h3 className="text-sm font-medium text-paper">{String(concept.title ?? "—")}</h3>
+              <p className="mt-1">Угол: {String(concept.angle ?? "—")}</p>
+              <p className="mt-1">Формат: {String(concept.format ?? "—")}</p>
+              <p className="mt-1">Начало: {String(concept.opening ?? "—")}</p>
+              <p className="mt-1">Структура: {(Array.isArray(concept.structure) ? concept.structure : []).join(" · ")}</p>
+              <p className="mt-1">Удержание: {String(concept.retentionStrategy ?? "—")}</p>
+              <p className="mt-1">Отличие: {String(concept.competitorDifference ?? "—")}</p>
+              <p className="mt-1">Content Gap: {String(concept.contentGapCovered ?? "—")}</p>
+              <p className="mt-1">CTA: {String(concept.cta ?? "—")}</p>
+              <p className="mt-1">Provenance: {String(concept.provenance ?? "—")}</p>
+            </article>
+          ))}
+          {concepts.length === 0 && <p className="text-sm text-fog">Сохранённых концепций нет.</p>}
+        </div>
+      </section>
+
+      <section aria-labelledby="brief-heading" className="panel p-5">
+        <h2 id="brief-heading" className="text-lg font-semibold text-paper">Brief</h2>
+        {brief ? (
+          <dl className="mt-3 grid gap-2 text-sm text-fog-2 md:grid-cols-2">
+            <div><dt className="text-xs text-fog/60">Title</dt><dd>{brief.title ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Audience</dt><dd>{brief.targetAudience ?? brief.segment ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Goal</dt><dd>{brief.goal ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Status</dt><dd>{brief.status} {brief.approvedAt ? `(approved: ${brief.approvedAt.toISOString()})` : ""}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Unique angle</dt><dd>{brief.uniqueAngle ?? "—"}</dd></div>
+            <div className="md:col-span-2"><dt className="text-xs text-fog/60">Outline</dt><dd className="whitespace-pre-wrap">{brief.outline ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Target characters</dt><dd>3700 (DZEN)</dd></div>
+            <div><dt className="text-xs text-fog/60">CTA</dt><dd>{brief.cta ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Required sources</dt><dd>{brief.requiredSources ?? "—"}</dd></div>
+            <div><dt className="text-xs text-fog/60">Forbidden claims</dt><dd>{brief.forbiddenClaims ?? "—"}</dd></div>
+          </dl>
+        ) : <p className="mt-2 text-sm text-fog">Brief не сохранён.</p>}
+      </section>
+
+      <section aria-labelledby="article-heading" className="panel p-5">
+        <h2 id="article-heading" className="text-lg font-semibold text-paper">Article</h2>
+        {article ? (
+          <>
+            <p className="mt-2 text-sm text-fog">Title: {article.title} · actual: {article.markdown.length} · target: 3700 · reading time: {article.readingTime ?? "—"}</p>
+            <p className="mt-1 text-xs text-fog">Variant: {variant?.id ?? "—"} · ArticleVersion: {versions[0]?.version ?? "—"}</p>
+            <p className="mt-1 text-xs text-fog">Model: {String(attribution.requestedModel ?? "UNKNOWN")} → {String(attribution.actualModel ?? "UNKNOWN")} · cost: {String(attribution.costStatus ?? "UNKNOWN")}</p>
+            <details className="mt-3">
+              <summary className="min-h-10 cursor-pointer py-2 text-sm text-cyan">Markdown</summary>
+              <pre className="mt-2 max-h-[600px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-ink/40 p-3 text-xs text-fog-2">{article.markdown}</pre>
+            </details>
+          </>
+        ) : <p className="mt-2 text-sm text-fog">Article не сохранён.</p>}
+      </section>
+
+      <section aria-labelledby="trace-heading" className="panel p-5">
+        <h2 id="trace-heading" className="text-lg font-semibold text-paper">Атрибуция</h2>
+        <p className="mt-2 text-xs text-fog">ModelCallTrace: {traces.length} · Reservations: {reservations.length} · reviewer calls: 0 · retries: 0 · publication: 0</p>
+        <ul className="mt-2 space-y-1 text-xs text-fog-2">
+          {traces.map((trace) => (
+            <li key={trace.id} className="font-mono">
+              {trace.taskType}: {trace.requestedModelId ?? "UNKNOWN"} → {trace.actualResponseModel ?? "UNKNOWN"} · in={trace.inputTokens ?? "UNKNOWN"} out={trace.outputTokens ?? "UNKNOWN"} · status={trace.status}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
+}
