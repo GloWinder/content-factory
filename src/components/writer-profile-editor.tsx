@@ -40,7 +40,7 @@ const SOURCE_LABELS: Record<string, string> = {
 
 function humanTitle(instruction: string) {
   const first = instruction.split(/[.!?]/)[0]?.trim() ?? instruction.trim();
-  return first.length > 72 ? `${first.slice(0, 69)}...` : first;
+  return first.length > 72 ? `${first.slice(0, 69)}…` : first;
 }
 
 function humanizeSimpleText(value: string) {
