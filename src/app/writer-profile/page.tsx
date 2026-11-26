@@ -62,7 +62,7 @@ export default async function WriterProfilePage() {
         <Link href="/style-references" className="hover:text-paper">Примеры стиля</Link>
       </div>
       <PageHeader
-        eyebrow="Writer Profile"
+        eyebrow="Профиль автора"
         title="Как писать статьи проекта"
         description="Управляемые правила для Writer: тон, аудитория, структура, запреты и итоговое редакторское резюме. Без model calls и без изменения существующих артефактов."
       />

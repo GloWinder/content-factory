@@ -51,7 +51,7 @@ export function StyleReferencesEditor({
                 <option value="ARTICLE_VERSION">Существующая версия статьи</option>
               </select>
             </label>
-            <label className="block text-xs text-fog">Allowed use
+            <label className="block text-xs text-fog">Разрешённое использование
               <select name="allowedUse" className="field mt-1" defaultValue="STYLE_ANALYSIS_ONLY">
                 <option value="STYLE_ANALYSIS_ONLY">Только анализ стиля</option>
                 <option value="STRUCTURE_REFERENCE">Структурный референс</option>
@@ -75,7 +75,7 @@ export function StyleReferencesEditor({
               </label>
             )}
             {sourceMode === "ARTICLE_VERSION" && <input type="hidden" name="sourceText" value="ArticleVersion reference" />}
-            <label className="block text-xs text-fog">Ownership
+            <label className="block text-xs text-fog">Права на материал
               <select name="ownershipStatus" className="field mt-1" defaultValue="USER_OWNED">
                 <option value="USER_OWNED">Пользовательский</option>
                 <option value="LICENSED">Лицензированный</option>
@@ -92,7 +92,7 @@ export function StyleReferencesEditor({
 
       <section className="panel p-5">
         <h2 className="text-lg font-semibold text-paper">Референсы ({references.length})</h2>
-        <p className="mt-2 text-sm text-fog">Positive и Negative разделены. Наблюдения подтверждаются пользователем.</p>
+        <p className="mt-2 text-sm text-fog">Хорошие и плохие примеры разделены. Наблюдения подтверждаются пользователем.</p>
         <div className="mt-4 space-y-4">
           {references.map(({ reference, observations }) => (
             <details key={reference.id} className="rounded-lg border border-line p-4" open={observations.length === 0}>

@@ -101,13 +101,13 @@ export default async function SettingsPage() {
       <SettingsSearch />
 
       <div className="mb-5 grid gap-2 sm:grid-cols-3">
-        <div className="rounded-xl border border-line bg-panel/50 px-3 py-2.5">
+        <div className="min-w-0 rounded-xl border border-line bg-panel/50 px-3 py-2.5">
           <div className="text-[10px] uppercase tracking-wider text-fog/60">DATABASE_URL</div>
-          <div className="mt-0.5 truncate font-mono text-[11px] text-fog-2">
+          <div className="mt-0.5 break-all font-mono text-[11px] text-fog-2">
             {process.env.DATABASE_URL ?? "не задан"}
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-panel/50 px-3 py-2.5">
+        <div className="min-w-0 rounded-xl border border-line bg-panel/50 px-3 py-2.5">
           <div className="text-[10px] uppercase tracking-wider text-fog/60">API import token</div>
           <div className="mt-0.5 font-mono text-[11px]">
             <span className={apiTokenConfigured ? "text-lime" : "text-amber"}>
@@ -115,7 +115,7 @@ export default async function SettingsPage() {
             </span>
           </div>
         </div>
-        <div className="rounded-xl border border-line bg-panel/50 px-3 py-2.5">
+        <div className="min-w-0 rounded-xl border border-line bg-panel/50 px-3 py-2.5">
           <div className="text-[10px] uppercase tracking-wider text-fog/60">Режим</div>
           <div className="mt-0.5 font-mono text-[11px] text-lime">local / MVP</div>
         </div>
@@ -254,7 +254,7 @@ export default async function SettingsPage() {
       </Section>
 
       <Section
-        title="Content Critic"
+        title="Критик контента"
         description="Внутренние эвристики оригинальности, шаблонности, ценности и преимущества"
         className="mb-5"
       >
@@ -262,11 +262,11 @@ export default async function SettingsPage() {
           Настройки — внутренние эвристики. Они не являются AI-detector, не доказывают авторство и не
           заменяют юридическую проверку плагиата. Пороговые значения влияют на уровни GREEN/YELLOW/RED.
         </div>
-        <ActionForm action={updateCriticSettingsAction} submitLabel="Сохранить Content Critic" variant="primary">
+        <ActionForm action={updateCriticSettingsAction} submitLabel="Сохранить критик контента" variant="primary">
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <label className="flex items-center gap-2 text-[10px] text-fog-2">
               <input type="checkbox" name="enabled" defaultChecked={criticSettings.enabled} />
-              Content Critic включён
+              Критик контента включён
             </label>
             <label className="flex items-center gap-2 text-[10px] text-fog-2">
               <input type="checkbox" name="requiredFullReview" defaultChecked={criticSettings.requiredFullReview} />
@@ -482,7 +482,7 @@ export default async function SettingsPage() {
       </Section>
 
       <Section
-        title="Model Routing"
+        title="Выбор модели"
         description="TOPIC_DISCOVERY · решение подтверждено человеком"
         className="mb-5"
       >
@@ -491,7 +491,7 @@ export default async function SettingsPage() {
             {topicDiscoveryRule?.status ?? "NO_RULE"}
           </span>
           <Link href="/models/arena" className="text-[10px] text-cyan hover:underline">
-            Открыть Model Arena
+            Открыть сравнение моделей
           </Link>
         </div>
         {topicDiscoveryRule ? (

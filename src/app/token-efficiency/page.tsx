@@ -45,16 +45,16 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Token Efficiency" };
 
 const TABS = [
-  ["overview", "Overview"],
-  ["calls", "Calls"],
-  ["context", "Context"],
-  ["agents", "Agents"],
-  ["roles", "Roles"],
-  ["cache", "Cache"],
-  ["recommendations", "Recommendations"],
-  ["experiments", "Experiments"],
-  ["budgets", "Budgets"],
-  ["history", "History"],
+  ["overview", "Обзор"],
+  ["calls", "Вызовы"],
+  ["context", "Контекст"],
+  ["agents", "Агенты"],
+  ["roles", "Роли"],
+  ["cache", "Кэш"],
+  ["recommendations", "Рекомендации"],
+  ["experiments", "Эксперименты"],
+  ["budgets", "Лимиты"],
+  ["history", "История"],
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
