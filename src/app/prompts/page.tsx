@@ -45,7 +45,7 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         eyebrow="Prompt Management"
         title="Промпты"
-        description="Версии, переменные, предпросмотр и активация. Preview не выполняет model call. Safety layer заблокирован."
+        description="Версии, переменные, предпросмотр и активация. Предпросмотр не выполняет вызов модели. Защитный слой заблокирован."
       />
       <div className="mb-5 flex flex-wrap gap-2">
         {PROMPT_TASK_CATALOG.map((item) => (
@@ -59,12 +59,12 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
         <div className="rounded-lg border border-line p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium text-paper">{task.title} {task.implemented ? `v${active?.version ?? task.version}` : "· не реализован"}</h3>
-            <FieldHelp helpKey="writer.profile" label="Что такое промпт?" />
+            <FieldHelp helpKey="prompt.version" label="Что такое промпт?" />
           </div>
           {task.implemented ? (
             <>
               <p className="mt-2 text-xs text-fog-2 whitespace-pre-wrap">{activeSystem}</p>
-              <p className="mt-2 text-[10px] text-fog/60">Prompt Preview modelCalls = 0.</p>
+              <p className="mt-2 text-[10px] text-fog/60">Предпросмотр промпта: вызовов модели = 0.</p>
             </>
           ) : (
             <p className="mt-2 text-xs text-amber">Эта задача пока не реализована в Prompt Registry.</p>

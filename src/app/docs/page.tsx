@@ -3,20 +3,16 @@ import path from "node:path";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { PageHeader, Section } from "@/components/ui";
+import { DOC_SECTIONS } from "@/lib/docs-sections";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Документация" };
 
-const DOC_SECTIONS: Record<string, { title: string; file: string }> = {
-  settings: { title: "Настройки", file: "docs/ux/content-factory-ux-audit.md" },
-  models: { title: "Модели", file: "docs/ux/content-factory-ux-audit.md" },
-  budgets: { title: "Лимиты и стоимость", file: "docs/architecture.md" },
-  "writer-profile": { title: "Профиль автора", file: "docs/writer-prompt-modifiers/architecture.md" },
-  "style-references": { title: "Примеры стиля", file: "docs/writer-style-references/architecture.md" },
-  prompts: { title: "Промпты", file: "docs/writer-prompt-modifiers/architecture.md" },
-  "prompt-versions": { title: "Версии промптов", file: "docs/writer-prompt-modifiers/architecture.md" },
-  "prompt-preview": { title: "Предпросмотр промпта", file: "docs/writer-prompt-modifiers/architecture.md" },
-};
+export async function generateMetadata({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query = await searchParams;
+  const section = Array.isArray(query.section) ? query.section[0] : query.section;
+  const selected = section ? DOC_SECTIONS[section] : null;
+  return { title: selected ? selected.title : "Документация" };
+}
 
 async function readDoc(relative: string): Promise<string> {
   try {
