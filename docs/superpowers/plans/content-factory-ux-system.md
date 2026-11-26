@@ -1,10 +1,6 @@
 # Content Factory UX System — Implementation Plan
 
-## Status
-
-Planning and UX Foundation implementation. No model calls, no cleanup, no push/merge.
-
-## Phase A — UX Foundation
+## Phase A. UX Foundation
 
 Scope:
 
@@ -26,52 +22,21 @@ Scope:
 - settings search synonyms
 - inline edit pattern
 - unsaved changes warning
-- tooltips for models, budgets, prompts, Author, Research, Publication
-
-## Phase B — Safety and Control
-
-- readiness
-- impact preview
-- effective settings
-- scopes
-- versions
-- restore
-- unsaved changes
-- dry run
-- comparison
-
-## Phase C — Operations
-
-- background operation bar
-- notifications
-- Operator Inbox
-- blockers
-- recovery
-- stale data
-
-## Phase D — Configuration Portability
-
-- snapshots
-- import/export
-- backup
-- compatibility
-
-## Phase E — Control Center
-
-- health
-- readiness
-- cost
-- active work
-- pending decisions
 
 Only Phase A is implemented in this iteration.
 
 ## Exact base
 
-- Branch: `feature/content-factory-ux-system`
 - Base commit: `3656144795035dacfc60aef1ece7bf47eeeb0364`
+- Branch: `feature/content-factory-ux-system`
 - Worktree: `C:\Users\ADMIN\Desktop\content-factory-ux-system`
 
-## Implementation report
+## Route availability
 
-See `docs/ux/implementation-report.md` after implementation.
+- `/writer-profile`: available.
+- `/style-references`: missing in this base.
+- `/prompts`: missing; Prompt Registry exists in code, but management UI is added as a read-only registry page.
+
+## Integration note
+
+Style References and Writer Prompt Modifiers live in separate accepted worktrees. If UX Foundation needs their routes, prepare an exact integration plan before merge or cherry-pick. Do not merge automatically.

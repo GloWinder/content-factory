@@ -24,18 +24,6 @@ export const UX_HELP_REGISTRY: Record<string, UxHelpEntry> = {
     costImpact: "Не влияет на стоимость.",
     docsRoute: "/docs",
   },
-  "model.maxOutputTokens": {
-    key: "model.maxOutputTokens",
-    title: "Максимальный объём ответа",
-    short: "Ограничивает максимальный объём, который модель может вернуть.",
-    effect: "Слишком маленькое значение может оборвать текст. Слишком большое резервирует больше бюджета.",
-    whenToChange: "Увеличивайте, если ответы обрываются; уменьшайте, если запуск блокируется бюджетом.",
-    safeDefault: "Зависит от задачи",
-    risk: "Может заблокировать запуск при нехватке лимита.",
-    scope: "Текущий вызов.",
-    costImpact: "Влияет на резервирование токенов.",
-    docsRoute: "/docs",
-  },
   "writer.profile": {
     key: "writer.profile",
     title: "Профиль автора",
