@@ -11,6 +11,7 @@ import {
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { TopicScoreWeightsForm } from "@/components/topic-score-weights-form";
 import { PageHeader, Section, EmptyState } from "@/components/ui";
+import { SettingsSearch } from "@/components/settings-search";
 import { getCmsSettings } from "@/lib/cms/settings";
 import { TOPIC_SCORE_SETTING_KEY, parseTopicScoreWeights } from "@/lib/topic-score";
 import { getCriticSettings } from "@/lib/critic-settings";
@@ -96,6 +97,8 @@ export default async function SettingsPage() {
         description="Настройки хранятся в SQLite. Секреты — только в переменных окружения: приложение отказывается сохранять секретные значения в базе."
         actions={<Link href="/docs" className="btn">Документация</Link>}
       />
+
+      <SettingsSearch />
 
       <div className="mb-5 grid gap-2 sm:grid-cols-3">
         <div className="rounded-xl border border-line bg-panel/50 px-3 py-2.5">

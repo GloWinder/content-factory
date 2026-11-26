@@ -9,6 +9,7 @@ import {
   updateStyleObservationAction,
 } from "@/actions/style-references";
 import type { StyleObservation, StyleReference } from "@/lib/style-references";
+import { FieldHelp } from "@/components/field-help";
 
 type ReferenceWithObservations = { reference: StyleReference; observations: StyleObservation[] };
 
@@ -29,7 +30,7 @@ export function StyleReferencesEditor({
   return (
     <div className="space-y-6">
       <section className="panel p-5">
-        <h2 className="text-lg font-semibold text-paper">Добавить пример стиля</h2>
+        <h2 className="text-lg font-semibold text-paper">Добавить пример стиля <FieldHelp helpKey="style.reference" label="Что такое пример стиля?" /></h2>
         <p className="mt-2 text-sm text-fog">
           Пример используется для анализа наблюдаемых характеристик. Система не должна копировать формулировки, уникальные метафоры или структуру текста.
         </p>

@@ -12,6 +12,7 @@ import {
   updateWriterProfileAction,
 } from "@/actions/writer-prompt-modifiers";
 import { WRITER_PRESETS, cleanInstruction, isProtectedModifier, pluralizeInstructions } from "@/lib/writer-prompt-modifiers";
+import { FieldHelp } from "@/components/field-help";
 import type { CompiledWriterPrompt, PromptModifier, WriterProfile } from "@/lib/writer-prompt-modifiers";
 
 const CATEGORIES = ["TONE", "AUDIENCE", "STYLE", "STRUCTURE", "OPENING", "RETENTION", "CTA", "LENGTH", "FACTUALITY", "VOCABULARY", "FORBIDDEN_PATTERN", "CUSTOM"];
@@ -284,7 +285,7 @@ export function WriterProfileEditor({
   return (
     <div className="space-y-6">
       <section className="panel p-5">
-        <h2 className="text-lg font-semibold text-paper">Как Автор будет писать статьи</h2>
+        <h2 className="text-lg font-semibold text-paper">Как Автор будет писать статьи <FieldHelp helpKey="writer.profile" label="Что такое профиль автора?" /></h2>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-line p-3">
             <h3 className="text-xs font-medium uppercase tracking-wider text-fog/60">Автор проекта</h3>

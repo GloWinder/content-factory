@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useActionState } from "react";
 import { useRouter } from "next/navigation";
 import { upsertTokenBudgetAction } from "@/actions/token-efficiency";
+import { FieldHelp } from "@/components/field-help";
 
 type Budget = {
   id: string;
@@ -192,6 +193,7 @@ export function BudgetEditor({
           </label>
           <label className="block text-[10px] text-fog">
             Limit value
+            <FieldHelp helpKey="budget.limitValue" label="Что означает значение лимита?" />
             <input
               name="limitValue"
               type="number"
@@ -217,6 +219,7 @@ export function BudgetEditor({
           </label>
           <label className="block text-[10px] text-fog">
             Action
+            <FieldHelp helpKey="budget.action" label="Что означает действие при превышении?" />
             <select
               name="action"
               className="field mt-1"

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { PageHeader, Section, StatCard } from "@/components/ui";
+import { FieldHelp } from "@/components/field-help";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import {
   MODEL_ROLE_LABELS,
@@ -257,6 +258,12 @@ export default async function ModelRoutingSettingsPage({
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span className="text-paper">Модели</span>
+        <FieldHelp helpKey="model.provider" label="Что такое модель?" />
+      </div>
       <PageHeader
         eyebrow="Settings / Models"
         title="Модели и маршрутизация"

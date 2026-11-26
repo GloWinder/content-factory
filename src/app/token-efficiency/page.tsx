@@ -161,6 +161,11 @@ export default async function TokenEfficiencyPage({
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span className="text-paper">Лимиты и стоимость</span>
+      </div>
       <PageHeader
         eyebrow="Token Efficiency"
         title="Контекст и токены"
