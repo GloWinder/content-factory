@@ -165,6 +165,7 @@ export default async function TokenEfficiencyPage({
         <Link href="/settings" className="hover:text-paper">Настройки</Link>
         <span>→</span>
         <span className="text-paper">Лимиты и стоимость</span>
+        <Link href="/docs?section=budgets" className="ml-auto hover:text-paper">Открыть документацию</Link>
       </div>
       <PageHeader
         eyebrow="Token Efficiency"

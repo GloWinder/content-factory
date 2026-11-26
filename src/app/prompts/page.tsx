@@ -11,9 +11,9 @@ import {
   validatePromptVariables,
 } from "@/lib/prompt-versioning";
 import { ActionForm } from "@/components/action-form";
+import { PromptEditorForm } from "@/components/prompt-editor-form";
 import {
   activatePromptVersionAction,
-  createEditableCopyAction,
   restorePromptVersionAction,
 } from "@/actions/prompt-versioning";
 
@@ -40,6 +40,7 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
         <span>Промпты</span>
         <span>→</span>
         <span className="text-paper">{task.title}</span>
+        <Link href="/docs?section=prompts" className="ml-auto hover:text-paper">Открыть документацию</Link>
       </div>
       <PageHeader
         eyebrow="Prompt Management"
@@ -120,16 +121,7 @@ export default async function PromptsPage({ searchParams }: { searchParams: Prom
       </Section>
 
       <Section title="Создать редактируемую копию" description="Копия неактивна до явной активации. Активная версия не изменяется.">
-        <ActionForm action={createEditableCopyAction} submitLabel="Сохранить как новую неактивную версию">
-          <input type="hidden" name="taskKey" value={taskKey} />
-          <label className="block text-xs text-fog">Инструкция (system)
-            <textarea name="system" className="field mt-1 min-h-40 font-mono" defaultValue={activeSystem} />
-          </label>
-          <label className="mt-2 block text-xs text-fog">Описание изменения
-            <input name="changeSummary" className="field mt-1" placeholder="Например: смягчить тон" />
-          </label>
-          <input type="hidden" name="scope" value="PROJECT" />
-        </ActionForm>
+        <PromptEditorForm taskKey={taskKey} initialSystem={activeSystem} />
       </Section>
     </div>
   );

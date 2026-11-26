@@ -34,7 +34,8 @@ export default async function StyleReferencesPage() {
         <span>Автор и стиль</span>
         <span>→</span>
         <span className="text-paper">Примеры стиля</span>
-        <Link href="/writer-profile" className="ml-auto hover:text-paper">Профиль автора</Link>
+        <Link href="/docs?section=style-references" className="ml-auto hover:text-paper">Открыть документацию</Link>
+        <Link href="/writer-profile" className="hover:text-paper">Профиль автора</Link>
       </div>
       <PageHeader
         eyebrow="Style References"

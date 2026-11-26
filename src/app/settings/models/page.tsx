@@ -263,6 +263,7 @@ export default async function ModelRoutingSettingsPage({
         <span>→</span>
         <span className="text-paper">Модели</span>
         <FieldHelp helpKey="model.provider" label="Что такое модель?" />
+        <Link href="/docs?section=models" className="ml-auto hover:text-paper">Открыть документацию</Link>
       </div>
       <PageHeader
         eyebrow="Settings / Models"

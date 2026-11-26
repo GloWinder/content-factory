@@ -1,26 +1,95 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { getUxHelp } from "@/lib/ux-help";
 
-export function FieldHelp({ helpKey, label = "Что означает эта настройка?" }: { helpKey: string; label?: string }) {
-  const [open, setOpen] = useState(false);
+export function FieldHelp({
+  helpKey,
+  label = "Что означает эта настройка?",
+}: {
+  helpKey: string;
+  label?: string;
+}) {
   const help = getUxHelp(helpKey);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tooltipId = useId();
+
+  const cancelTimers = () => {
+    if (openTimer.current) clearTimeout(openTimer.current);
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    openTimer.current = null;
+    closeTimer.current = null;
+  };
+
+  const scheduleOpen = () => {
+    cancelTimers();
+    openTimer.current = setTimeout(() => setOpen(true), 80);
+  };
+
+  const scheduleClose = () => {
+    cancelTimers();
+    closeTimer.current = setTimeout(() => setOpen(false), 120);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        !triggerRef.current?.contains(target) &&
+        !popupRef.current?.contains(target)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
+  useEffect(() => cancelTimers, []);
+
   if (!help) return null;
 
   return (
-    <span className="relative inline-flex">
+    <span className="relative inline-flex align-middle">
       <button
+        ref={triggerRef}
         type="button"
         aria-label={label}
         aria-expanded={open}
+        aria-describedby={open ? tooltipId : undefined}
+        onMouseEnter={scheduleOpen}
+        onMouseLeave={scheduleClose}
+        onFocus={scheduleOpen}
+        onBlur={scheduleClose}
         onClick={() => setOpen((value) => !value)}
-        className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line text-[10px] text-fog hover:text-paper"
+        className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line text-[10px] text-fog hover:text-paper focus:outline-none focus-visible:ring-1 focus-visible:ring-lime/60"
       >
         ?
       </button>
       {open && (
-        <div className="absolute left-0 top-5 z-20 w-72 rounded-lg border border-line bg-panel p-3 text-xs text-fog-2 shadow-lg">
+        <div
+          ref={popupRef}
+          id={tooltipId}
+          role="tooltip"
+          onMouseEnter={scheduleOpen}
+          onMouseLeave={scheduleClose}
+          className="absolute left-0 top-5 z-30 max-w-[280px] rounded-lg border border-line bg-panel p-3 text-xs leading-relaxed text-fog-2 shadow-lg"
+        >
           <div className="font-medium text-paper">{help.title}</div>
           <p className="mt-1">{help.short}</p>
           {help.effect && <p className="mt-2"><span className="text-fog/60">Влияет:</span> {help.effect}</p>}
@@ -29,7 +98,11 @@ export function FieldHelp({ helpKey, label = "Что означает эта н�
           {help.risk && <p className="mt-1"><span className="text-fog/60">Риск:</span> {help.risk}</p>}
           {help.scope && <p className="mt-1"><span className="text-fog/60">Область:</span> {help.scope}</p>}
           {help.costImpact && <p className="mt-1"><span className="text-fog/60">Стоимость:</span> {help.costImpact}</p>}
-          {help.docsRoute && <a href={help.docsRoute} className="mt-2 inline-block text-cyan hover:underline">Подробнее</a>}
+          {help.docsRoute && (
+            <a href={help.docsRoute} className="mt-2 inline-block text-cyan underline hover:text-lime">
+              Подробнее
+            </a>
+          )}
         </div>
       )}
     </span>

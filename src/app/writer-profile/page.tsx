@@ -58,7 +58,8 @@ export default async function WriterProfilePage() {
         <span>Автор и стиль</span>
         <span>→</span>
         <span className="text-paper">Профиль автора</span>
-        <Link href="/style-references" className="ml-auto hover:text-paper">Примеры стиля</Link>
+        <Link href="/docs?section=writer-profile" className="ml-auto hover:text-paper">Открыть документацию</Link>
+        <Link href="/style-references" className="hover:text-paper">Примеры стиля</Link>
       </div>
       <PageHeader
         eyebrow="Writer Profile"
