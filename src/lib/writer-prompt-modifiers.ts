@@ -313,6 +313,27 @@ function simpleHash(value: string): string {
   return hash.toString(16).padStart(8, "0");
 }
 
+function defaultModifierDefinitions(profileId: string) {
+  return [{ profileId: profileId, category: "FACTUALITY", instruction: "Писать для аудитории, указанной в Brief.", strength: "REQUIRED", priority: 10, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
+      { profileId: profileId, category: "STRUCTURE", instruction: "Сохранять выбранную Concept, период, количество шагов и ключевую структуру Brief.", strength: "REQUIRED", priority: 20, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
+      { profileId: profileId, category: "FACTUALITY", instruction: "Если требуется изменить ключевой параметр Brief, вернуть warning, а не менять молча.", strength: "REQUIRED", priority: 30, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
+      { profileId: profileId, category: "CTA", instruction: "Выполнять CTA из Brief.", strength: "REQUIRED", priority: 40, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
+      { category: "RETENTION", instruction: "Реализовывать указанную retention mechanics.", strength: "REQUIRED", priority: 50, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "LENGTH", instruction: "Для DZEN ориентироваться примерно на 3700 символов.", strength: "PREFERRED", priority: 60, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "FACTUALITY", instruction: "Не выдумывать Sources, статистику, исследования, экспертов и цитаты.", strength: "REQUIRED", priority: 70, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "FACTUALITY", instruction: "Отделять гипотезы от подтверждённых фактов.", strength: "REQUIRED", priority: 80, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "FACTUALITY", instruction: "Сохранять Required Claims и соблюдать Forbidden Claims.", strength: "REQUIRED", priority: 90, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "STYLE", instruction: "Писать естественным разговорным русским языком.", strength: "PREFERRED", priority: 100, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "STYLE", instruction: "Быстро переходить к пользе и использовать короткое конкретное вступление.", strength: "PREFERRED", priority: 110, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "VOCABULARY", instruction: "Использовать простые слова и бытовые примеры.", strength: "PREFERRED", priority: 120, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "TONE", instruction: "Использовать мягкий неназидательный тон.", strength: "PREFERRED", priority: 130, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "STYLE", instruction: "Чередовать короткие и средние предложения.", strength: "PREFERRED", priority: 140, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "STYLE", instruction: "Давать практический вывод в каждом смысловом блоке.", strength: "PREFERRED", priority: 150, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "STYLE", instruction: "Использовать естественные переходы и вывод без полного повторения статьи.", strength: "PREFERRED", priority: 160, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "FORBIDDEN_PATTERN", instruction: "Не использовать «в современном мире», «ни для кого не секрет», «давайте разберёмся», пустое «важно понимать», канцелярит, искусственную срочность, гарантии результата, неподтверждённые числа, выдуманные Sources, механическое растягивание до target length, повторение одного вывода разными словами.", strength: "FORBIDDEN", priority: 1, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },
+      { category: "FORBIDDEN_PATTERN", instruction: "Не изменять аудиторию без явной инструкции и не изменять выбранную Concept без warning.", strength: "FORBIDDEN", priority: 2, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profileId },];
+}
+
 export async function ensureDefaultWriterProfile(projectId: string): Promise<WriterProfile> {
   const existing = await prisma.writerProfile.findFirst({ where: { projectId, isDefault: true }, orderBy: { createdAt: "asc" } });
   if (existing) return existing as WriterProfile;
@@ -330,26 +351,7 @@ export async function ensureDefaultWriterProfile(projectId: string): Promise<Wri
     },
   });
   await prisma.promptModifier.createMany({
-    data: [
-      { profileId: profile.id, category: "FACTUALITY", instruction: "Писать для аудитории, указанной в Brief.", strength: "REQUIRED", priority: 10, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
-      { profileId: profile.id, category: "STRUCTURE", instruction: "Сохранять выбранную Concept, период, количество шагов и ключевую структуру Brief.", strength: "REQUIRED", priority: 20, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
-      { profileId: profile.id, category: "FACTUALITY", instruction: "Если требуется изменить ключевой параметр Brief, вернуть warning, а не менять молча.", strength: "REQUIRED", priority: 30, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
-      { profileId: profile.id, category: "CTA", instruction: "Выполнять CTA из Brief.", strength: "REQUIRED", priority: 40, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT" },
-      { category: "RETENTION", instruction: "Реализовывать указанную retention mechanics.", strength: "REQUIRED", priority: 50, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "LENGTH", instruction: "Для DZEN ориентироваться примерно на 3700 символов.", strength: "PREFERRED", priority: 60, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "FACTUALITY", instruction: "Не выдумывать Sources, статистику, исследования, экспертов и цитаты.", strength: "REQUIRED", priority: 70, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "FACTUALITY", instruction: "Отделять гипотезы от подтверждённых фактов.", strength: "REQUIRED", priority: 80, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "FACTUALITY", instruction: "Сохранять Required Claims и соблюдать Forbidden Claims.", strength: "REQUIRED", priority: 90, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "STYLE", instruction: "Писать естественным разговорным русским языком.", strength: "PREFERRED", priority: 100, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "STYLE", instruction: "Быстро переходить к пользе и использовать короткое конкретное вступление.", strength: "PREFERRED", priority: 110, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "VOCABULARY", instruction: "Использовать простые слова и бытовые примеры.", strength: "PREFERRED", priority: 120, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "TONE", instruction: "Использовать мягкий неназидательный тон.", strength: "PREFERRED", priority: 130, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "STYLE", instruction: "Чередовать короткие и средние предложения.", strength: "PREFERRED", priority: 140, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "STYLE", instruction: "Давать практический вывод в каждом смысловом блоке.", strength: "PREFERRED", priority: 150, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "STYLE", instruction: "Использовать естественные переходы и вывод без полного повторения статьи.", strength: "PREFERRED", priority: 160, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "FORBIDDEN_PATTERN", instruction: "Не использовать «в современном мире», «ни для кого не секрет», «давайте разберёмся», пустое «важно понимать», канцелярит, искусственную срочность, гарантии результата, неподтверждённые числа, выдуманные Sources, механическое растягивание до target length, повторение одного вывода разными словами.", strength: "FORBIDDEN", priority: 1, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-      { category: "FORBIDDEN_PATTERN", instruction: "Не изменять аудиторию без явной инструкции и не изменять выбранную Concept без warning.", strength: "FORBIDDEN", priority: 2, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", profileId: profile.id },
-    ],
+    data: defaultModifierDefinitions(profile.id),
   });
   return profile as WriterProfile;
 }
@@ -374,6 +376,11 @@ export async function createWriterProfile(input: { projectId: string; name: stri
       version: 1,
     },
   }) as Promise<WriterProfile>;
+}
+
+export async function getPromptModifier(id: string): Promise<PromptModifier | null> {
+  const row = await prisma.promptModifier.findUnique({ where: { id } });
+  return row ? normalizeModifierRow(row as Record<string, unknown>) : null;
 }
 
 export async function listPromptModifiers(profileId: string): Promise<PromptModifier[]> {
@@ -638,4 +645,40 @@ export async function updateWriterProfile(id: string, input: {
       version: { increment: 1 },
     },
   }) as Promise<WriterProfile>;
+}
+export function cleanInstruction(value: string): string {
+  let text = value.trim().replace(/\s+/g, " ");
+  text = text.replace(/\.+/g, ".");
+  text = text.replace(/;\./g, ";");
+  text = text.replace(/\.\;/g, ".");
+  text = text.replace(/[;,.]+$/, "");
+  if (!/[.!?…]$/.test(text)) text += ".";
+  return text;
+}
+
+export function pluralizeInstructions(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} инструкция`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} инструкции`;
+  return `${count} инструкций`;
+}
+
+export function isProtectedModifier(modifier: PromptModifier): boolean {
+  return modifier.source === "PROJECT_DEFAULT" && modifier.strength === "REQUIRED";
+}
+
+export async function restoreDefaultModifiers(profileId: string): Promise<number> {
+  const existing = await prisma.promptModifier.findMany({ where: { profileId }, select: { instruction: true } });
+  const existingInstructions = new Set(existing.map((item) => item.instruction.trim().toLowerCase()));
+  let created = 0;
+  for (const definition of defaultModifierDefinitions(profileId)) {
+    if (existingInstructions.has(definition.instruction.trim().toLowerCase())) continue;
+    await prisma.promptModifier.create({ data: definition });
+    created += 1;
+  }
+  if (created > 0) {
+    await prisma.writerProfile.update({ where: { id: profileId }, data: { version: { increment: 1 } } });
+  }
+  return created;
 }

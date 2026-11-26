@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   WRITER_PRESETS,
   assessConceptBriefPreservation,
+  cleanInstruction,
   compileWriterPrompt,
+  isProtectedModifier,
   normalizeCategory,
   normalizeScope,
   normalizeSource,
   normalizeStrength,
+  pluralizeInstructions,
   resolveWriterContextData,
   sortModifiers,
   type PromptModifier,
@@ -94,6 +97,26 @@ describe("writer prompt modifiers core", () => {
     expect(result.channel).toBe("Канал не указан");
     expect(result.isUnknownAudience).toBe(true);
     expect(result.isUnknownChannel).toBe(true);
+  });
+
+  it("normalizes punctuation without double dots or semicolon-dot", () => {
+    expect(cleanInstruction("Используй мягкий тон.;")).toBe("Используй мягкий тон.");
+    expect(cleanInstruction("Не используй канцелярит..")).toBe("Не используй канцелярит.");
+    expect(cleanInstruction("Пиши просто")).toBe("Пиши просто.");
+  });
+
+  it("pluralizes instructions correctly", () => {
+    expect(pluralizeInstructions(1)).toBe("1 инструкция");
+    expect(pluralizeInstructions(2)).toBe("2 инструкции");
+    expect(pluralizeInstructions(5)).toBe("5 инструкций");
+    expect(pluralizeInstructions(31)).toBe("31 инструкция");
+  });
+
+  it("protects required project-default rules", () => {
+    const modifier = {
+      id: "m1", profileId: "p1", category: "FACTUALITY", instruction: "Не выдумывать.", strength: "REQUIRED", priority: 10, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date(),
+    } as PromptModifier;
+    expect(isProtectedModifier(modifier)).toBe(true);
   });
 
   it("has six visible presets", () => {

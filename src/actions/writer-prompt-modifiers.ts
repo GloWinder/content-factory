@@ -11,7 +11,10 @@ import {
   createWriterProfile,
   deletePromptModifier,
   ensureDefaultWriterProfile,
+  getPromptModifier,
+  isProtectedModifier,
   listWriterProfiles,
+  restoreDefaultModifiers,
   updatePromptModifier,
   updateWriterProfile,
   compileProfile,
@@ -110,6 +113,10 @@ export async function updatePromptModifierAction(_prev: ActionState, formData: F
     if (!raw.modifierId) return { ok: false, message: "Не указан Modifier." };
     const parsed = parseWith(modifierSchema, raw);
     if (!parsed.success) return parsed.state;
+    const existing = await getPromptModifier(raw.modifierId);
+    if (existing && isProtectedModifier(existing) && parsed.data.enabled === false && raw.confirm !== "DISABLE_PROTECTED_RULE") {
+      return { ok: false, message: "Системное правило безопасности нельзя отключить без явного подтверждения." };
+    }
     const modifier = await updatePromptModifier({ id: raw.modifierId,
       category: parsed.data.category,
       instruction: parsed.data.instruction,
@@ -127,9 +134,23 @@ export async function deletePromptModifierAction(_prev: ActionState, formData: F
   return runAction("writer_modifier.delete", async () => {
     const raw = formToObject(formData);
     if (!raw.modifierId) return { ok: false, message: "Не указан Modifier." };
+    const modifier = await (await import("@/lib/writer-prompt-modifiers")).getPromptModifier(raw.modifierId);
+    if (modifier && isProtectedModifier(modifier)) {
+      return { ok: false, message: "Системное правило безопасности нельзя удалить." };
+    }
     await deletePromptModifier(raw.modifierId);
     revalidate();
     return actionOk("Правило удалено.");
+  });
+}
+
+export async function restoreDefaultModifiersAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
+  return runAction("writer_modifier.restore_defaults", async () => {
+    const raw = formToObject(formData);
+    if (!raw.profileId) return { ok: false, message: "Не указан WriterProfile." };
+    const restored = await restoreDefaultModifiers(raw.profileId);
+    revalidate();
+    return actionOk(`Базовые правила восстановлены: добавлено ${restored}.`);
   });
 }
 
