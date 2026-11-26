@@ -51,6 +51,7 @@ model Project {
   brandProfile                     BrandProfile?
   brandVersions                    BrandVersion[]
   writerProfiles                   WriterProfile[]
+  styleReferences                  StyleReference[]
   channels                         Channel[]
   wordstatRuns                     WordstatRun[]
   comprehensiveResearches          ComprehensiveResearch[]
@@ -721,6 +722,7 @@ model ArticleVersion {
   createdAt  DateTime @default(now())
 
   article             Article               @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  styleReferences StyleReference[]
   criticReports       ContentCriticReport[]
   calibrationArticles CalibrationArticle[]
 
@@ -2675,6 +2677,7 @@ model WriterProfile {
   project   Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   modifiers PromptModifier[]
   articles  Article[]
+  styleReferences StyleReference[]
 
   @@unique([projectId, name])
   @@index([projectId, active])
@@ -2695,7 +2698,56 @@ model PromptModifier {
   updatedAt      DateTime @updatedAt
 
   profile WriterProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  styleObservations StyleObservation[]
 
   @@index([profileId, enabled, priority])
 }
 
+
+model StyleReference {
+  id               String   @id @default(cuid())
+  projectId        String
+  profileId        String
+  name             String
+  referenceType    String   @default("TEXT")
+  polarity         String   @default("POSITIVE")
+  sourceText       String
+  articleVersionId String?
+  ownershipStatus  String   @default("USER_OWNED")
+  allowedUse       String   @default("STYLE_ANALYSIS_ONLY")
+  notes            String?
+  enabled          Boolean  @default(true)
+  status           String   @default("DRAFT")
+  version          Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  profile        WriterProfile     @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  articleVersion ArticleVersion?   @relation(fields: [articleVersionId], references: [id], onDelete: SetNull)
+  observations   StyleObservation[]
+
+  @@index([projectId, profileId, polarity])
+}
+
+model StyleObservation {
+  id                String   @id @default(cuid())
+  referenceId       String
+  featureKey        String
+  label             String
+  description       String?
+  polarity          String   @default("POSITIVE")
+  valueJson         String   @default("{}")
+  confidence        String   @default("MEDIUM")
+  extractionMethod  String   @default("DETERMINISTIC")
+  selected          Boolean  @default(false)
+  editedByUser      Boolean  @default(false)
+  promptModifierId  String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  reference      StyleReference  @relation(fields: [referenceId], references: [id], onDelete: Cascade)
+  promptModifier PromptModifier? @relation(fields: [promptModifierId], references: [id], onDelete: SetNull)
+
+  @@index([referenceId, selected])
+}
