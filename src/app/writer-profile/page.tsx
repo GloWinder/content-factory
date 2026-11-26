@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { PageHeader, Section } from "@/components/ui";
@@ -51,6 +52,14 @@ export default async function WriterProfilePage() {
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span>Автор и стиль</span>
+        <span>→</span>
+        <span className="text-paper">Профиль автора</span>
+        <Link href="/style-references" className="ml-auto hover:text-paper">Примеры стиля</Link>
+      </div>
       <PageHeader
         eyebrow="Writer Profile"
         title="Как писать статьи проекта"

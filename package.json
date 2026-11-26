@@ -43,7 +43,8 @@
     "topic-discovery:package": "tsx scripts/build-topic-discovery-package.ts",
     "topic-discovery:smoke": "tsx scripts/topic-discovery-smoke-test.ts",
     "setup": "prisma generate && prisma migrate deploy && npm run db:seed",
-    "test:e2e:writer-style-references": "tsx scripts/e2e-writer-style-references.ts"
+    "test:e2e:writer-style-references": "tsx scripts/e2e-writer-style-references.ts",
+    "test:e2e:writer-style-navigation": "tsx scripts/e2e-writer-style-navigation.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

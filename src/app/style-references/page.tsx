@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { PageHeader, Section } from "@/components/ui";
@@ -27,6 +28,14 @@ export default async function StyleReferencesPage() {
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span>Автор и стиль</span>
+        <span>→</span>
+        <span className="text-paper">Примеры стиля</span>
+        <Link href="/writer-profile" className="ml-auto hover:text-paper">Профиль автора</Link>
+      </div>
       <PageHeader
         eyebrow="Style References"
         title="Примеры стиля"

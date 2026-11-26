@@ -460,6 +460,25 @@ export default async function SettingsPage() {
       </Section>
 
       <Section
+        title="Автор и стиль"
+        description="Настройте, как автор пишет статьи проекта, и добавьте хорошие или нежелательные примеры стиля"
+        className="mb-5"
+      >
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-line bg-ink/30 p-4">
+            <h3 className="text-sm font-medium text-paper">Профиль автора</h3>
+            <p className="mt-1 text-xs text-fog-2">Тон, аудитория, структура, запреты и правила написания.</p>
+            <Link href="/writer-profile" className="btn mt-3 !px-2.5 !py-1.5 !text-[11px]">Настроить автора</Link>
+          </div>
+          <div className="rounded-lg border border-line bg-ink/30 p-4">
+            <h3 className="text-sm font-medium text-paper">Примеры стиля</h3>
+            <p className="mt-1 text-xs text-fog-2">Добавьте хорошие и плохие примеры, проверьте найденные особенности и сохраните подтверждённые правила.</p>
+            <Link href="/style-references" className="btn mt-3 !px-2.5 !py-1.5 !text-[11px]">Управлять примерами</Link>
+          </div>
+        </div>
+      </Section>
+
+      <Section
         title="Model Routing"
         description="TOPIC_DISCOVERY · решение подтверждено человеком"
         className="mb-5"
