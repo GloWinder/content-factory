@@ -31,10 +31,9 @@ async function main() {
     step("default profile", Boolean(profile.id && profile.isDefault), profile.id);
     const presetCreated = await applyPreset(profile.id, "practical_helper");
     step("preset apply", presetCreated >= 0, `created=${presetCreated}`);
-    const beforeModifiers = await listPromptModifiers(profile.id);
     const custom = await createPromptModifier({ profileId: profile.id, category: "TONE", instruction: "Не пиши слишком строго.", strength: "REQUIRED", priority: 5, enabled: true, scope: "ARTICLE", source: "USER_CREATED" });
     step("custom modifier", Boolean(custom.id), custom.id);
-    const modifiers = await listPromptModifiers(profile.id);
+    await listPromptModifiers(profile.id);
     step("no duplicate preset on reapply", (await applyPreset(profile.id, "practical_helper")) === 0, "reapply created 0");
     const compiled1 = await compileProfile(profile.id, { channel: "DZEN", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: 3700 });
     const compiled2 = await compileProfile(profile.id, { channel: "DZEN", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: 3700 });

@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   WRITER_PRESETS,
-  applyPreset,
   assessConceptBriefPreservation,
   compileWriterPrompt,
-  ensureDefaultWriterProfile,
   normalizeCategory,
   normalizeScope,
   normalizeSource,
   normalizeStrength,
+  resolveWriterContextData,
   sortModifiers,
   type PromptModifier,
 } from "@/lib/writer-prompt-modifiers";
@@ -74,6 +73,27 @@ describe("writer prompt modifiers core", () => {
     expect(result.ok).toBe(false);
     expect(result.warnings.join(" ")).toContain("7 дней");
     expect(result.warnings.join(" ")).toContain("4–5 групп");
+  });
+
+  it("resolves audience and channel without substituting project name or environment", () => {
+    const result = resolveWriterContextData({
+      projectAudience: "Операционные директора",
+      projectChannel: "Блог на сайте",
+      articleAudience: "BI-команды",
+      articleChannel: "Telegram",
+    });
+    expect(result.audience).toBe("BI-команды");
+    expect(result.channel).toBe("Telegram");
+    expect(result.audience).not.toBe("Пульс — операционная аналитика");
+    expect(result.channel).not.toBe("TEST");
+  });
+
+  it("shows honest unknown audience and channel", () => {
+    const result = resolveWriterContextData({});
+    expect(result.audience).toBe("Аудитория не указана");
+    expect(result.channel).toBe("Канал не указан");
+    expect(result.isUnknownAudience).toBe(true);
+    expect(result.isUnknownChannel).toBe(true);
   });
 
   it("has six visible presets", () => {

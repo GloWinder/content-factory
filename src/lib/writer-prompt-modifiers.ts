@@ -497,6 +497,91 @@ export async function compileProfile(profileId: string, context: {
   });
 }
 
+export type WriterContextResolution = {
+  audience: string;
+  audienceSource: string;
+  channel: string;
+  channelSource: string;
+  isUnknownAudience: boolean;
+  isUnknownChannel: boolean;
+};
+
+export function resolveWriterContextData(input: {
+  articleAudience?: string | null;
+  factoryRunAudience?: string | null;
+  projectAudience?: string | null;
+  articleChannel?: string | null;
+  factoryRunChannel?: string | null;
+  projectChannel?: string | null;
+}): WriterContextResolution {
+  let audience = "Аудитория не указана";
+  let audienceSource = "UNKNOWN";
+  if (input.articleAudience?.trim()) {
+    audience = input.articleAudience.trim();
+    audienceSource = "Brief / Article";
+  } else if (input.factoryRunAudience?.trim()) {
+    audience = input.factoryRunAudience.trim();
+    audienceSource = "FactoryRun";
+  } else if (input.projectAudience?.trim()) {
+    audience = input.projectAudience.trim();
+    audienceSource = "Project";
+  }
+
+  let channel = "Канал не указан";
+  let channelSource = "UNKNOWN";
+  if (input.articleChannel?.trim()) {
+    channel = input.articleChannel.trim();
+    channelSource = "Article";
+  } else if (input.factoryRunChannel?.trim()) {
+    channel = mapFactoryChannel(input.factoryRunChannel.trim());
+    channelSource = "FactoryRun";
+  } else if (input.projectChannel?.trim()) {
+    channel = input.projectChannel.trim();
+    channelSource = "Project";
+  }
+
+  return {
+    audience,
+    audienceSource,
+    channel,
+    channelSource,
+    isUnknownAudience: audience === "Аудитория не указана",
+    isUnknownChannel: channel === "Канал не указан",
+  };
+}
+
+function mapFactoryChannel(value: string): string {
+  if (value === "DZEN") return "Дзен";
+  if (value === "OWN_WEBSITE") return "Собственный сайт";
+  return value;
+}
+
+export async function resolveWriterContext(input: {
+  projectId: string;
+  articleId?: string | null;
+}): Promise<WriterContextResolution> {
+  const brand = await prisma.brandProfile.findUnique({ where: { projectId: input.projectId } });
+  const audiences = await prisma.audience.findMany({ where: { projectId: input.projectId }, orderBy: { createdAt: "asc" } });
+  const channels = await prisma.channel.findMany({ where: { projectId: input.projectId }, orderBy: [{ priority: "desc" }, { createdAt: "asc" }] });
+  const projectAudience = brand?.targetAudience?.trim() || audiences[0]?.name || null;
+  const projectChannel = channels.find((channel) => channel.status === "active")?.name || channels[0]?.name || null;
+
+  let articleAudience: string | null = null;
+  let articleChannel: string | null = null;
+  if (input.articleId) {
+    const article = await prisma.article.findUnique({ where: { id: input.articleId }, include: { channel: true, brief: true } });
+    articleAudience = article?.brief?.targetAudience?.trim() || article?.brief?.segment?.trim() || null;
+    articleChannel = article?.channel?.name?.trim() || null;
+  }
+
+  return resolveWriterContextData({
+    articleAudience,
+    projectAudience,
+    articleChannel,
+    projectChannel,
+  });
+}
+
 export function summarizeProfile(profile: WriterProfile, modifiers: PromptModifier[]): string {
   const enabled = modifiers.filter((modifier) => modifier.enabled);
   const required = enabled.filter((modifier) => modifier.strength === "REQUIRED").length;
