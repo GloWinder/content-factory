@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { formatDateTime, formatNumber, truncate } from "@/lib/format";
 import { RESEARCH_STATUS_META, RESEARCH_TRANSITIONS } from "@/lib/statuses";
-import { addSeedQueryAction, transitionResearchAction } from "@/actions/research";
+import { addSeedQueryAction, approveResearchAction, revokeResearchApprovalAction, transitionResearchAction } from "@/actions/research";
+import { evaluateResearchReadiness } from "@/lib/research-readiness";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 import { PageHeader, Section, StatusBadge, StatCard, EmptyState, Priority, KeyValue } from "@/components/ui";
@@ -45,6 +46,9 @@ export default async function ResearchDetailPage({
   });
 
   const transitions = RESEARCH_TRANSITIONS[run.status as keyof typeof RESEARCH_TRANSITIONS] ?? [];
+
+  const readiness = await evaluateResearchReadiness({ projectId: project.id, researchId: run.id });
+  const approved = run.approvedAt !== null;
 
   return (
     <div className="animate-fade-up">
@@ -249,6 +253,90 @@ export default async function ResearchDetailPage({
             <KeyValue label="Начато">{formatDateTime(run.startedAt)}</KeyValue>
             <KeyValue label="Завершено">{formatDateTime(run.completedAt)}</KeyValue>
             <KeyValue label="Обновлено">{formatDateTime(run.updatedAt)}</KeyValue>
+          </Section>
+
+          <Section title="Утверждение" description="Только человек утверждает исследование">
+            {approved ? (
+              <div className="space-y-2">
+                <div className="rounded-lg border border-lime/25 bg-lime/[0.06] p-3">
+                  <div className="text-[10px] text-lime">
+                    Утверждено {formatDateTime(run.approvedAt)} · {run.approvedBy ?? "local-user"}
+                  </div>
+                  {run.approvalFingerprint && (
+                    <div className="mt-1 font-mono text-[9px] text-fog/50">
+                      fingerprint: {run.approvalFingerprint}
+                    </div>
+                  )}
+                </div>
+                {!readiness.ready && (
+                  <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-2.5 text-[10px] leading-relaxed text-amber">
+                    Данные изменились после утверждения. Проверьте готовность и утвердите повторно.
+                  </div>
+                )}
+                <ActionForm
+                  action={revokeResearchApprovalAction}
+                  submitLabel="Снять утверждение"
+                  variant="default"
+                >
+                  <input type="hidden" name="researchRunId" value={run.id} />
+                  <input name="reason" className="field" placeholder="Причина снятия (необязательно)" />
+                </ActionForm>
+              </div>
+            ) : readiness.ready ? (
+              <ActionForm
+                action={approveResearchAction}
+                submitLabel="Утвердить исследование"
+                variant="primary"
+              >
+                <input type="hidden" name="researchRunId" value={run.id} />
+                <input name="note" className="field" placeholder="Комментарий (необязательно)" />
+                <p className="text-[9px] leading-relaxed text-fog/60">
+                  Готовность подтверждена по {readiness.checks.length} проверкам. Утверждение
+                  фиксируется в журнале аудита вместе со снимком готовности.
+                </p>
+              </ActionForm>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-3">
+                  <div className="font-mono text-[9px] uppercase tracking-wider text-amber">
+                    Утверждение заблокировано
+                  </div>
+                  <ul className="mt-1 list-inside list-disc space-y-0.5 text-[10px] leading-relaxed text-amber/90">
+                    {[...readiness.blockingReasons, ...readiness.requiredNextActions].map(
+                      (item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ),
+                    )}
+                  </ul>
+                </div>
+                <div className="space-y-1.5">
+                  {readiness.checks.map((check) => (
+                    <div
+                      key={check.key}
+                      className="flex items-start gap-2 rounded-lg border border-line-soft bg-ink/30 p-2"
+                    >
+                      <span className={check.ok ? "text-lime" : "text-rose"}>
+                        {check.ok ? "✓" : "✗"}
+                      </span>
+                      <div>
+                        <div className="text-[10px] text-fog-2">{check.label}</div>
+                        <p className="text-[9px] leading-relaxed text-fog/60">{check.detail}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {readiness.missingData.length > 0 && (
+                  <div className="rounded-lg border border-line-soft bg-ink/30 p-2">
+                    <div className="label">Нет данных (UNKNOWN, не придумываем)</div>
+                    <ul className="list-inside list-disc space-y-0.5 text-[10px] text-fog">
+                      {readiness.missingData.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </Section>
 
           <Section title="Кластеры" description="Группы запросов">

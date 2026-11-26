@@ -18,12 +18,18 @@ import { suggestTopicFormat } from "@/lib/topic-formats";
 import { initialTopicScoreValues } from "@/lib/topic-score";
 import {
   directionDecisionSchema,
+  directionFindByKeywordsSchema,
   directionGenerateTopicsSchema,
   directionRejectSchema,
   directionSchema,
   directionSplitSchema,
   directionTopicsSchema,
 } from "@/lib/validation";
+import {
+  discoverDirectionCandidates,
+  findSemanticDuplicateDirection,
+  type DirectionCandidate,
+} from "@/lib/direction-discovery";
 
 function revalidateDirections() {
   revalidatePath("/directions");
@@ -795,6 +801,408 @@ export async function generateTopicsFromDirectionAction(
     revalidateDirections();
     return actionOk(
       `Собрано тем: ${created}. Пропущено кластеров: ${skipped}. Проверьте формат и угол перед брифом.`,
+    );
+  });
+}
+
+/**
+ * «Найти ещё направления»: батч новых кандидатов из реальных данных проекта.
+ * Не перезаписывает существующие направления; точные дубли пропускает,
+ * семантические помечает как POSSIBLE_DUPLICATE. Не делает model call,
+ * не делает network call.
+ */
+export async function findMoreDirectionsAction(
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  return runAction("direction.findMore", async () => {
+    const project = await getDefaultProject();
+    const candidates = await discoverDirectionCandidates(project.id);
+    if (candidates.length === 0) {
+      return actionFail(
+        "Не нашлось данных для новых направлений: добавьте ниши, боли, потребности, продукты, конкурентов или кластеры.",
+      );
+    }
+
+    const parentBatchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let created = 0;
+    let exactDup = 0;
+    let possibleDup = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const candidate of candidates) {
+        const dup = await findSemanticDuplicateDirection(project.id, candidate.name);
+        if (dup?.kind === "exact") {
+          exactDup += 1;
+          continue;
+        }
+        const isPossibleDup = dup?.kind === "possible";
+        if (isPossibleDup) possibleDup += 1;
+
+        await tx.direction.create({
+          data: {
+            projectId: project.id,
+            name: candidate.name,
+            slug: candidate.slug,
+            description: candidate.description,
+            nicheId: candidate.nicheId,
+            productId: candidate.productId,
+            mainPainId: candidate.mainPainId,
+            mainNeedId: candidate.mainNeedId,
+            targetAudience: candidate.targetAudience,
+            targetSegment: candidate.targetSegment,
+            funnelStage: candidate.funnelStage,
+            goal: candidate.goal,
+            commercialLink: candidate.commercialLink,
+            expertise: candidate.expertise,
+            formats: candidate.formats,
+            recommendedMaterials: candidate.recommendedMaterials,
+            evidence: candidate.evidence,
+            assumptions: candidate.assumptions,
+            status: "draft",
+            priority: candidate.recommendedMaterials,
+            testRunId: project.activeTestRunId ?? null,
+          },
+        });
+        created += 1;
+      }
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "direction.findMore",
+        entityType: "direction",
+        summary: `Батч «Найти ещё направления»: создано направлений ${created}, точных дублей ${exactDup}, возможных дублей ${possibleDup}`,
+        details: { batchId: parentBatchId },
+      });
+    });
+
+    revalidateDirections();
+    return actionOk(
+      `Найдено направлений: ${created}. Точные дубли пропущены: ${exactDup}. Возможные дубли: ${possibleDup} (проверьте и объедините).`,
+    );
+  });
+}
+
+/**
+ * «Найти направления по ключевым словам»: мультиполя ввода.
+ * Для каждого ключевого слова ищем реальное подтверждение в данных проекта,
+ * иначе создаём гипотезу модели (MODEL_HYPOTHESIS, спрос не придумываем).
+ */
+export async function findDirectionsByKeywordsAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("direction.findByKeywords", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(directionFindByKeywordsSchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+
+    const keywords = parsed.data.keywords
+      .split(/[\n,;]+/)
+      .map((item) => item.replace(/^[-*•\d.\s]+/, "").trim())
+      .filter(Boolean);
+    if (keywords.length === 0) {
+      return actionFail("Укажите хотя бы одно ключевое слово.");
+    }
+    if (keywords.length > 30) {
+      return actionFail("За один раз — не более 30 ключевых слов.");
+    }
+
+    const excluded = parsed.data.excludedKeywords
+      ? parsed.data.excludedKeywords
+          .split(/[\n,;]+/)
+          .map((item) => item.replace(/^[-*•\d.\s]+/, "").trim())
+          .filter(Boolean)
+      : [];
+
+    const lowered = keywords.map((keyword) => keyword.toLowerCase());
+    const excludedLowered = excluded.map((keyword) => keyword.toLowerCase());
+
+    const [
+      niches,
+      pains,
+      needs,
+      products,
+      competitors,
+      clusters,
+    ] = await Promise.all([
+      prisma.niche.findMany({
+        where: { projectId: project.id, status: { not: "ARCHIVED" } },
+        select: { id: true, name: true, description: true, audience: true },
+        take: 50,
+      }),
+      prisma.painPoint.findMany({
+        where: { projectId: project.id, excluded: false, mergedIntoId: null },
+        select: { id: true, title: true, description: true, segment: true },
+        take: 50,
+      }),
+      prisma.audienceNeed.findMany({
+        where: { projectId: project.id },
+        select: { id: true, title: true, description: true },
+        take: 50,
+      }),
+      prisma.product.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true },
+        take: 50,
+      }),
+      prisma.competitor.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true },
+        take: 50,
+      }),
+      prisma.keywordCluster.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true, intent: true },
+        take: 50,
+      }),
+    ]);
+
+    const matchText = (text: string | null | undefined): boolean => {
+      if (!text) return false;
+      const lower = text.toLowerCase();
+      if (excludedLowered.some((ex) => lower.includes(ex))) return false;
+      return lowered.some((kw) => lower.includes(kw));
+    };
+
+    const candidates: Array<Omit<DirectionCandidate, "slug">> = [];
+
+    for (const niche of niches) {
+      if (!matchText(`${niche.name} ${niche.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по нише "${niche.name}"`,
+        description: niche.description ?? null,
+        nicheId: niche.id,
+        productId: null,
+        mainPainId: null,
+        mainNeedId: null,
+        targetAudience: niche.audience ?? null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => niche.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление сформулировано из ниши по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const pain of pains) {
+      if (!matchText(`${pain.title} ${pain.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по боли "${pain.title}"`,
+        description: pain.description ?? null,
+        nicheId: null,
+        productId: null,
+        mainPainId: pain.id,
+        mainNeedId: null,
+        targetAudience: pain.segment ?? null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => pain.title.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление сформулировано из боли по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const need of needs) {
+      if (!matchText(`${need.title} ${need.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по потребности "${need.title}"`,
+        description: need.description ?? null,
+        nicheId: null,
+        productId: null,
+        mainPainId: null,
+        mainNeedId: need.id,
+        targetAudience: null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => need.title.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление сформулировано из потребности по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const product of products) {
+      if (!matchText(`${product.name} ${product.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по продукту "${product.name}"`,
+        description: product.description ?? null,
+        nicheId: null,
+        productId: product.id,
+        mainPainId: null,
+        mainNeedId: null,
+        targetAudience: null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => product.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление привязано к продукту по ключевому слову. Спрос не оценивался.",
+      });
+    }
+
+    for (const competitor of competitors) {
+      if (!matchText(`${competitor.name} ${competitor.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по конкуренту "${competitor.name}"`,
+        description: competitor.description ?? null,
+        nicheId: null,
+        productId: null,
+        mainPainId: null,
+        mainNeedId: null,
+        targetAudience: null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => competitor.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление из поля конкурента по ключевому слову. Спрос не оценивался.",
+      });
+    }
+
+    for (const cluster of clusters) {
+      if (!matchText(`${cluster.name} ${cluster.description ?? ""}`)) continue;
+      candidates.push({
+        name: `Направление по кластеру "${cluster.name}"`,
+        description: cluster.description ?? null,
+        nicheId: null,
+        productId: null,
+        mainPainId: null,
+        mainNeedId: null,
+        targetAudience: null,
+        targetSegment: null,
+        funnelStage: "consideration",
+        goal: null,
+        commercialLink: null,
+        expertise: cluster.intent ?? null,
+        formats: null,
+        recommendedMaterials: 3,
+        evidence: null,
+        assumptions: null,
+        source: lowered.some((kw) => cluster.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        freshnessEvidence: null,
+        score: null,
+        explanation:
+          "Направление сформулировано из кластера по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    // Ограничиваем результат.
+    const limited = candidates.slice(0, parsed.data.resultLimit);
+    let created = 0;
+    let exactDup = 0;
+    let possibleDup = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const candidate of limited) {
+        const dup = await findSemanticDuplicateDirection(project.id, candidate.name);
+        if (dup?.kind === "exact") {
+          exactDup += 1;
+          continue;
+        }
+        const isPossibleDup = dup?.kind === "possible";
+        if (isPossibleDup) possibleDup += 1;
+
+        const slug = await uniqueDirectionSlug(project.id, candidate.name);
+
+        await tx.direction.create({
+          data: {
+            projectId: project.id,
+            name: candidate.name,
+            slug,
+            description: candidate.description,
+            nicheId: candidate.nicheId,
+            productId: candidate.productId,
+            mainPainId: candidate.mainPainId,
+            mainNeedId: candidate.mainNeedId,
+            targetAudience: candidate.targetAudience,
+            targetSegment: candidate.targetSegment,
+            funnelStage: candidate.funnelStage,
+            goal: candidate.goal,
+            commercialLink: candidate.commercialLink,
+            expertise: candidate.expertise,
+            formats: candidate.formats,
+            recommendedMaterials: candidate.recommendedMaterials,
+            evidence: candidate.evidence,
+            assumptions: candidate.assumptions,
+            status: "draft",
+            priority: candidate.recommendedMaterials,
+            testRunId: project.activeTestRunId ?? null,
+          },
+        });
+        created += 1;
+      }
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "direction.findByKeywords",
+        entityType: "direction",
+        summary: `Поиск направлений по ключевым словам: создано направлений ${created}, точных дублей ${exactDup}, возможных дублей ${possibleDup}`,
+        details: { keywords: lowered, limit: parsed.data.resultLimit },
+      });
+    });
+
+    revalidateDirections();
+    return actionOk(
+      `По ключевым словам создано направлений: ${created}. Точные дубли пропущены: ${exactDup}. Возможные дубли: ${possibleDup}. Спрос указан только там, где подтверждён данными.`,
     );
   });
 }

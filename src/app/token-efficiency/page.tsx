@@ -4,6 +4,7 @@ import { getDefaultProject } from "@/lib/project";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { PageHeader, Section, StatCard, EmptyState } from "@/components/ui";
 import { ActionButton, ActionForm } from "@/components/action-form";
+import { BudgetEditor } from "@/components/budget-editor";
 import {
   evaluateTokenBudgets,
   getAgentTokenStats,
@@ -37,23 +38,23 @@ import {
   evaluateTokenExperimentAction,
   rejectTokenRecommendationAction,
   rollbackContextPackageAction,
-  upsertTokenBudgetAction,
+  toggleTokenBudgetAction,
 } from "@/actions/token-efficiency";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Token Efficiency" };
 
 const TABS = [
-  ["overview", "Overview"],
-  ["calls", "Calls"],
-  ["context", "Context"],
-  ["agents", "Agents"],
-  ["roles", "Roles"],
-  ["cache", "Cache"],
-  ["recommendations", "Recommendations"],
-  ["experiments", "Experiments"],
-  ["budgets", "Budgets"],
-  ["history", "History"],
+  ["overview", "Обзор"],
+  ["calls", "Вызовы"],
+  ["context", "Контекст"],
+  ["agents", "Агенты"],
+  ["roles", "Роли"],
+  ["cache", "Кэш"],
+  ["recommendations", "Рекомендации"],
+  ["experiments", "Эксперименты"],
+  ["budgets", "Лимиты"],
+  ["history", "История"],
 ] as const;
 
 type Tab = (typeof TABS)[number][0];
@@ -154,9 +155,18 @@ export default async function TokenEfficiencyPage({
   const budgetByScope = new Map(
     budgetEvaluation.budgets.map((row) => [row.budgetId, row]),
   );
+  const editBudgetId = first(query.edit);
+  const savedBudgetId = first(query.saved);
+  const editBudget = editBudgetId ? budgets.find((budget) => budget.id === editBudgetId) ?? null : null;
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span className="text-paper">Лимиты и стоимость</span>
+        <Link href="/docs?section=budgets" className="ml-auto hover:text-paper">Открыть документацию</Link>
+      </div>
       <PageHeader
         eyebrow="Token Efficiency"
         title="Контекст и токены"
@@ -569,21 +579,33 @@ export default async function TokenEfficiencyPage({
       {tab === "budgets" && (
         <div className="space-y-4">
           <Section title="Budgets" description="WARN / REQUIRE_APPROVAL / PAUSE / BLOCK. Проверка до следующего вызова.">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Link href={`/token-efficiency?tab=budgets&environment=${encodeURIComponent(environment)}`} className="btn !px-2 !py-1 !text-[10px]">Создать бюджет</Link>
+              <span className="text-[10px] text-fog/70">Create и Edit разделены; composite key в Edit mode read-only.</span>
+            </div>
             <div className="overflow-auto">
-              <table className="w-full min-w-[900px] text-left text-[10px] text-fog-2">
-                <thead className="text-fog/60"><tr><th className="p-1">Scope</th><th>Period</th><th>Limit</th><th>Used</th><th>Action</th><th>Status</th><th>Version</th></tr></thead>
+              <table className="w-full min-w-[1040px] text-left text-[10px] text-fog-2">
+                <thead className="text-fog/60"><tr><th className="p-1">Scope</th><th>Period</th><th>Limit</th><th>Used</th><th>Action</th><th>Status</th><th>Enabled</th><th>Version</th><th>Действия</th></tr></thead>
                 <tbody>
                   {budgets.map((budget) => {
                     const evaluation = budgetByScope.get(budget.id);
                     return (
-                      <tr key={budget.id} className="border-t border-line-soft">
+                      <tr key={budget.id} className={`border-t border-line-soft ${budget.enabled ? "" : "opacity-60"} ${budget.id === editBudgetId || budget.id === savedBudgetId ? "bg-lime/10 ring-1 ring-lime/30" : ""}`}>
                         <td className="p-1">{budget.scopeType}{budget.scopeValue ? ` / ${budget.scopeValue}` : ""}</td>
                         <td>{budget.periodType}</td>
                         <td>{budget.limitType} {budget.limitValue}</td>
                         <td>{evaluation?.used === null || evaluation?.used === undefined ? "UNKNOWN" : evaluation.used}</td>
-                        <td>{budget.action}</td>
+                        <td>{budget.action === "WARN" ? "WARN — Предупредить" : budget.action === "REQUIRE_APPROVAL" ? "REQUIRE_APPROVAL — Запросить подтверждение" : budget.action === "PAUSE" ? "PAUSE — Приостановить" : budget.action === "BLOCK" ? "BLOCK — Заблокировать" : budget.action}</td>
                         <td><Badge status={evaluation?.status ?? "UNKNOWN"}>{evaluation?.status ?? "UNKNOWN"}</Badge></td>
+                        <td>{budget.enabled ? "Да" : "Нет"}</td>
                         <td>{budget.version}</td>
+                        <td className="space-x-1">
+                          <Link href={`/token-efficiency?tab=budgets&environment=${encodeURIComponent(environment)}&edit=${budget.id}`} className="btn !px-2 !py-1 !text-[10px]">Редактировать</Link>
+                          <ActionForm action={toggleTokenBudgetAction} submitLabel={budget.enabled ? "Отключить" : "Включить"} className="inline-block">
+                            <input type="hidden" name="budgetId" value={budget.id} />
+                            <input type="hidden" name="enabled" value={budget.enabled ? "false" : "true"} />
+                          </ActionForm>
+                        </td>
                       </tr>
                     );
                   })}
@@ -592,21 +614,11 @@ export default async function TokenEfficiencyPage({
             </div>
             {budgets.length === 0 && <EmptyState title="Budgets нет" description="Добавьте бюджет на день/неделю/месяц." />}
           </Section>
-          <Section title="Создать / обновить budget" description="Budget не блокирует уже выполненный model call.">
-            <ActionForm action={upsertTokenBudgetAction} submitLabel="Сохранить budget">
-              <input type="hidden" name="environment" value={environment} />
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="block text-[10px] text-fog">Scope<select name="scopeType" className="field mt-1">{["GLOBAL", "PROJECT", "ENVIRONMENT", "ROLE", "AGENT", "TASK_TYPE", "MODEL", "JOB"].map((value) => <option key={value}>{value}</option>)}</select></label>
-                <label className="block text-[10px] text-fog">Scope value<input name="scopeValue" className="field mt-1" /></label>
-                <label className="block text-[10px] text-fog">Period<select name="periodType" className="field mt-1">{["DAY", "WEEK", "MONTH"].map((value) => <option key={value}>{value}</option>)}</select></label>
-                <label className="block text-[10px] text-fog">Limit type<select name="limitType" className="field mt-1">{["CALL_COUNT", "INPUT_TOKENS", "OUTPUT_TOKENS", "TOTAL_TOKENS", "LIST_COST", "PROVIDER_COST"].map((value) => <option key={value}>{value}</option>)}</select></label>
-                <label className="block text-[10px] text-fog">Limit value<input name="limitValue" type="number" step="0.000001" min="0" className="field mt-1" defaultValue="100000" /></label>
-                <label className="block text-[10px] text-fog">Warning threshold<input name="warningThreshold" type="number" step="0.05" min="0" max="1" className="field mt-1" defaultValue="0.8" /></label>
-                <label className="block text-[10px] text-fog">Action<select name="action" className="field mt-1">{["WARN", "REQUIRE_APPROVAL", "PAUSE", "BLOCK"].map((value) => <option key={value}>{value}</option>)}</select></label>
-                <label className="flex items-center gap-2 text-[10px] text-fog-2"><input type="checkbox" name="enabled" defaultChecked /> enabled</label>
-              </div>
-            </ActionForm>
-          </Section>
+          <section id="budget-editor">
+            <Section title={editBudget ? "Редактирование бюджета" : "Создать budget"} description="Composite key в Edit mode read-only. BLOCK запрещает следующий вызов при превышении лимита.">
+              <BudgetEditor key={editBudget?.id ?? "create-budget"} environment={environment} editBudget={editBudget} budgets={budgets} readinessStatus={budgetEvaluation.status} readinessBlockers={budgetEvaluation.budgets.filter((budget) => budget.status !== "OK").map((budget) => `${budget.scopeType}/${budget.periodType}/${budget.limitType}: ${budget.status}`)} />
+            </Section>
+          </section>
         </div>
       )}
 

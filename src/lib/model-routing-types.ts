@@ -39,12 +39,12 @@ export type ModelEnvironment = (typeof MODEL_ENVIRONMENTS)[number];
 
 export const MODEL_ROLE_LABELS: Record<ModelRole, string> = {
   RESEARCH_MODEL: "Research Model",
-  STRATEGY_MODEL: "Strategy Model",
+  STRATEGY_MODEL: "Стратегическая модель",
   WRITER_MODEL: "Writer Model",
   CRITIC_MODEL: "Critic Model",
   EDITOR_MODEL: "Editor Model",
   VISUAL_MODEL: "Visual Model",
-  CODING_MODEL: "Coding Model",
+  CODING_MODEL: "Модель для кода",
   PREFERENCE_MODEL: "Preference Model",
   TOKEN_OPTIMIZER_MODEL: "Token Optimizer Model",
   SYSTEM_SERVICE: "System Service",
@@ -153,6 +153,10 @@ export const TASK_TYPES_BY_ROLE: Record<ModelRole, string[]> = {
     "FAQ_WRITING",
     "META_WRITING",
     "PUBLICATION_METADATA_PREPARATION",
+    "FACTORY_TITLES",
+    "FACTORY_CONCEPTS",
+    "FACTORY_BRIEF",
+    "FACTORY_ARTICLE",
   ],
   CRITIC_MODEL: [
     "CONTENT_CRITIC",

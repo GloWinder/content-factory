@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { PageHeader, Section, StatCard } from "@/components/ui";
+import { FieldHelp } from "@/components/field-help";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import {
   MODEL_ROLE_LABELS,
@@ -54,7 +55,7 @@ const TABS = [
   ["agents", "Агенты"],
   ["models", "Модели"],
   ["diagnostics", "Диагностика"],
-  ["preview", "Routing Preview"],
+  ["preview", "Предпросмотр выбора модели"],
   ["usage", "Использование"],
   ["history", "История изменений"],
 ] as const;
@@ -257,6 +258,13 @@ export default async function ModelRoutingSettingsPage({
 
   return (
     <div className="animate-fade-up">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-fog">
+        <Link href="/settings" className="hover:text-paper">Настройки</Link>
+        <span>→</span>
+        <span className="text-paper">Модели</span>
+        <FieldHelp helpKey="model.provider" label="Что такое модель?" />
+        <Link href="/docs?section=models" className="ml-auto hover:text-paper">Открыть документацию</Link>
+      </div>
       <PageHeader
         eyebrow="Settings / Models"
         title="Модели и маршрутизация"
@@ -265,7 +273,7 @@ export default async function ModelRoutingSettingsPage({
           <>
             <Link href={tabHref("roles")} className="btn !px-2 !py-1 !text-[11px]">Роли</Link>
             <Link href="/settings" className="btn !px-2 !py-1 !text-[11px]">Настройки</Link>
-            <Link href="/models/arena" className="btn !px-2 !py-1 !text-[11px]">Model Arena</Link>
+            <Link href="/models/arena" className="btn !px-2 !py-1 !text-[11px]">Сравнение моделей</Link>
           </>
         }
       />
@@ -821,7 +829,7 @@ export default async function ModelRoutingSettingsPage({
 
       {tab === "preview" && (
         <div className="space-y-4">
-          <Section title="Routing Preview" description="Симуляция без вызова модели. Модель вызывается только кнопкой «Выполнить тестовый вызов».">
+          <Section title="Предпросмотр выбора модели" description="Симуляция без вызова модели. Модель вызывается только кнопкой «Выполнить тестовый вызов».">
             <form method="GET" action="/settings/models" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
               <input type="hidden" name="tab" value="preview" />
               <Field label="Environment"><select name="environment" className="field" defaultValue={environment}>{["TEST", "STAGING", "PRODUCTION"].map((env) => <option key={env}>{env}</option>)}</select></Field>

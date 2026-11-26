@@ -26,13 +26,27 @@
     "test:e2e:critic-calibration": "tsx scripts/e2e-critic-calibration.ts",
     "test:e2e:critic-benchmark": "tsx scripts/e2e-critic-benchmark.ts",
     "test:e2e:model-routing": "tsx scripts/e2e-model-routing.ts",
+    "test:e2e:core-content-mvp": "tsx scripts/e2e-core-content-mvp.ts",
+    "test:e2e:core-content-ux": "tsx scripts/e2e-core-content-ux.ts",
+    "test:e2e:smart-content-factory": "tsx scripts/e2e-smart-content-factory.ts",
+    "test:e2e:research-fixture-worker": "tsx scripts/e2e-research-fixture-worker.ts",
+    "test:e2e:research-simple-ux": "tsx scripts/e2e-research-simple-ux.ts",
+    "test:e2e:model-backed-factory": "tsx scripts/e2e-model-backed-factory.ts",
+    "test:e2e:model-backed-factory:cleanup": "tsx scripts/cleanup-model-backed-run.ts",
     "test:e2e:preferences": "tsx scripts/e2e-preferences.ts",
     "test:e2e:token-efficiency": "tsx scripts/e2e-token-efficiency.ts",
+    "test:e2e:writer-prompt-modifiers": "tsx scripts/e2e-writer-prompt-modifiers.ts",
+    "test:e2e:budget-editor-ux": "tsx scripts/e2e-budget-editor-ux.ts",
+    "test:e2e:model-review-display": "tsx scripts/e2e-model-review-display.ts",
     "preferences:import": "tsx scripts/import-preference-history.ts",
     "benchmark:diagnose": "tsx scripts/diagnose-benchmark-models.ts",
     "topic-discovery:package": "tsx scripts/build-topic-discovery-package.ts",
     "topic-discovery:smoke": "tsx scripts/topic-discovery-smoke-test.ts",
-    "setup": "prisma generate && prisma migrate deploy && npm run db:seed"
+    "setup": "prisma generate && prisma migrate deploy && npm run db:seed",
+    "test:e2e:writer-style-references": "tsx scripts/e2e-writer-style-references.ts",
+    "test:e2e:writer-style-navigation": "tsx scripts/e2e-writer-style-navigation.ts",
+    "test:e2e:ux-settings-foundation": "tsx scripts/e2e-ux-settings-foundation.ts",
+    "test:e2e:russian-settings-help": "tsx scripts/e2e-russian-settings-help.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

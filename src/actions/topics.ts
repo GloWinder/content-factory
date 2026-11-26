@@ -14,8 +14,29 @@ import { evaluateBriefReadiness } from "@/lib/brief-readiness";
 import { StaleStatusError, staleStatusMessage } from "@/lib/status-guard";
 import { findTopicConflict } from "@/lib/topics";
 import { initialTopicScoreValues } from "@/lib/topic-score";
+import { mapScores } from "@/lib/topic-discovery";
+import {
+  applyConceptBriefSnapshot,
+  factoryVariantArticleCreationBlocker,
+  factoryVariantStatusAfterArticleCreation,
+} from "@/lib/smart-content-factory";
 import { canTransitionTopic, TOPIC_STATUS_META } from "@/lib/statuses";
-import { topicSchema, topicResearchRequestSchema, topicScoreUpdateSchema, topicUpdateSchema } from "@/lib/validation";
+import { normalizeModelEnvironment } from "@/lib/model-routing-service";
+import { normalizeGenerationMode, runModelBackedGeneration } from "@/lib/model-backed/generation-service";
+import { MODEL_BACKED_TASK_TYPES } from "@/lib/model-backed/prompt-registry";
+import { toArticleDraft } from "@/lib/model-backed/factory-adapters";
+import {
+  topicFindByKeywordsSchema,
+  topicSchema,
+  topicResearchRequestSchema,
+  topicScoreUpdateSchema,
+  topicUpdateSchema,
+} from "@/lib/validation";
+import {
+  discoverTopicCandidates,
+  findSemanticDuplicateTopic,
+  type TopicCandidate,
+} from "@/lib/topic-discovery";
 
 export async function createTopicAction(
   _prev: ActionState,
@@ -258,6 +279,7 @@ export async function updateTopicAction(
 
     revalidatePath("/topics");
     revalidatePath(`/topics/${topic.id}`);
+    revalidatePath("/content/workspace");
     revalidatePath("/");
     return actionOk("Тема обновлена.");
   });
@@ -430,13 +452,19 @@ export async function createBriefAction(
           .join("\n")
       : "TODO: добавить внутренние ссылки после проверки соседних материалов.";
 
-    const draft = buildBriefDraft({
+    let draft = buildBriefDraft({
       topic,
       direction: topic.direction,
       pain: topic.pain,
       need: topic.need,
       product: topic.product,
     });
+
+    const factoryVariant = await prisma.factoryVariant.findFirst({ where: { topicId: topic.id, projectId: project.id } });
+    if (factoryVariant) {
+      const snapshot = JSON.parse(factoryVariant.briefSnapshot) as Parameters<typeof applyConceptBriefSnapshot>[1];
+      draft = applyConceptBriefSnapshot(draft, snapshot);
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const brief = await tx.brief.create({
@@ -477,6 +505,10 @@ export async function createBriefAction(
           readyAt: readiness.ok ? new Date() : null,
         },
       });
+
+      if (factoryVariant) {
+        await tx.factoryVariant.update({ where: { id: factoryVariant.id }, data: { briefId: brief.id, status: "BRIEF_APPROVAL_REQUIRED" } });
+      }
 
       if (canTransitionTopic(topic.status, "briefed")) {
         await tx.topic.update({ where: { id: topic.id }, data: { status: "briefed" } });
@@ -583,6 +615,7 @@ export async function requestTopicResearchAction(
     });
 
     revalidatePath(`/topics/${topic.id}`);
+    revalidatePath("/content/workspace");
     return actionOk(`Задание на исследование создано: ${job.id}.`);
   });
 }
@@ -622,8 +655,26 @@ export async function createArticleFromTopicAction(
       return actionFail("Нельзя начать статью: сначала создайте ТЗ из темы.");
     }
     const brief = topic.brief;
+    const factoryVariant = await prisma.factoryVariant.findFirst({
+      where: { topicId: topic.id, projectId: project.id },
+      select: {
+        id: true,
+        factoryRunId: true,
+        modelGenerationJson: true,
+        factoryRun: { select: { generationMode: true } },
+      },
+    });
+    const variantBlocker = factoryVariantArticleCreationBlocker({
+      isFactoryVariant: Boolean(factoryVariant),
+      briefApprovedAt: topic.brief.approvedAt,
+      briefStatus: topic.brief.status,
+    });
+    if (variantBlocker === "BRIEF_APPROVAL_REQUIRED") {
+      return actionFail("Нельзя создать статью варианта: сначала вручную утвердите его ТЗ.");
+    }
 
     const readiness = evaluateBriefReadiness({
+      allowMissingDirection: Boolean(factoryVariant),
       direction: topic.direction,
       topic,
       pain: topic.pain,
@@ -655,16 +706,49 @@ export async function createArticleFromTopicAction(
     });
 
     const articleTitle = brief.h1 ?? topic.title;
-    const knowledgeBase = await readKnowledgeBase(project.slug);
-    const draft = buildArticleDraft({
-      brief,
-      expertAnswers: brief.expertAnswers,
-      knowledgeBase,
-    });
+    const mode = normalizeGenerationMode(factoryVariant?.factoryRun?.generationMode);
+    let draft = null as ReturnType<typeof buildArticleDraft> | null;
+    let articleMeta: unknown = null;
+    if (mode === "MODEL_BACKED" && factoryVariant) {
+      const generated = await runModelBackedGeneration({
+        projectId: project.id,
+        environment: normalizeModelEnvironment(project.environment),
+        taskType: MODEL_BACKED_TASK_TYPES.FACTORY_ARTICLE,
+        variables: {
+          title: articleTitle,
+          topic: topic.title,
+          audience: brief.targetAudience ?? "",
+          pain: brief.segment ?? "",
+          need: brief.expectedResult ?? "",
+          outline: brief.outline ?? "",
+          requiredSources: brief.requiredSources ?? "",
+          forbiddenClaims: brief.forbiddenClaims ?? "",
+          channel: topic.channelId ?? "",
+        },
+        factoryRunId: factoryVariant.factoryRunId,
+        factoryVariantId: factoryVariant.id,
+        testRunId: project.activeTestRunId,
+        operationId: `${factoryVariant.id}:article`,
+      });
+      if (!generated.ok) {
+        return actionFail(`MODEL_BACKED статья не создана: ${generated.meta.error ?? generated.meta.status}`);
+      }
+      draft = toArticleDraft(generated.data, articleTitle);
+      articleMeta = generated.meta;
+    }
+    if (!draft) {
+      const knowledgeBase = await readKnowledgeBase(project.slug);
+      draft = buildArticleDraft({
+        brief,
+        expertAnswers: brief.expertAnswers,
+        knowledgeBase,
+      });
+    }
     const draftMarkdown = draft.markdown.replace(/^#\s+.*$/m, `# ${articleTitle}`);
     const readingTime = estimateReadingTime(draftMarkdown);
     const workflowJson = JSON.stringify({
       createdAt: new Date().toISOString(),
+      generationMode: mode,
       steps: draft.workflow,
       warnings: draft.warnings,
       sourceFiles: draft.sourceFiles,
@@ -676,6 +760,7 @@ export async function createArticleFromTopicAction(
           projectId: project.id,
           topicId: topic.id,
           briefId: brief.id,
+          factoryVariantId: factoryVariant?.id ?? null,
           channelId: topic.channelId,
           title: articleTitle,
           slug,
@@ -700,6 +785,15 @@ export async function createArticleFromTopicAction(
           changeNote: "Первый черновик из утверждённого ТЗ",
         },
       });
+      if (factoryVariant) {
+        await tx.factoryVariant.update({
+          where: { id: factoryVariant.id },
+          data: {
+            status: factoryVariantStatusAfterArticleCreation(),
+            ...(mode === "MODEL_BACKED" && articleMeta ? { modelGenerationJson: JSON.stringify({ stage: "ARTICLE", ...(articleMeta as object) }) } : {}),
+          },
+        });
+      }
       await recordStatusChange(tx, {
         projectId: project.id,
         entityType: "article",
@@ -736,6 +830,627 @@ export async function createArticleFromTopicAction(
     revalidatePath("/");
     return actionOk(
       `Статья «${article.title}» создана в статусе draft. Проверок с замечаниями: ${draft.warnings.length}.`,
+    );
+  });
+}
+
+/**
+ * «Найти ещё темы»: батч новых кандидатов из реальных данных проекта.
+ * Не перезаписывает существующие темы; точные дубли пропускает,
+ * семантические помечает как POSSIBLE_DUPLICATE. Не делает model call,
+ * не делает network call.
+ */
+export async function findMoreTopicsAction(
+  _prev: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  return runAction("topic.findMore", async () => {
+    const project = await getDefaultProject();
+    const candidates = await discoverTopicCandidates(project.id);
+    if (candidates.length === 0) {
+      return actionFail(
+        "Не нашлось данных для новых тем: добавьте направления, ниши, боли, потребности, продукты, конкурентов или кластеры.",
+      );
+    }
+
+    const parentBatchId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let created = 0;
+    let exactDup = 0;
+    let possibleDup = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const candidate of candidates) {
+        const dup = await findSemanticDuplicateTopic(project.id, candidate.title);
+        if (dup?.kind === "exact") {
+          exactDup += 1;
+          continue;
+        }
+        const isPossibleDup = dup?.kind === "possible";
+        if (isPossibleDup) possibleDup += 1;
+
+        const slug = await uniqueTopicSlug(project.id, candidate.title);
+
+        await tx.topic.create({
+          data: {
+            projectId: project.id,
+            directionId: candidate.directionId,
+
+            keywordClusterId: candidate.keywordClusterId,
+            painId: candidate.painId,
+            needId: candidate.needId,
+            productId: candidate.productId,
+            title: candidate.title,
+            slug,
+            angle: candidate.angle,
+            targetQuery: candidate.targetQuery,
+            additionalQueries: candidate.additionalQueries,
+            frequency: candidate.frequency,
+            region: candidate.region,
+            segment: candidate.segment,
+            intent: candidate.intent,
+            competitorSolutions: candidate.competitorSolutions,
+            gap: candidate.gap,
+            format: candidate.format,
+            expertInfo: candidate.expertInfo,
+            complexity: candidate.complexity,
+            scoreDemand: candidate.scoreDemand,
+            scorePain: candidate.scorePain,
+            scoreNeed: candidate.scoreNeed,
+            scoreProduct: candidate.scoreProduct,
+            scoreExpertise: candidate.scoreExpertise,
+            scoreCompetitorWeakness: candidate.scoreCompetitorWeakness,
+            scoreGap: candidate.scoreGap,
+            scoreCommercial: candidate.scoreCommercial,
+            scoreUniqueness: candidate.scoreUniqueness,
+            priority: candidate.priority,
+            status: "idea",
+            testRunId: project.activeTestRunId ?? null,
+          },
+        });
+        created += 1;
+      }
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "topic.findMore",
+        entityType: "topic",
+        summary: `Батч «Найти ещё темы»: создано тем ${created}, точных дублей ${exactDup}, возможных дублей ${possibleDup}`,
+        details: { batchId: parentBatchId },
+      });
+    });
+
+    revalidatePath("/topics");
+    revalidatePath("/directions");
+    revalidatePath("/content/workspace");
+    revalidatePath("/");
+    return actionOk(
+      `Найдено тем: ${created}. Точные дубли пропущены: ${exactDup}. Возможные дубли: ${possibleDup} (проверьте и объедините).`,
+    );
+  });
+}
+
+/**
+ * «Найти темы по ключевым словам»: мультиполя ввода.
+ * Для каждого ключевого слова ищем реальное подтверждение в данных проекта,
+ * иначе создаём гипотезу модели (MODEL_HYPOTHESIS, спрос не придумываем).
+ */
+export async function findTopicsByKeywordsAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("topic.findByKeywords", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(topicFindByKeywordsSchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+
+    const keywords = parsed.data.keywords
+      .split(/[\n,;]+/)
+      .map((item) => item.replace(/^[-*•\d.\s]+/, "").trim())
+      .filter(Boolean);
+    if (keywords.length === 0) {
+      return actionFail("Укажите хотя бы одно ключевое слово.");
+    }
+    if (keywords.length > 30) {
+      return actionFail("За один раз — не более 30 ключевых слов.");
+    }
+
+    const excluded = parsed.data.excludedKeywords
+      ? parsed.data.excludedKeywords
+          .split(/[\n,;]+/)
+          .map((item) => item.replace(/^[-*•\d.\s]+/, "").trim())
+          .filter(Boolean)
+      : [];
+
+    const lowered = keywords.map((keyword) => keyword.toLowerCase());
+    const excludedLowered = excluded.map((keyword) => keyword.toLowerCase());
+
+    const [
+      directions,
+      niches,
+      pains,
+      needs,
+      products,
+      competitors,
+      clusters,
+    ] = await Promise.all([
+      prisma.direction.findMany({
+        where: { projectId: project.id, status: "approved" },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          targetSegment: true,
+          targetAudience: true,
+          mainPainId: true,
+          mainNeedId: true,
+          productId: true,
+          nicheId: true,
+          expertise: true,
+          assumptions: true,
+          priority: true,
+        },
+        take: 50,
+      }),
+      prisma.niche.findMany({
+        where: { projectId: project.id, status: { not: "ARCHIVED" } },
+        select: { id: true, name: true, description: true, audience: true },
+        take: 50,
+      }),
+      prisma.painPoint.findMany({
+        where: { projectId: project.id, excluded: false, mergedIntoId: null },
+        select: { id: true, title: true, description: true, segment: true },
+        take: 50,
+      }),
+      prisma.audienceNeed.findMany({
+        where: { projectId: project.id },
+        select: { id: true, title: true, description: true, priority: true },
+        take: 50,
+      }),
+      prisma.product.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true },
+        take: 50,
+      }),
+      prisma.competitor.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true },
+        take: 50,
+      }),
+      prisma.keywordCluster.findMany({
+        where: { projectId: project.id },
+        select: { id: true, name: true, description: true, intent: true },
+        take: 50,
+      }),
+    ]);
+
+    const matchText = (text: string | null | undefined): boolean => {
+      if (!text) return false;
+      const lower = text.toLowerCase();
+      if (excludedLowered.some((ex) => lower.includes(ex))) return false;
+      return lowered.some((kw) => lower.includes(kw));
+    };
+
+    const candidates: Array<Omit<TopicCandidate, "slug">> = [];
+
+    for (const direction of directions) {
+      if (
+        !matchText(
+          `${direction.name} ${direction.description ?? ""} ${direction.assumptions ?? ""}`,
+        )
+      ) {
+        continue;
+      }
+      const hasProduct = Boolean(direction.productId);
+      const hasPain = Boolean(direction.mainPainId);
+      const hasNeed = Boolean(direction.mainNeedId);
+      const hasExpertise = Boolean(direction.expertise);
+      const hasCompetitorWeakness = false;
+      const hasGap = Boolean(direction.assumptions);
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct,
+        hasPain,
+        hasNeed,
+        hasExpertise,
+        hasCompetitorWeakness,
+        hasGap,
+        commercialIntent: false,
+        hasAngle: Boolean(direction.description),
+      });
+
+      candidates.push({
+        title: `Тема из направления "${direction.name}"`,
+        angle: direction.description ?? null,
+        directionId: direction.id,
+        keywordClusterId: null,
+        painId: direction.mainPainId ?? null,
+        needId: direction.mainNeedId ?? null,
+        productId: direction.productId ?? null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: direction.targetSegment ?? direction.targetAudience ?? null,
+        intent: null,
+        competitorSolutions: null,
+        gap: direction.assumptions ?? null,
+        format: "article",
+        expertInfo: direction.expertise ?? null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: direction.priority ?? 3,
+        source: lowered.some(
+          (kw) => direction.name.toLowerCase().includes(kw),
+        )
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: direction.assumptions ?? null,
+        explanation:
+          "Тема сформулирована из утверждённого направления по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const niche of niches) {
+      if (!matchText(`${niche.name} ${niche.description ?? ""}`)) continue;
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: false,
+        hasPain: false,
+        hasNeed: false,
+        hasExpertise: false,
+        hasCompetitorWeakness: false,
+        hasGap: false,
+        commercialIntent: false,
+        hasAngle: false,
+      });
+
+      candidates.push({
+        title: `Тема по нише "${niche.name}"`,
+        angle: null,
+        directionId: null,
+        keywordClusterId: null,
+        painId: null,
+        needId: null,
+        productId: null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: niche.audience ?? null,
+        intent: null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: 3,
+        source: lowered.some((kw) => niche.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема сформулирована из ниши по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const pain of pains) {
+      if (!matchText(`${pain.title} ${pain.description ?? ""}`)) continue;
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: false,
+        hasPain: true,
+        hasNeed: false,
+        hasExpertise: false,
+        hasCompetitorWeakness: false,
+        hasGap: false,
+        commercialIntent: false,
+        hasAngle: false,
+      });
+
+      candidates.push({
+        title: `Тема по боли "${pain.title}"`,
+        angle: pain.description ?? null,
+        directionId: null,
+        keywordClusterId: null,
+        painId: pain.id,
+        needId: null,
+        productId: null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: pain.segment ?? null,
+        intent: null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: 3,
+        source: lowered.some((kw) => pain.title.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема сформулирована из боли по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const need of needs) {
+      if (!matchText(`${need.title} ${need.description ?? ""}`)) continue;
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: false,
+        hasPain: false,
+        hasNeed: true,
+        hasExpertise: false,
+        hasCompetitorWeakness: false,
+        hasGap: false,
+        commercialIntent: false,
+        hasAngle: false,
+      });
+
+      candidates.push({
+        title: `Тема по потребности "${need.title}"`,
+        angle: need.description ?? null,
+        directionId: null,
+        keywordClusterId: null,
+        painId: null,
+        needId: need.id,
+        productId: null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: null,
+        intent: null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: need.priority ?? 3,
+        source: lowered.some((kw) => need.title.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема сформулирована из потребности по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    for (const product of products) {
+      if (!matchText(`${product.name} ${product.description ?? ""}`)) continue;
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: true,
+        hasPain: false,
+        hasNeed: false,
+        hasExpertise: false,
+        hasCompetitorWeakness: false,
+        hasGap: false,
+        commercialIntent: true,
+        hasAngle: false,
+      });
+
+      candidates.push({
+        title: `Тема по продукту "${product.name}"`,
+        angle: product.description ?? null,
+        directionId: null,
+        keywordClusterId: null,
+        painId: null,
+        needId: null,
+        productId: product.id,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: null,
+        intent: null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: 3,
+        source: lowered.some((kw) => product.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема привязана к продукту по ключевому слову. Спрос не оценивался.",
+      });
+    }
+
+    for (const competitor of competitors) {
+      if (
+        !matchText(`${competitor.name} ${competitor.description ?? ""}`)
+      ) {
+        continue;
+      }
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: false,
+        hasPain: false,
+        hasNeed: false,
+        hasExpertise: false,
+        hasCompetitorWeakness: true,
+        hasGap: false,
+        commercialIntent: true,
+        hasAngle: false,
+      });
+
+      candidates.push({
+        title: `Тема по конкуренту "${competitor.name}"`,
+        angle: competitor.description ?? null,
+        directionId: null,
+        keywordClusterId: null,
+        painId: null,
+        needId: null,
+        productId: null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: null,
+        intent: null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: 3,
+        source: lowered.some(
+          (kw) => competitor.name.toLowerCase().includes(kw),
+        )
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема из поля конкурента по ключевому слову. Спрос не оценивался.",
+      });
+    }
+
+    for (const cluster of clusters) {
+      if (!matchText(`${cluster.name} ${cluster.description ?? ""}`)) continue;
+      const scores = initialTopicScoreValues({
+        frequency: null,
+        hasProduct: false,
+        hasPain: false,
+        hasNeed: false,
+        hasExpertise: Boolean(cluster.intent),
+        hasCompetitorWeakness: false,
+        hasGap: false,
+        commercialIntent: false,
+        hasAngle: Boolean(cluster.description),
+      });
+
+      candidates.push({
+        title: `Тема по кластеру "${cluster.name}"`,
+        angle: cluster.description ?? null,
+        directionId: null,
+        keywordClusterId: cluster.id,
+        painId: null,
+        needId: null,
+        productId: null,
+        targetQuery: null,
+        additionalQueries: null,
+        frequency: null,
+        region: null,
+        segment: null,
+        intent: cluster.intent ?? null,
+        competitorSolutions: null,
+        gap: null,
+        format: "article",
+        expertInfo: null,
+        complexity: 3,
+        ...mapScores(scores),
+        priority: 3,
+        source: lowered.some((kw) => cluster.name.toLowerCase().includes(kw))
+          ? "WORDSTAT"
+          : "MODEL_HYPOTHESIS",
+        demandEvidence: null,
+        serpEvidence: null,
+        competitorEvidence: null,
+        gapEvidence: null,
+        explanation:
+          "Тема сформулирована из кластера по ключевому слову. Спрос отдельно не оценивался.",
+      });
+    }
+
+    const limited = candidates.slice(0, parsed.data.resultLimit);
+    let created = 0;
+    let exactDup = 0;
+    let possibleDup = 0;
+
+    await prisma.$transaction(async (tx) => {
+      for (const candidate of limited) {
+        const dup = await findSemanticDuplicateTopic(project.id, candidate.title);
+        if (dup?.kind === "exact") {
+          exactDup += 1;
+          continue;
+        }
+        const isPossibleDup = dup?.kind === "possible";
+        if (isPossibleDup) possibleDup += 1;
+
+        const slug = await uniqueTopicSlug(project.id, candidate.title);
+
+        await tx.topic.create({
+          data: {
+            projectId: project.id,
+            directionId: candidate.directionId,
+
+            keywordClusterId: candidate.keywordClusterId,
+            painId: candidate.painId,
+            needId: candidate.needId,
+            productId: candidate.productId,
+            title: candidate.title,
+            slug,
+            angle: candidate.angle,
+            targetQuery: candidate.targetQuery,
+            additionalQueries: candidate.additionalQueries,
+            frequency: candidate.frequency,
+            region: candidate.region,
+            segment: candidate.segment,
+            intent: candidate.intent,
+            competitorSolutions: candidate.competitorSolutions,
+            gap: candidate.gap,
+            format: candidate.format,
+            expertInfo: candidate.expertInfo,
+            complexity: candidate.complexity,
+            scoreDemand: candidate.scoreDemand,
+            scorePain: candidate.scorePain,
+            scoreNeed: candidate.scoreNeed,
+            scoreProduct: candidate.scoreProduct,
+            scoreExpertise: candidate.scoreExpertise,
+            scoreCompetitorWeakness: candidate.scoreCompetitorWeakness,
+            scoreGap: candidate.scoreGap,
+            scoreCommercial: candidate.scoreCommercial,
+            scoreUniqueness: candidate.scoreUniqueness,
+            priority: candidate.priority,
+            status: "idea",
+            testRunId: project.activeTestRunId ?? null,
+          },
+        });
+        created += 1;
+      }
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "topic.findByKeywords",
+        entityType: "topic",
+        summary: `Поиск тем по ключевым словам: создано тем ${created}, точных дублей ${exactDup}, возможных дублей ${possibleDup}`,
+        details: { keywords: lowered, limit: parsed.data.resultLimit },
+      });
+    });
+
+    revalidatePath("/topics");
+    revalidatePath("/directions");
+    revalidatePath("/content/workspace");
+    revalidatePath("/");
+    return actionOk(
+      `По ключевым словам создано тем: ${created}. Точные дубли пропущены: ${exactDup}. Возможные дубли: ${possibleDup}. Спрос указан только там, где подтверждён данными.`,
     );
   });
 }

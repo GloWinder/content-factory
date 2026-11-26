@@ -16,6 +16,7 @@ import { getDefaultProject } from "@/lib/project";
 import { uniqueArticleSlug } from "@/lib/slugs";
 import { ARTICLE_STATUS_META, canTransitionArticle } from "@/lib/statuses";
 import { captureArticleDecision } from "@/lib/preference-service";
+import { factoryVariantArticleCreationBlocker } from "@/lib/smart-content-factory";
 import {
   articleApproveSchema,
   articleCommentResolveSchema,
@@ -67,6 +68,17 @@ export async function createArticleAction(
       if (!topic.brief) {
         return actionFail("Нельзя начать статью: сначала создайте ТЗ из темы.");
       }
+      const factoryVariant = await prisma.factoryVariant.findFirst({
+        where: { topicId: topic.id, projectId: project.id },
+        select: { id: true },
+      });
+      if (factoryVariantArticleCreationBlocker({
+        isFactoryVariant: Boolean(factoryVariant),
+        briefApprovedAt: topic.brief.approvedAt,
+        briefStatus: topic.brief.status,
+      })) {
+        return actionFail("Нельзя создать статью варианта: сначала вручную утвердите его ТЗ.");
+      }
       const existingArticle = await prisma.article.findFirst({
         where: { projectId: project.id, topicId: topic.id },
         select: { id: true },
@@ -75,6 +87,7 @@ export async function createArticleAction(
         return actionFail("По этой теме уже создана статья. Откройте её в разделе «Статьи».");
       }
       const readiness = evaluateBriefReadiness({
+        allowMissingDirection: Boolean(factoryVariant),
         direction: topic.direction,
         topic,
         pain: topic.pain,
@@ -694,5 +707,64 @@ export async function transitionArticleAction(
     await refreshArticleReadiness(article.id, project.id);
     const label = ARTICLE_STATUS_META[parsed.data.toStatus].label;
     return actionOk(`Статус статьи изменён на «${label}».`);
+  });
+}
+
+export async function restoreArticleVersionAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("article.version.restore", async () => {
+    const project = await getDefaultProject();
+    const versionId = String(formData.get("versionId") ?? "");
+    const version = await prisma.articleVersion.findFirst({
+      where: { id: versionId, article: { projectId: project.id } },
+      include: { article: true },
+    });
+    if (!version) return actionFail("Версия не найдена.");
+    if (["published", "archived"].includes(version.article.status)) {
+      return actionFail("Опубликованную или архивную статью нельзя откатывать.");
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const aggregate = await tx.articleVersion.aggregate({
+        where: { articleId: version.articleId },
+        _max: { version: true },
+      });
+      const nextVersion = (aggregate._max.version ?? 0) + 1;
+      await tx.article.update({
+        where: { id: version.articleId },
+        data: {
+          title: version.title,
+          markdown: version.markdown,
+          excerpt: excerptFromMarkdown(version.markdown),
+          readingTime: estimateReadingTime(version.markdown),
+        },
+      });
+      await tx.articleVersion.create({
+        data: {
+          articleId: version.articleId,
+          version: nextVersion,
+          title: version.title,
+          markdown: version.markdown,
+          status: version.article.status,
+          changeNote: `Восстановлено из версии v${version.version}`,
+        },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "article.version.restore",
+        entityType: "article",
+        entityId: version.articleId,
+        summary: `Статья «${version.article.title}» откачена к версии v${version.version} (создана v${nextVersion})`,
+        details: { sourceVersion: version.version, newVersion: nextVersion },
+      });
+    });
+
+    revalidatePath(`/articles/${version.articleId}`);
+    revalidatePath("/articles");
+    revalidatePath("/content/workspace");
+    revalidatePath("/");
+    return actionOk(`Восстановлена версия v${version.version} статьи «${version.title}».`);
   });
 }

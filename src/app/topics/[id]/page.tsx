@@ -24,6 +24,19 @@ import {
   updateTopicScoreAction,
   updateTopicAction,
 } from "@/actions/topics";
+import {
+  generateTitleVariantsAction,
+  rejectTitleVariantAction,
+  selectTitleVariantAction,
+  createTitleVariantManualAction,
+  archiveTitleVariantAction,
+  restoreTitleVariantAction,
+} from "@/actions/title-variants";
+import {
+  TITLE_VARIANT_STATUS_LABELS,
+  TITLE_VARIANT_STATUS_TONES,
+  TITLE_VARIANT_SOURCE_LABELS,
+} from "@/lib/title-variants";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { PageHeader, Section, StatusBadge, Priority, EmptyState, KeyValue } from "@/components/ui";
 
@@ -57,6 +70,7 @@ export default async function TopicDetailPage({
       keywordCluster: { select: { id: true, name: true } },
       brief: { include: { expertAnswers: { orderBy: { createdAt: "asc" } } } },
       articles: { orderBy: { updatedAt: "desc" } },
+      titleVariants: { orderBy: [{ status: "asc" }, { createdAt: "asc" }] },
     },
   });
 
@@ -319,6 +333,206 @@ export default async function TopicDetailPage({
                 </p>
               </ActionForm>
             </details>
+          </Section>
+
+          <Section
+            title="Варианты заголовков"
+            description="Выберите рабочий заголовок до брифа"
+            action={
+              topic.titleVariants.filter((variant) => variant.status !== "ARCHIVED").length === 0 ? (
+                <ActionButton
+                  action={generateTitleVariantsAction}
+                  fields={{ topicId: topic.id, count: "5" }}
+                  label="Собрать варианты"
+                  variant="primary"
+                />
+              ) : undefined
+            }
+          >
+            {(() => {
+              const activeVariants = topic.titleVariants.filter(
+                (variant) => variant.status === "PROPOSED" || variant.status === "SELECTED",
+              );
+              const selectedVariant = activeVariants.find((variant) => variant.status === "SELECTED") ?? null;
+              const proposedVariants = activeVariants.filter((variant) => variant.status === "PROPOSED");
+              const hiddenVariants = topic.titleVariants.filter(
+                (variant) => variant.status === "REJECTED" || variant.status === "ARCHIVED",
+              );
+              const variantButtonLabel = selectedVariant ? "Сменить заголовок" : "Выбрать";
+
+              if (topic.titleVariants.length === 0) {
+                return (
+                  <EmptyState
+                    title="Вариантов пока нет"
+                    description="Соберите варианты из данных темы или добавьте заголовок вручную."
+                    action={
+                      <ActionButton
+                        action={generateTitleVariantsAction}
+                        fields={{ topicId: topic.id, count: "5" }}
+                        label="Собрать варианты"
+                        variant="primary"
+                      />
+                    }
+                  />
+                );
+              }
+
+              return (
+                <div className="space-y-3">
+                  {selectedVariant ? (
+                    <div className="rounded-lg border border-lime/25 bg-lime/[0.06] p-3">
+                      <div className="label">Рабочий заголовок</div>
+                      <p className="text-[12px] font-medium text-paper">{selectedVariant.title}</p>
+                      {selectedVariant.angle && (
+                        <p className="mt-1 text-[10px] leading-relaxed text-fog">{selectedVariant.angle}</p>
+                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[9px] ${
+                            TITLE_VARIANT_STATUS_TONES[selectedVariant.status] ?? ""
+                          }`}
+                        >
+                          {TITLE_VARIANT_STATUS_LABELS[selectedVariant.status] ?? selectedVariant.status}
+                        </span>
+                        <span className="text-[9px] text-fog/60">
+                          {TITLE_VARIANT_SOURCE_LABELS[selectedVariant.source] ?? selectedVariant.source}
+                        </span>
+                        {selectedVariant.selectedAt && (
+                          <span className="font-mono text-[9px] text-fog/50">
+                            {formatDateTime(selectedVariant.selectedAt)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-3 text-[10px] leading-relaxed text-amber">
+                      Заголовок ещё не выбран. Выберите вариант ниже — он станет рабочим названием темы.
+                    </div>
+                  )}
+
+                  {proposedVariants.length > 0 && (
+                    <div className="space-y-2">
+                      {proposedVariants.map((variant) => (
+                        <div
+                          key={variant.id}
+                          className="rounded-lg border border-line-soft bg-ink/30 p-2.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-[12px] text-fog-2">{variant.title}</p>
+                              {variant.rationale && (
+                                <p className="mt-0.5 text-[9px] leading-relaxed text-fog/60">
+                                  {variant.rationale}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                              <ActionButton
+                                action={selectTitleVariantAction}
+                                fields={{
+                                  variantId: variant.id,
+                                  expectedStatus: variant.status,
+                                }}
+                                label={variantButtonLabel}
+                                variant="primary"
+                              />
+                              <ActionButton
+                                action={rejectTitleVariantAction}
+                                fields={{ variantId: variant.id }}
+                                label="Отклонить"
+                              />
+                              <ActionButton
+                                action={archiveTitleVariantAction}
+                                fields={{ variantId: variant.id }}
+                                label="В архив"
+                                variant="ghost"
+                              />
+                            </div>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[9px] text-fog/50">
+                            <span
+                              className={`rounded-full border px-1.5 py-0.5 ${
+                                TITLE_VARIANT_STATUS_TONES[variant.status] ?? ""
+                              }`}
+                            >
+                              {TITLE_VARIANT_STATUS_LABELS[variant.status] ?? variant.status}
+                            </span>
+                            <span>{TITLE_VARIANT_SOURCE_LABELS[variant.source] ?? variant.source}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <details className="border-t border-line-soft pt-3">
+                    <summary className="cursor-pointer text-[10px] text-cyan hover:underline">
+                      Добавить заголовок вручную
+                    </summary>
+                    <ActionForm
+                      action={createTitleVariantManualAction}
+                      submitLabel="Добавить вариант"
+                      variant="default"
+                      className="mt-3"
+                      resetOnSuccess
+                    >
+                      <input type="hidden" name="topicId" value={topic.id} />
+                      <div>
+                        <label className="label" htmlFor="variantTitle">
+                          Заголовок
+                        </label>
+                        <input id="variantTitle" name="title" className="field" required />
+                        <p className="mt-1 text-[9px] text-fog/60">
+                          От 15 до 120 символов. Дубликаты отклоняются.
+                        </p>
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="variantAngle">
+                          Угол
+                        </label>
+                        <textarea id="variantAngle" name="angle" className="field min-h-12" />
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="variantRationale">
+                          Почему этот вариант
+                        </label>
+                        <textarea id="variantRationale" name="rationale" className="field min-h-12" />
+                      </div>
+                    </ActionForm>
+                  </details>
+
+                  {hiddenVariants.length > 0 && (
+                    <details className="border-t border-line-soft pt-3">
+                      <summary className="cursor-pointer text-[10px] text-fog hover:text-lime">
+                        Отклонённые и архивные ({hiddenVariants.length})
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        {hiddenVariants.map((variant) => (
+                          <div
+                            key={variant.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-soft bg-ink/20 p-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[11px] text-fog/70 line-through">{variant.title}</p>
+                              <span className="text-[9px] text-fog/40">
+                                {TITLE_VARIANT_STATUS_LABELS[variant.status] ?? variant.status}
+                              </span>
+                            </div>
+                            {variant.status === "ARCHIVED" && (
+                              <ActionButton
+                                action={restoreTitleVariantAction}
+                                fields={{ variantId: variant.id }}
+                                label="Восстановить"
+                                variant="ghost"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
           </Section>
 
           <Section

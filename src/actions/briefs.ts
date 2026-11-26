@@ -6,12 +6,28 @@ import { actionFail, actionOk, formToObject, parseWith, runAction, type ActionSt
 import { evaluateBriefReadiness } from "@/lib/brief-readiness";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { BRIEF_STATUS_META } from "@/lib/statuses";
+import { factoryVariantStatusAfterBriefApproval } from "@/lib/smart-content-factory";
+import { BRIEF_STATUSES, BRIEF_STATUS_META } from "@/lib/statuses";
+import { createHash } from "node:crypto";
 import {
   briefRefreshSchema,
+  briefRevokeApprovalSchema,
   briefUpdateSchema,
   expertAnswerSchema,
 } from "@/lib/validation";
+
+function briefFingerprint(input: {
+  topicId: string;
+  topicTitle: string;
+  topicAngle: string | null;
+  topicStatus: string;
+  selectedTitle: string | null;
+  briefUpdatedAt: Date;
+  expertAnswers: string;
+  researchStatus: string | null;
+}): string {
+  return createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0, 32);
+}
 
 function revalidateBrief(briefId: string, topicId: string) {
   revalidatePath("/topics");
@@ -302,5 +318,269 @@ export async function refreshBriefReadinessAction(
       );
     }
     return actionOk("Готовность перепроверена: ТЗ готово к написанию статьи.");
+  });
+}
+
+/***
+ * «Утвердить ТЗ» (Stage C). Гейты (детерминированные, без LLM):
+ * - Тема утверждена, направление утверждено.
+ * - Исследование (если привязано через тему) не в статусе failed.
+ * - Выбран заголовок (TitleVariant SELECTED) или совпадает с темой.
+ * - Готовность ТЗ по evaluateBriefReadiness: направление, тема, боль, потребность,
+ *   конкуренты, угол, обязательные ответы эксперта.
+ * Сохраняет approvedAt/approvedBy/fingerprint + снимок гейтов в AuditLog.
+ * Fingerprint инвалидирует утверждение при изменении темы/заголовка/ТЗ.
+ */
+export async function approveBriefAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("brief.approve", async () => {
+    const project = await getDefaultProject();
+    const briefId = String(formData.get("briefId") ?? "");
+    const note = String(formData.get("note") ?? "").trim() || null;
+    if (!briefId) return actionFail("Не указано ТЗ.");
+
+    const brief = await prisma.brief.findFirst({
+      where: { id: briefId, projectId: project.id },
+      include: {
+        expertAnswers: true,
+        topic: {
+          include: {
+            direction: true,
+            pain: { include: { solutions: { select: { id: true } } } },
+            need: true,
+            keywordCluster: { select: { researchRunId: true } },
+            titleVariants: { where: { status: "SELECTED" }, take: 1 },
+          },
+        },
+      },
+    });
+    if (!brief) return actionFail("ТЗ не найдено.");
+    if (brief.status === "archived") return actionFail("Архивное ТЗ нельзя утвердить.");
+
+    const topic = brief.topic;
+    const gates: Array<{ key: string; label: string; ok: boolean; detail: string }> = [];
+    const blocking: string[] = [];
+
+    const directionOk = !topic.direction || topic.direction.status === "approved";
+    gates.push({
+      key: "direction",
+      label: "Направление утверждено",
+      ok: directionOk,
+      detail: topic.direction
+        ? directionOk
+          ? `Направление «${topic.direction.name}» утверждено.`
+          : `Направление «${topic.direction.name}» в статусе ${topic.direction.status}.`
+        : "Тема без направления — допустимо, но рекомендуем привязать.",
+    });
+    if (!directionOk) blocking.push("Направление темы не утверждено.");
+
+    const topicOk = ["approved", "briefed", "in_progress", "published"].includes(topic.status);
+    gates.push({
+      key: "topic",
+      label: "Тема утверждена",
+      ok: topicOk,
+      detail: topicOk ? "Тема прошла утверждение." : `Тема в статусе ${topic.status}.`,
+    });
+    if (!topicOk) blocking.push("Тема не утверждена.");
+
+    const researchStatus = topic.keywordCluster?.researchRunId
+      ? (
+          await prisma.researchRun.findFirst({
+            where: { id: topic.keywordCluster.researchRunId },
+            select: { status: true },
+          })
+        )?.status ?? null
+      : null;
+    const researchOk = researchStatus !== "failed" && researchStatus !== "archived";
+    gates.push({
+      key: "research",
+      label: "Исследование корректно",
+      ok: researchOk,
+      detail: researchStatus
+        ? `Исследование в статусе ${researchStatus}.`
+        : "Тема не привязана к исследованию — допустимо для ручных тем.",
+    });
+    if (!researchOk) blocking.push("Связанное исследование в ошибке или архиве.");
+
+    const selectedTitle = topic.titleVariants[0]?.title ?? null;
+    const titleOk = selectedTitle !== null || Boolean(topic.title?.trim());
+    gates.push({
+      key: "title",
+      label: "Рабочий заголовок определён",
+      ok: titleOk,
+      detail: selectedTitle
+        ? `Выбран вариант «${selectedTitle}».`
+        : "Используется рабочее название темы (вариант не выбирался).",
+    });
+    if (!titleOk) blocking.push("Не определён рабочий заголовок.");
+
+    const factoryVariant = await prisma.factoryVariant.findFirst({
+      where: { topicId: topic.id, projectId: project.id },
+      select: { id: true },
+    });
+    const readiness = evaluateBriefReadiness({
+      allowMissingDirection: Boolean(factoryVariant),
+      direction: topic.direction,
+      topic,
+      pain: topic.pain,
+      need: topic.need,
+      brief,
+    });
+    gates.push({
+      key: "readiness",
+      label: "ТЗ готово (данные, эксперты, угол)",
+      ok: readiness.ok,
+      detail: readiness.ok
+        ? "Все критические данные ТЗ заполнены."
+        : `Не хватает: ${readiness.missing.join("; ")}.`,
+    });
+    if (!readiness.ok) blocking.push(...readiness.missing.map((item) => `ТЗ: ${item}`));
+
+    const audienceOk = Boolean(brief.segment?.trim() || brief.targetAudience?.trim() || topic.segment?.trim());
+    gates.push({
+      key: "audience",
+      label: "Аудитория определена",
+      ok: audienceOk,
+      detail: audienceOk ? "Сегмент аудитории указан." : "Не указан сегмент аудитории ни в ТЗ, ни в теме.",
+    });
+    if (!audienceOk) blocking.push("Не определена аудитория.");
+
+    const intentOk = Boolean(brief.searchIntent?.trim() || topic.intent?.trim());
+    gates.push({
+      key: "intent",
+      label: "Поисковый интент определён",
+      ok: intentOk,
+      detail: intentOk ? "Интент указан." : "Интент не указан (допустимо, но снижает качество брифа).",
+    });
+
+    const structureOk = Boolean(brief.outline?.trim());
+    gates.push({
+      key: "structure",
+      label: "Структура (H2–H3) задана",
+      ok: structureOk,
+      detail: structureOk ? "Структура статьи заполнена." : "Структура (outline) не заполнена.",
+    });
+
+    if (blocking.length > 0) {
+      return actionFail(
+        `ТЗ не готово к утверждению. Блокеры: ${blocking.join("; ")}.`,
+      );
+    }
+
+    const fingerprint = briefFingerprint({
+      topicId: topic.id,
+      topicTitle: topic.title,
+      topicAngle: topic.angle,
+      topicStatus: topic.status,
+      selectedTitle,
+      briefUpdatedAt: brief.updatedAt,
+      expertAnswers: brief.expertAnswers
+        .map((answer) => `${answer.question}:${answer.status}`)
+        .sort()
+        .join("|"),
+      researchStatus,
+    });
+
+    const approvedAt = new Date();
+    await prisma.$transaction(async (tx) => {
+      await tx.brief.update({
+        where: { id: brief.id },
+        data: {
+          status: "approved",
+          approvedAt,
+          approvedBy: "local-user",
+          approvalFingerprint: fingerprint,
+          approvalSnapshotJson: JSON.stringify({ gates, readiness: readiness.checks }),
+        },
+      });
+      await tx.factoryVariant.updateMany({
+        where: { briefId: brief.id },
+        data: { status: factoryVariantStatusAfterBriefApproval() },
+      });
+      await recordStatusChange(tx, {
+        projectId: project.id,
+        entityType: "brief",
+        entityId: brief.id,
+        fromStatus: brief.status,
+        toStatus: "approved",
+        note: note ?? "ТЗ утверждено человеком",
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "brief.approve",
+        entityType: "brief",
+        entityId: brief.id,
+        summary: `ТЗ темы «${topic.title}» утверждено`,
+        details: {
+          approvedAt: approvedAt.toISOString(),
+          approvedBy: "local-user",
+          fingerprint,
+          note,
+          gates,
+        },
+      });
+    });
+
+    revalidateBrief(brief.id, topic.id);
+    revalidatePath("/content/workspace");
+    return actionOk(`ТЗ темы «${topic.title}» утверждено.`);
+  });
+}
+
+/***
+ * Снимает утверждение ТЗ (refusal). Поля обнуляются, статус возвращается в ready,
+ * если готовность сохраняется.
+ */
+export async function revokeBriefApprovalAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("brief.approve.revoke", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(briefRevokeApprovalSchema, formToObject(formData));
+    if (!parsed.success) return parsed.state;
+
+    const brief = await prisma.brief.findFirst({
+      where: { id: parsed.data.briefId, projectId: project.id },
+      select: { id: true, status: true, approvedAt: true, topicId: true, topic: { select: { title: true } } },
+    });
+    if (!brief) return actionFail("ТЗ не найдено.");
+    if (!brief.approvedAt) return actionFail("ТЗ ещё не утверждено.");
+
+    const nextStatus = BRIEF_STATUSES.includes("ready" as never) && brief.status === "approved" ? "ready" : brief.status;
+    await prisma.$transaction(async (tx) => {
+      await tx.brief.update({
+        where: { id: brief.id },
+        data: {
+          status: nextStatus,
+          approvedAt: null,
+          approvedBy: null,
+          approvalFingerprint: null,
+          approvalSnapshotJson: null,
+        },
+      });
+      await recordStatusChange(tx, {
+        projectId: project.id,
+        entityType: "brief",
+        entityId: brief.id,
+        fromStatus: brief.status,
+        toStatus: nextStatus,
+        note: parsed.data.reason ?? "Утверждение ТЗ снято",
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "brief.approve.revoke",
+        entityType: "brief",
+        entityId: brief.id,
+        summary: `Утверждение ТЗ темы «${brief.topic.title}» снято`,
+        details: { reason: parsed.data.reason ?? null },
+      });
+    });
+
+    revalidateBrief(brief.id, brief.topicId);
+    revalidatePath("/content/workspace");
+    return actionOk(`Утверждение ТЗ темы «${brief.topic.title}» снято.`);
   });
 }

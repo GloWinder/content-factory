@@ -93,9 +93,9 @@ export async function recalcComprehensive(
     where: { id: researchId },
     data: {
       ...(allSettled && currentStatus !== "completed"
-        ? { status: "completed", completedAt: new Date() }
+        ? { status: "completed", completedAt: new Date(), workerState: "COMPLETED", currentBlockKey: null }
         : !allSettled && currentStatus === "completed"
-          ? { status: "running", completedAt: null }
+          ? { status: "queued", completedAt: null, workerState: "NOT_STARTED" }
           : {}),
       researchCompleteness: truncated > 0 ? "PARTIAL" : "COMPLETE",
     },
@@ -108,7 +108,7 @@ export async function completeComprehensiveBlock(
   input: {
     summary?: string | null;
     payload?: Record<string, unknown>;
-    findings: ComprehensiveFindingInput[];
+    findings: Array<ComprehensiveFindingInput & { dataOrigin?: string; usefulFor?: string | null }>;
     truncated?: boolean;
   },
 ) {
@@ -169,6 +169,8 @@ export async function completeComprehensiveBlock(
             summary: finding.summary ?? null,
             payload: JSON.stringify(finding.payload ?? {}),
             evidenceLevel: finding.evidenceLevel,
+            dataOrigin: finding.dataOrigin ?? "UNKNOWN",
+            usefulFor: finding.usefulFor ?? null,
             sourceUrl: finding.sourceUrl ?? null,
             confidence: finding.confidence ?? null,
           })),
@@ -371,7 +373,8 @@ export async function resumeComprehensive(
     const updated = await tx.comprehensiveResearch.updateMany({
       where: { id: researchId, projectId, status: expectedStatus || research.status },
       data: {
-        status: "running",
+        status: "queued",
+        workerState: "NOT_STARTED",
         manualReason: null,
         manualInstruction: null,
         manualRequestedAt: null,
@@ -404,7 +407,7 @@ export async function pauseComprehensive(
 
     const updated = await tx.comprehensiveResearch.updateMany({
       where: { id: researchId, projectId, status: expectedStatus || research.status },
-      data: { status: "paused" },
+      data: { status: "paused", workerState: "PAUSED", currentBlockKey: null },
     });
     if (updated.count === 0) {
       throw new Error("Статус исследования уже изменился. Обновите страницу.");

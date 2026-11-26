@@ -5,6 +5,7 @@ import {
   RESEARCH_STATUSES,
   TOPIC_STATUSES,
 } from "@/lib/statuses";
+import { NICHE_STATUSES } from "@/lib/niche-status";
 import { TOPIC_FORMATS } from "@/lib/topic-formats";
 import { ARTICLE_TYPES, funnelStageSchema } from "@/lib/article-taxonomy";
 import { IMAGE_ASPECT_RATIOS, IMAGE_FORMATS, IMAGE_PURPOSES } from "@/lib/image-types";
@@ -116,6 +117,131 @@ export const directionGenerateTopicsSchema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.coerce.number().int().min(1).max(20).default(5),
   ),
+});
+
+// --- Ниши ---
+
+export const nicheCreateManualSchema = z.object({
+  name: requiredText("название ниши", 160),
+  description: optionalText(3000),
+  audience: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  productId: optionalId,
+  contentGoal: optionalText(3000),
+  seedKeywords: optionalText(10_000),
+  constraints: optionalText(5000),
+  comment: optionalText(3000),
+});
+
+export const nicheFindByKeywordsSchema = z.object({
+  keywords: requiredText("ключевые слова", 10_000),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+});
+
+// --- Направления: поиск по ключевым словам ---
+
+export const directionFindByKeywordsSchema = z.object({
+  keywords: requiredText("ключевые слова", 10_000),
+  excludedKeywords: optionalText(10_000),
+  audience: optionalText(500),
+  product: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  resultLimit: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" && value.trim() === ""
+          ? undefined
+          : value,
+      z.coerce.number().int().min(1).max(50).default(10),
+    ),
+});
+
+// --- Темы: поиск по ключевым словам ---
+
+export const topicFindByKeywordsSchema = z.object({
+  keywords: requiredText("ключевые слова", 10_000),
+  excludedKeywords: optionalText(10_000),
+  audience: optionalText(500),
+  product: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  resultLimit: z
+    .preprocess(
+      (value) =>
+        typeof value === "string" && value.trim() === ""
+          ? undefined
+          : value,
+      z.coerce.number().int().min(1).max(50).default(10),
+    ),
+});
+
+export const nicheSelectSchema = z.object({
+  nicheId: requiredText("ниша", 100),
+});
+
+export const nicheTransitionSchema = z.object({
+  nicheId: requiredText("ниша", 100),
+  toStatus: z.enum(NICHE_STATUSES),
+  note: optionalText(2000),
+});
+
+export const nicheMergeSchema = z.object({
+  primaryId: requiredText("основная ниша", 100),
+  secondaryId: requiredText("ниша для объединения", 100),
+  reason: optionalText(3000),
+});
+
+export const nicheUpdateSchema = z.object({
+  nicheId: requiredText("ниша", 100),
+  name: requiredText("название ниши", 160),
+  description: optionalText(3000),
+  audience: optionalText(500),
+  region: optionalText(120),
+  language: z.string().trim().max(20).default("ru-RU"),
+  productId: optionalId,
+  contentGoal: optionalText(3000),
+  seedKeywords: optionalText(10_000),
+  constraints: optionalText(5000),
+  comment: optionalText(3000),
+});
+
+// --- Варианты заголовков ---
+
+export const titleVariantGenerateSchema = z.object({
+  topicId: requiredText("тема", 100),
+  count: z.coerce.number().int().min(1).max(12).default(5),
+});
+
+export const titleVariantSelectSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  note: optionalText(2000),
+  // Ожидаемый статус варианта: защита от параллельного выбора.
+  expectedStatus: optionalText(40),
+});
+
+export const titleVariantRejectSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  reason: optionalText(2000),
+});
+
+export const titleVariantCreateSchema = z.object({
+  topicId: requiredText("тема", 100),
+  title: requiredText("заголовок", 250),
+  angle: optionalText(2000),
+  rationale: optionalText(2000),
+});
+
+export const titleVariantArchiveSchema = z.object({
+  variantId: requiredText("вариант", 100),
+  reason: optionalText(2000),
+});
+
+export const briefRevokeApprovalSchema = z.object({
+  briefId: requiredText("ТЗ", 100),
+  reason: optionalText(2000),
 });
 
 export const topicSchema = z.object({

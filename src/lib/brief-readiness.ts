@@ -15,6 +15,7 @@ export type BriefReadiness = {
 };
 
 type ReadinessInput = {
+  allowMissingDirection?: boolean;
   direction?: { name: string; status: string } | null;
   topic: { status: string; angle: string | null; competitorSolutions: string | null };
   pain?: {
@@ -40,16 +41,19 @@ type ReadinessInput = {
 export function evaluateBriefReadiness(input: ReadinessInput): BriefReadiness {
   const checks: BriefReadinessCheck[] = [];
 
-  const directionApproved = input.direction?.status === "approved";
+  const directionApproved = input.direction?.status === "approved"
+    || (input.allowMissingDirection === true && !input.direction);
   checks.push({
     key: "direction",
     label: "Направление утверждено",
     ok: directionApproved,
     detail: input.direction
-      ? directionApproved
+      ? input.direction.status === "approved"
         ? `Направление «${input.direction.name}» утверждено.`
         : `Направление «${input.direction.name}» в статусе ${input.direction.status}.`
-      : "Тема не привязана к направлению.",
+      : directionApproved
+        ? "Factory-тема выбрана пользователем без направления — допустимо, зафиксировано в аудите."
+        : "Тема не привязана к направлению.",
   });
 
   const topicApproved = ["approved", "briefed", "in_progress", "published"].includes(
