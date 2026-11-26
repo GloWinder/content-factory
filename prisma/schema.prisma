@@ -52,6 +52,7 @@ model Project {
   brandVersions                    BrandVersion[]
   writerProfiles                   WriterProfile[]
   styleReferences                  StyleReference[]
+  promptVersions                   PromptVersion[]
   channels                         Channel[]
   wordstatRuns                     WordstatRun[]
   comprehensiveResearches          ComprehensiveResearch[]
@@ -2750,4 +2751,25 @@ model StyleObservation {
   promptModifier PromptModifier? @relation(fields: [promptModifierId], references: [id], onDelete: SetNull)
 
   @@index([referenceId, selected])
+}
+
+
+model PromptVersion {
+  id             String   @id @default(cuid())
+  projectId      String
+  taskKey        String
+  version        Int
+  system         String
+  active         Boolean  @default(false)
+  scope          String   @default("PROJECT")
+  changeSummary  String?
+  provenanceJson String   @default("{}")
+  createdBy      String   @default("local-user")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, taskKey, version])
+  @@index([projectId, taskKey, active])
 }
