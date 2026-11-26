@@ -104,3 +104,11 @@
 - анализ стиля моделью — отложен (используется детерминированный анализ);
 - тонкая настройка модели (fine-tuning) — не реализована;
 - автоматическое изменение профиля без подтверждения пользователя — не выполняется.
+
+## Статус
+
+- Интегрировано и принято вручную в `feature/content-factory-integration`,
+  HEAD `68547f9d5b45131ec7fc261983e81ccd87446313`.
+- STYLE REFERENCES = ACCEPTED.
+- Полный отчёт интеграции: `docs/content-factory-integration/implementation-report.md`.
+- `waitingFor = CONTENT_FACTORY_NEXT_PHASE_SELECTION`.

@@ -23,3 +23,11 @@ Read-only audit. No model calls, no data changes, no cleanup.
 ## Recommended implementation
 
 Implement UX Foundation without merging other feature branches. Add navigation only to available routes. Document missing routes and integration plan separately.
+
+## Status
+
+- Integrated and manually accepted in `feature/content-factory-integration`, HEAD `68547f9d5b45131ec7fc261983e81ccd87446313`.
+- Findings addressed in Phase A: Russian SIMPLE UX labels, Settings Hub grouping, Writer Profile / Style References paths, user-facing Prompt Management, collapsed advanced/expert details, shared contextual-help and documentation-link contract.
+- Raw IDs, enums, hashes and traces remain expert-only.
+- Full integration report: `docs/content-factory-integration/implementation-report.md`.
+- waitingFor = `CONTENT_FACTORY_NEXT_PHASE_SELECTION`.
