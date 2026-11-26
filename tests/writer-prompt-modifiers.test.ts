@@ -119,6 +119,26 @@ describe("writer prompt modifiers core", () => {
     expect(isProtectedModifier(modifier)).toBe(true);
   });
 
+  it("applies Dzen length modifier only to Dzen channel", () => {
+    const profile = { id: "profile-1", version: 1, name: "Profile", description: null, language: "ru-RU" };
+    const modifiers = [
+      { id: "m1", profileId: "profile-1", category: "LENGTH", instruction: "Для DZEN ориентироваться примерно на 3700 символов.", strength: "PREFERRED", priority: 40, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+    ] as PromptModifier[];
+    const dzen = compileWriterPrompt({ profile, modifiers, channel: "DZEN", targetCharacters: null });
+    const blog = compileWriterPrompt({ profile, modifiers, channel: "Блог на сайте", targetCharacters: null });
+    expect(dzen.sections.some((section) => section.items.some((item) => item.includes("3700")))).toBe(true);
+    expect(blog.sections.some((section) => section.items.some((item) => item.includes("3700")))).toBe(false);
+  });
+
+  it("lets explicit Brief target override Dzen modifier", () => {
+    const profile = { id: "profile-1", version: 1, name: "Profile", description: null, language: "ru-RU" };
+    const modifiers = [
+      { id: "m1", profileId: "profile-1", category: "LENGTH", instruction: "Для DZEN ориентироваться примерно на 3700 символов.", strength: "PREFERRED", priority: 40, enabled: true, scope: "PROJECT", source: "PROJECT_DEFAULT", provenanceJson: "{}", createdAt: new Date(), updatedAt: new Date() },
+    ] as PromptModifier[];
+    const compiled = compileWriterPrompt({ profile, modifiers, channel: "Дзен", targetCharacters: 2500 });
+    expect(compiled.sections.some((section) => section.title === "Length" && section.items.includes("Target characters: 2500."))).toBe(true);
+  });
+
   it("has six visible presets", () => {
     expect(WRITER_PRESETS.map((preset) => preset.key)).toEqual([
       "conversational", "calm_expert", "practical_helper", "soft", "not_too_strict", "dzen",

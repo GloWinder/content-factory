@@ -38,6 +38,9 @@ async function main() {
     const compiled1 = await compileProfile(profile.id, { channel: "DZEN", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: 3700 });
     const compiled2 = await compileProfile(profile.id, { channel: "DZEN", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: 3700 });
     step("deterministic hash", compiled1.compiledHash === compiled2.compiledHash, compiled1.compiledHash);
+    const dzenCompiled = await compileProfile(profile.id, { channel: "Дзен", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: null });
+    const blogCompiled = await compileProfile(profile.id, { channel: "Блог на сайте", goal: "PRACTICAL_SOLUTION", audience: "женщины 30–55", targetCharacters: null });
+    step("Dzen length isolation", dzenCompiled.sections.some((section) => section.items.some((item) => item.includes("3700"))) && !blogCompiled.sections.some((section) => section.items.some((item) => item.includes("3700"))), "Dzen only");
     step("modifier present", compiled1.modifierIds.includes(custom.id), `modifiers=${compiled1.modifierIds.length}`);
     step("preview no model", compiled1.sections.length > 0, `sections=${compiled1.sections.length}`);
     const article = await prisma.article.create({ data: { projectId: project.id, title: "E2E article", slug: `wpm-article-${suffix}`, markdown: "# E2E", status: "draft" } });

@@ -184,6 +184,17 @@ export function assessConceptBriefPreservation(concept: { title?: string; angle?
   return { ok: warnings.length === 0, warnings };
 }
 
+function normalizeChannelName(value: string | null | undefined): string {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (normalized === "dzen" || normalized === "дзен") return "Дзен";
+  if (normalized === "own_website" || normalized === "собственный сайт" || normalized === "блог на сайте") return "Блог на сайте";
+  return (value ?? "").trim();
+}
+
+function isDzenLengthModifier(modifier: PromptModifier): boolean {
+  return modifier.category === "LENGTH" && /dzen|дзен|3700/i.test(modifier.instruction);
+}
+
 export function compileWriterPrompt(input: {
   profile: Pick<WriterProfile, "id" | "version" | "name" | "description" | "language">;
   modifiers: PromptModifier[];
@@ -197,7 +208,9 @@ export function compileWriterPrompt(input: {
   forbiddenClaims?: string[];
   targetCharacters?: number | null;
 }): CompiledWriterPrompt {
-  const enabled = input.modifiers.filter((modifier) => modifier.enabled);
+  const enabledAll = input.modifiers.filter((modifier) => modifier.enabled);
+  const channelIsDzen = normalizeChannelName(input.channel) === "Дзен";
+  const enabled = enabledAll.filter((modifier) => !(isDzenLengthModifier(modifier) && !channelIsDzen));
   const conflicts: Array<{ left: string; right: string; reason: string }> = [];
   const preservation = assessConceptBriefPreservation(input.concept ?? null, input.brief ?? null);
   const required = enabled.filter((m) => m.strength === "REQUIRED");

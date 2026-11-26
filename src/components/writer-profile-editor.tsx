@@ -43,6 +43,49 @@ function humanTitle(instruction: string) {
   return first.length > 72 ? `${first.slice(0, 69)}...` : first;
 }
 
+function humanizeSimpleText(value: string) {
+  return value
+    .replace(/\bWriter\b/g, "Автор")
+    .replace(/\bBrief\b/g, "ТЗ")
+    .replace(/\bConcept\b/g, "Концепция")
+    .replace(/\bwarning\b/gi, "предупреждение")
+    .replace(/\bCTA\b/g, "призыв к действию")
+    .replace(/retention mechanics/gi, "механика удержания внимания")
+    .replace(/\bSources\b/g, "источники")
+    .replace(/target length/gi, "целевой объём")
+    .replace(/\bDZEN\b/g, "Дзен")
+    .replace(/\bPreset\b/g, "готовый стиль")
+    .replace(/\bARTICLE\b/g, "текущая статья");
+}
+
+const ARTICLE_STATUS_LABELS: Record<string, string> = {
+  archived: "архив",
+  scheduled: "запланировано",
+  idea: "идея",
+  "waiting-expert": "ожидание эксперта",
+  "seo-review": "SEO-проверка",
+  "cms-draft": "черновик CMS",
+  "needs-update": "нужно обновить",
+  approved: "утверждено",
+  "fact-check": "проверка фактов",
+  draft: "черновик",
+  "human-review": "ручная проверка",
+  published: "опубликовано",
+};
+
+function articleStatusLabel(value: string) {
+  return ARTICLE_STATUS_LABELS[value] ?? value;
+}
+
+function sectionTitle(value: string) {
+  if (value === "CTA") return "Призыв к действию";
+  if (value === "Length") return "Целевой объём";
+  if (value === "Sources") return "Источники";
+  if (value === "Forbidden Claims") return "Запрещённые утверждения";
+  if (value === "Selected Concept") return "Выбранная концепция";
+  return value;
+}
+
 function styleTraits(modifiers: PromptModifier[]) {
   const traits: string[] = [];
   const add = (needle: string, label: string) => {
@@ -241,7 +284,7 @@ export function WriterProfileEditor({
   return (
     <div className="space-y-6">
       <section className="panel p-5">
-        <h2 className="text-lg font-semibold text-paper">Как Writer будет писать статьи</h2>
+        <h2 className="text-lg font-semibold text-paper">Как Автор будет писать статьи</h2>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-line p-3">
             <h3 className="text-xs font-medium uppercase tracking-wider text-fog/60">Автор проекта</h3>
@@ -303,7 +346,7 @@ export function WriterProfileEditor({
               <input type="hidden" name="instruction" value="Пользовательская инструкция" />
             </ActionForm>
           </div>
-          <p className="mt-2 text-[10px] text-fog/60">Быстрые настройки создают видимое правило. Model call не выполняется.</p>
+          <p className="mt-2 text-[10px] text-fog/60">Быстрые настройки создают правило для всех новых статей проекта. Model call не выполняется.</p>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <details>
@@ -334,7 +377,11 @@ export function WriterProfileEditor({
               <section className="rounded-lg border border-line p-4">
                 <h3 className="text-sm font-medium text-paper">Готовые стили</h3>
                 <p className="mt-1 text-xs text-fog">Preset добавляет видимые правила. Повторное применение не создаёт дубликаты.</p>
-                <p className="mt-1 text-[10px] text-fog/60">Применённые presets: {appliedPresets.length ? appliedPresets.join(", ") : "нет"}</p>
+                <p className="mt-1 text-[10px] text-fog/60">
+                  {appliedPresets.length
+                    ? `Применённые готовые стили: ${appliedPresets.join(", ")}.`
+                    : "Готовые стили пока не применялись. Текущие правила созданы базовым профилем проекта. Готовый стиль добавляет видимые правила и не заменяет профиль."}
+                </p>
                 <div className="mt-3 grid gap-3 md:grid-cols-2">
                   {presets.map((preset) => (
                     <div key={preset.key} className="rounded-lg border border-line p-3">
@@ -343,7 +390,7 @@ export function WriterProfileEditor({
                         {appliedPresets.includes(preset.key) && <span className="chip !text-[9px]">применён</span>}
                       </div>
                       <p className="mt-1 text-xs text-fog-2">{preset.description}</p>
-                      <p className="mt-2 text-[10px] text-fog/60">Будет добавлено {preset.modifiers.length} правил. Дубликаты не создаются.</p>
+                      <p className="mt-2 text-[10px] text-fog/60">Будет добавлено {pluralizeInstructions(preset.modifiers.length)}. Дубликаты не создаются. Готовый стиль добавляет правила и не заменяет профиль.</p>
                       <details className="mt-2">
                         <summary className="cursor-pointer text-xs text-cyan">Посмотреть</summary>
                         <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-fog-2">
@@ -426,7 +473,7 @@ export function WriterProfileEditor({
                           <option value="">Выберите статью</option>
                           {filteredArticles.map((article) => (
                             <option key={article.id} value={article.id}>
-                              {article.title} · {article.status} · {article.channelName ?? "Канал не указан"} · {article.audience ?? "Аудитория не указана"}{article.writerProfileId ? " · профиль применён" : ""}
+                              {article.title} · {articleStatusLabel(article.status)} · {article.channelName ?? "Канал не указан"} · {article.audience ?? "Аудитория не указана"}{article.writerProfileId ? " · профиль применён" : ""}
                             </option>
                           ))}
                         </select>
@@ -440,10 +487,10 @@ export function WriterProfileEditor({
                       <div>Канал: {selectedArticle.channelName ?? "Канал не указан"}</div>
                       <div>Аудитория: {selectedArticle.audience ?? "Аудитория не указана"}</div>
                       {selectedArticle.audience === null && (
-                        <div className="mt-1 text-amber">Для статьи аудитория не указана. Используется аудитория проекта: {audience}.</div>
+                        <div className="mt-1 text-amber">Для статьи аудитория не указана. Используется аудитория проекта: {audience.replace(/[.!?…]+$/, "")}.</div>
                       )}
                       {selectedArticle.channelName === null && (
-                        <div className="mt-1 text-amber">Для статьи канал не указан. Используется канал проекта: {channel}.</div>
+                        <div className="mt-1 text-amber">Для статьи канал не указан. Используется канал проекта: {channel.replace(/[.!?…]+$/, "")}.</div>
                       )}
                       <div>Профиль применён: {selectedArticle.writerProfileId ? "да" : "нет"}</div>
                     </div>
@@ -462,9 +509,9 @@ export function WriterProfileEditor({
                 <div className="mt-3 space-y-3">
                   {compiled.sections.map((section) => (
                     <div key={section.title} className="rounded-lg border border-line p-3">
-                      <h4 className="text-xs font-medium uppercase tracking-wider text-fog/60">{section.title}</h4>
+                      <h4 className="text-xs font-medium uppercase tracking-wider text-fog/60">{sectionTitle(section.title)}</h4>
                       <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-fog-2">
-                        {section.items.map((item, index) => <li key={`${section.title}-${index}`}>{cleanInstruction(item)}</li>)}
+                        {section.items.map((item, index) => <li key={`${section.title}-${index}`}>{humanizeSimpleText(cleanInstruction(item))}</li>)}
                       </ul>
                     </div>
                   ))}

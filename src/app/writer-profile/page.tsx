@@ -46,7 +46,7 @@ export default async function WriterProfilePage() {
     channel: context.channel,
     goal: "PRACTICAL_SOLUTION",
     audience: context.audience,
-    targetCharacters: 3700,
+    targetCharacters: null,
   });
 
   return (
