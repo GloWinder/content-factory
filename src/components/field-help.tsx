@@ -1,7 +1,33 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent } from "react";
 import { getUxHelp } from "@/lib/ux-help";
+
+const PREFERRED_WIDTH = 280;
+const VIEWPORT_MARGIN = 8;
+
+type Placement = { align: "start" | "end"; maxWidth: number };
+
+/**
+ * Collision-aware positioning: align the popup to the trigger's start (left)
+ * unless there is not enough room on the right, in which case align to the end
+ * (right). The max width is clamped to the available space so the popup never
+ * overflows the viewport.
+ */
+function computePlacement(rect: DOMRect, viewportWidth: number): Placement {
+  const spaceRight = viewportWidth - rect.left - VIEWPORT_MARGIN;
+  const spaceLeft = rect.right - VIEWPORT_MARGIN;
+  if (spaceRight >= PREFERRED_WIDTH) {
+    return { align: "start", maxWidth: Math.min(PREFERRED_WIDTH, spaceRight) };
+  }
+  if (spaceLeft >= PREFERRED_WIDTH) {
+    return { align: "end", maxWidth: Math.min(PREFERRED_WIDTH, spaceLeft) };
+  }
+  if (spaceRight >= spaceLeft) {
+    return { align: "start", maxWidth: spaceRight };
+  }
+  return { align: "end", maxWidth: spaceLeft };
+}
 
 export function FieldHelp({
   helpKey,
@@ -12,6 +38,7 @@ export function FieldHelp({
 }) {
   const help = getUxHelp(helpKey);
   const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState<Placement>({ align: "start", maxWidth: PREFERRED_WIDTH });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -25,14 +52,44 @@ export function FieldHelp({
     closeTimer.current = null;
   };
 
+  const applyPlacement = () => {
+    const trigger = triggerRef.current;
+    if (trigger) {
+      setPlacement(computePlacement(trigger.getBoundingClientRect(), window.innerWidth));
+    }
+  };
+
+  const openPopup = () => {
+    cancelTimers();
+    applyPlacement();
+    setOpen(true);
+  };
+
   const scheduleOpen = () => {
     cancelTimers();
-    openTimer.current = setTimeout(() => setOpen(true), 80);
+    openTimer.current = setTimeout(() => {
+      applyPlacement();
+      setOpen(true);
+    }, 80);
   };
 
   const scheduleClose = () => {
     cancelTimers();
     closeTimer.current = setTimeout(() => setOpen(false), 120);
+  };
+
+  const handleTriggerBlur = (event: FocusEvent<HTMLButtonElement>) => {
+    const next = event.relatedTarget as Node | null;
+    // Keep the popup open while focus moves from the trigger into the popup
+    // (e.g. onto the documentation link), so it is reachable via keyboard.
+    if (next && popupRef.current?.contains(next)) return;
+    scheduleClose();
+  };
+
+  const handlePopupBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && (triggerRef.current?.contains(next) || popupRef.current?.contains(next))) return;
+    scheduleClose();
   };
 
   useEffect(() => {
@@ -75,8 +132,8 @@ export function FieldHelp({
         onMouseEnter={scheduleOpen}
         onMouseLeave={scheduleClose}
         onFocus={scheduleOpen}
-        onBlur={scheduleClose}
-        onClick={() => setOpen((value) => !value)}
+        onBlur={handleTriggerBlur}
+        onClick={() => (open ? setOpen(false) : openPopup())}
         className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full border border-line text-[10px] text-fog hover:text-paper focus:outline-none focus-visible:ring-1 focus-visible:ring-lime/60"
       >
         ?
@@ -88,7 +145,9 @@ export function FieldHelp({
           role="tooltip"
           onMouseEnter={scheduleOpen}
           onMouseLeave={scheduleClose}
-          className="absolute left-0 top-5 z-30 max-w-[280px] rounded-lg border border-line bg-panel p-3 text-xs leading-relaxed text-fog-2 shadow-lg"
+          onBlur={handlePopupBlur}
+          className={`absolute top-5 z-30 rounded-lg border border-line bg-panel p-3 text-xs leading-relaxed text-fog-2 shadow-lg ${placement.align === "end" ? "right-0" : "left-0"}`}
+          style={{ maxWidth: placement.maxWidth }}
         >
           <div className="font-medium text-paper">{help.title}</div>
           <p className="mt-1">{help.short}</p>
