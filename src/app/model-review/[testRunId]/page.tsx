@@ -3,6 +3,9 @@ import { notFound } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { prisma } from "@/lib/db";
+import { buildRecoveryPreview } from "@/lib/model-backed/recovery";
+import { ActionForm } from "@/components/action-form";
+import { resumeFactoryAction } from "@/actions/model-backed-quality";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Ручная проверка model-backed запуска" };
@@ -32,6 +35,7 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
   });
   const concepts = json<Array<Record<string, unknown>>>(factoryRuns[0]?.conceptsJson, []);
   const article = articles[0];
+  const recovery = factoryRuns[0] ? await buildRecoveryPreview(factoryRuns[0].id) : null;
   const brief = briefs[0];
   const variant = variants[0];
   const version = versions[0];
@@ -63,6 +67,68 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
           Cleanup (только после ручного решения): npm run test:e2e:model-backed-factory:cleanup -- {testRun.id}
         </p>
       </header>
+
+      <section aria-labelledby="recovery-heading" className="panel p-5">
+        <h2 id="recovery-heading" className="text-lg font-semibold text-paper">Recovery / Resume (без повторной оплаты)</h2>
+        {recovery ? (
+          <>
+            <p className="mt-2 text-xs text-fog">
+              Завершено стадий: {recovery.completedStages.length} · осталось: {recovery.remainingStages.length} ·
+              следующая: {recovery.nextStage ?? "нет"} · повторно запускаемых платных стадий: {recovery.wouldReRunPaidStages.length} ·
+              model calls по умолчанию: {recovery.defaultModelCalls}
+            </p>
+            <ul className="mt-3 space-y-1 text-xs text-fog-2">
+              {recovery.stages.map((stage) => (
+                <li key={stage.stage} className="rounded-lg border border-line p-2">
+                  <span className="font-medium text-paper">{stage.label}</span> ·{" "}
+                  <span className="font-mono">{stage.status}</span> · артефакт: {stage.artifact} ({stage.artifactCount}) ·
+                  оплаченных вызовов: {stage.paidCalls} · авто-продолжение: {stage.autoResumable ? "да" : "нет"}
+                  {stage.blockers.length > 0 && (
+                    <div className="mt-1 text-amber">{stage.blockers.join(" ")}</div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-fog">
+              Оценка продолжения: вызовов {recovery.estimatedCalls}, токенов ~{recovery.estimatedTokens}, стоимость:{" "}
+              {recovery.estimatedCost == null ? "UNKNOWN (не выдумываем цену)" : recovery.estimatedCost}.
+            </p>
+            {recovery.blockers.length > 0 && (
+              <div className="mt-3 rounded-lg border border-amber/30 bg-amber/10 p-3 text-xs text-amber">
+                {recovery.blockers.map((blocker) => <div key={blocker}>{blocker}</div>)}
+              </div>
+            )}
+            <div className="mt-4">
+              <ActionForm
+                action={resumeFactoryAction}
+                submitLabel="Продолжить с последней сохранённой стадии"
+                variant="default"
+                disabled={recovery.autoResumableStages.length === 0}
+              >
+                <input type="hidden" name="factoryRunId" value={recovery.factoryRunId} />
+                <input type="hidden" name="confirm" value="1" />
+                <label className="block text-xs text-fog">
+                  Ограничение по числу стадий (bounded limit)
+                  <input
+                    type="number"
+                    name="boundedMaxCalls"
+                    min={0}
+                    max={recovery.remainingStages.length}
+                    defaultValue={Math.min(recovery.autoResumableStages.length, 4)}
+                    className="mt-1 w-32 rounded-lg border border-line bg-ink/40 p-2 text-sm text-paper"
+                  />
+                </label>
+                <p className="text-[11px] text-fog">
+                  Стадии с уже сохранённым артефактом не запускаются повторно. Реальный вызов выполняется только при
+                  включённом opt-in и активном бюджете.
+                </p>
+              </ActionForm>
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-fog">FactoryRun для этого запуска не найден — continuation недоступен.</p>
+        )}
+      </section>
 
       <section aria-labelledby="titles-heading" className="panel p-5">
         <h2 id="titles-heading" className="text-lg font-semibold text-paper">Заголовки ({titles.length})</h2>
@@ -157,6 +223,7 @@ export default async function ModelReviewPage({ params }: { params: Promise<{ te
             <div className="mt-5 flex flex-wrap gap-2">
               <a href={`/api/articles/${article.id}/markdown`} className="btn !px-2 !py-1 !text-[10px]">Скачать Markdown</a>
               <Link href={`/articles/${article.id}`} className="btn !px-2 !py-1 !text-[10px]">Открыть обычную страницу статьи</Link>
+              <Link href={`/articles/${article.id}/editorial-revision`} className="btn !px-2 !py-1 !text-[10px]">Редакторская правка (v+1, model calls: 0)</Link>
               <button type="button" className="btn !px-2 !py-1 !text-[10px]">Принять</button>
               <button type="button" className="btn !px-2 !py-1 !text-[10px]">Запросить изменения</button>
               <button type="button" className="btn !px-2 !py-1 !text-[10px]">Отклонить</button>
