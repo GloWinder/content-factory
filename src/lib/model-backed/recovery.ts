@@ -9,7 +9,6 @@ import { uniqueTopicSlug } from "@/lib/slugs";
 import {
   buildFactoryStagePlan,
   detectFactoryStageStates,
-  duplicatePaidStageBlockers,
   FACTORY_STAGE_LABELS,
   FACTORY_STAGE_TASK_TYPES,
   type FactoryStage,
@@ -65,7 +64,11 @@ export type RecoveryPreview = {
   remainingStages: FactoryStage[];
   nextStage: FactoryStage | null;
   paidStagesWithoutArtifact: FactoryStage[];
-  /** Стадии, которые были бы запущены повторно. Гарантированно пусто при безопасном resume. */
+  /**
+   * Оплаченные стадии без артефакта, доступные для автозапуска. Именно их resume
+   * обязан блокировать, чтобы не повторить оплату. Вычисляется из плана, а не
+   * захардкожен пустым.
+   */
   wouldReRunPaidStages: FactoryStage[];
   /** Стадии, доступные для автоматического продолжения прямо сейчас. */
   autoResumableStages: FactoryStage[];
@@ -202,6 +205,11 @@ export async function buildRecoveryPreview(factoryRunId: string): Promise<Recove
   const avg = (values: number[]) => (values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : 0);
 
   const autoResumableStages = plan.remainingStages.filter((stage) => AUTO_RESUMABLE_STAGES.includes(stage));
+  // Оплаченные стадии без артефакта, доступные для автозапуска: их resume обязан
+  // блокировать (иначе повторит уже оплаченный платный вызов с новым operationId).
+  const wouldReRunPaidStages = plan.paidStagesWithoutArtifact.filter((stage) =>
+    AUTO_RESUMABLE_STAGES.includes(stage),
+  );
   let estimatedInputTokens = 0;
   let estimatedOutputTokens = 0;
   for (const stage of autoResumableStages) {
@@ -213,7 +221,9 @@ export async function buildRecoveryPreview(factoryRunId: string): Promise<Recove
   }
 
   const blockers = [
-    ...duplicatePaidStageBlockers(plan, plan.remainingStages),
+    ...wouldReRunPaidStages.map((stage) =>
+      `${FACTORY_STAGE_LABELS[stage]}: стадия уже оплачена, но артефакт отсутствует — авто-продолжение запрещено, нужно ручное решение (PAID_STAGE_WITHOUT_ARTIFACT).`,
+    ),
     ...plan.remainingStages.filter((stage) => !AUTO_RESUMABLE_STAGES.includes(stage)).map((stage) =>
       `${FACTORY_STAGE_LABELS[stage]}: автоматическое продолжение недоступно — нужен ручной продуктовый шаг.`,
     ),
@@ -230,7 +240,7 @@ export async function buildRecoveryPreview(factoryRunId: string): Promise<Recove
     remainingStages: plan.remainingStages,
     nextStage: plan.nextStage,
     paidStagesWithoutArtifact: plan.paidStagesWithoutArtifact,
-    wouldReRunPaidStages: [],
+    wouldReRunPaidStages,
     autoResumableStages,
     estimatedCalls: autoResumableStages.length,
     estimatedInputTokens,
@@ -252,6 +262,8 @@ export type ResumeResult = {
   executedStages: FactoryStage[];
   skippedCompletedStages: FactoryStage[];
   skippedNotAutoResumable: FactoryStage[];
+  /** Оплаченные стадии без артефакта, из-за которых автозапуск был заблокирован. */
+  paidStagesBlocked: FactoryStage[];
   failedStages: Array<{ stage: FactoryStage; error: string }>;
   providerCalls: number;
   boundedMaxCalls: number;
@@ -284,6 +296,7 @@ export async function resumeFactoryFromStage(input: {
     executedStages: [],
     skippedCompletedStages: preview.completedStages,
     skippedNotAutoResumable: [],
+    paidStagesBlocked: [],
     failedStages: [],
     providerCalls: 0,
     boundedMaxCalls,
@@ -309,6 +322,21 @@ export async function resumeFactoryFromStage(input: {
       noop: false,
       blocked: true,
       reason: "NO_AUTO_RESUMABLE_STAGE",
+    };
+  }
+  // Оплаченная стадия без артефакта не должна автоматически перезапускаться:
+  // повторный платный вызов с новым operationId (recovery:* вместо исходного)
+  // обошёл бы защиту от дубликатов. Такая стадия требует ручного решения.
+  const paidStagesBlocked = autoTargets.filter((stage) => preview.paidStagesWithoutArtifact.includes(stage));
+  if (paidStagesBlocked.length > 0) {
+    return {
+      ...base,
+      skippedNotAutoResumable: notAuto,
+      paidStagesBlocked,
+      ok: false,
+      noop: false,
+      blocked: true,
+      reason: "PAID_STAGE_WITHOUT_ARTIFACT",
     };
   }
   if (autoTargets.length > boundedMaxCalls) {
@@ -419,7 +447,9 @@ export function createModelBackedStageRunner(): StageRunner {
           ok: false,
           status: generated.meta.status,
           error: generated.meta.error ?? generated.meta.status,
-          providerCallAttempted: generated.meta.status !== "MODEL_BACKED_DISABLED" && generated.meta.status !== "BLOCKED_BY_BUDGET_CONFIGURATION",
+          // Реальный вызов происходит только когда резервация бюджета прошла
+          // (ALLOW). DUPLICATE_OPERATION / BLOCKED / отключение — это отказ до вызова.
+          providerCallAttempted: generated.meta.budget?.status === "ALLOW",
         };
       }
       const titles = toFactoryTitles(generated.data, { targetAudience: audience });
@@ -468,7 +498,7 @@ export function createModelBackedStageRunner(): StageRunner {
         ok: false,
         status: generated.meta.status,
         error: generated.meta.error ?? generated.meta.status,
-        providerCallAttempted: generated.meta.status !== "MODEL_BACKED_DISABLED" && generated.meta.status !== "BLOCKED_BY_BUDGET_CONFIGURATION",
+        providerCallAttempted: generated.meta.budget?.status === "ALLOW",
       };
     }
     const concepts = toArticleConcepts(generated.data, {
