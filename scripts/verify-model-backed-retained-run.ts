@@ -18,7 +18,7 @@
  * Запуск: npx tsx scripts/verify-model-backed-retained-run.ts
  */
 import { execSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const SOURCE_DB =
@@ -368,6 +368,15 @@ async function main() {
     }
   } finally {
     await prisma.$disconnect();
+    // Убираем временную копию retained-БД и её sidecars, чтобы не копить файлы
+    // с данными в temp. Исходный retained-файл не затрагивается.
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try {
+        rmSync(`${COPY_DB}${suffix}`, { force: true });
+      } catch {
+        // Windows может держать файловый дескриптор; копия некритична.
+      }
+    }
   }
 }
 

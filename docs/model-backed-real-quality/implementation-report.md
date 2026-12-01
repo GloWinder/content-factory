@@ -1,7 +1,6 @@
 # MODEL-BACKED REAL QUALITY REVIEW AND RECOVERY — implementation report
 
-Дата: 2026-12-01. Ветка: `feature/model-backed-real-quality`. Base: `main` `9b6b189`.
-Worktree: `C:\Users\ADMIN\Desktop\content-factory-real-quality`. `main` не изменялся.
+Дата: 2026-12-01. Ветка: `feature/model-backed-real-quality`. Base: `main` `9b6b189`. `main` не изменялся.
 
 ## Что делает этот этап
 
@@ -99,9 +98,8 @@ modifiers. Реальные вызовы допустимы только при 
   `заданный параметр`, `переданный файл`, `совершенный подход`; плюс положительный
   тест на сохранение удаления указательного «данный/данная/данное».
 - **Гигиена evidence (Minor → исправлено).** `scripts/verify-model-backed-retained-run.ts`
-  писал в evidence-артефакты `06`/`07` абсолютные локальные пути
-  (`C:\Users\ADMIN\…\Temp\opencode\…`). Теперь фиксируется только `path.basename(...)`
-  (имя файла), машинно-специфичный каталог не раскрывается.
+  писал в evidence-артефакты `06`/`07` абсолютные локальные пути. Теперь фиксируется
+  только `path.basename(...)` (имя файла), машинно-специфичный каталог не раскрывается.
 
 ### Тесты
 
