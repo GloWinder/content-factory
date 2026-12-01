@@ -98,6 +98,46 @@ describe("content pipeline: человеческая редактура", () => 
     expect(result.summary.suggestions.length).toBeGreaterThan(0);
   });
 
+  it("не удаляет существительное «данные» как канцелярит", () => {
+    const markdown = "# Итог\n\nЕсли деньги закончились раньше срока, это не провал, а данные для следующего планирования.\n";
+    const result = runHumanEditing({ markdown, mode: "BALANCED", sourceVersion: 1 });
+    expect(result.proposedMarkdown).toContain("а данные для следующего планирования");
+    expect(result.summary.rules.filter((rule) => rule === "Убрано «данный»")).toHaveLength(0);
+  });
+
+  it("не повреждает словоформы, оканчивающиеся на «данный/данная/данное»: склонения, «данные», причастия", () => {
+    // Отрицательные фикстуры: перечисленные формы не являются канцеляритом
+    // «данный» и должны сохраняться дословно.
+    const fixtures = [
+      "данные",
+      "база данных",
+      "передача данных",
+      "анализ данных",
+      "данного параметра",
+      "данным параметром",
+      "созданный документ",
+      "заданный параметр",
+      "переданный файл",
+      "совершенный подход",
+    ];
+    for (const phrase of fixtures) {
+      const markdown = `# Заголовок\n\n${phrase} остаётся без изменений.\n`;
+      const result = runHumanEditing({ markdown, mode: "BALANCED", sourceVersion: 1 });
+      expect(result.proposedMarkdown, `фикстура: ${phrase}`).toContain(phrase);
+    }
+  });
+
+  it("по-прежнему убирает указательное «данный/данная/данное» как канцелярит", () => {
+    const result = runHumanEditing({
+      markdown: "Данный механизм проверяет 9 стадий. Данная ситуация нормальна.",
+      mode: "BALANCED",
+      sourceVersion: 1,
+    });
+    expect(result.proposedMarkdown).toContain("механизм проверяет 9 стадий");
+    expect(result.proposedMarkdown).toContain("ситуация нормальна");
+    expect(result.summary.rules).toContain("Убрано «данный»");
+  });
+
   it("инвариант ловит пропавшие числа и ссылки", () => {
     const broken = checkInvariants("Цена 100 рублей, см. https://example.test", "Цена 200 рублей.");
     expect(broken.ok).toBe(false);

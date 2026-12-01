@@ -1,0 +1,11 @@
+{
+  "testRunId": "cmwwhswxn000173vgwma1pba6",
+  "retainedForManualReview": true,
+  "traces": 5,
+  "reservations": 5,
+  "publications": 0,
+  "versionsAfter": 3,
+  "realModelCalls": 0,
+  "sourceDbUntouched": "model-backed.db",
+  "workingCopy": "mbrq-retained-copy-33156.db"
+}

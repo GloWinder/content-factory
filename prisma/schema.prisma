@@ -719,6 +719,11 @@ model ArticleVersion {
   markdown   String
   status     String
   changeNote String?
+  // Редакторский контур MODEL_BACKED: снимок review/provenance/diff для версии.
+  // Nullable: существующие версии и не-редакторские версии остаются без этих полей.
+  reviewJson     String?
+  provenanceJson String?
+  diffJson       String?
   createdBy  String   @default("local-user")
   createdAt  DateTime @default(now())
 
