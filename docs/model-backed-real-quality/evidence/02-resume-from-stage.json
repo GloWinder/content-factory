@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "noop": true,
+  "blocked": false,
+  "reason": "ALL_STAGES_COMPLETE",
+  "executedStages": [],
+  "skippedCompletedStages": [
+    "TITLES",
+    "CONCEPTS",
+    "BRIEF",
+    "ARTICLE"
+  ],
+  "skippedNotAutoResumable": [],
+  "providerCalls": 0,
+  "boundedMaxCalls": 4
+}

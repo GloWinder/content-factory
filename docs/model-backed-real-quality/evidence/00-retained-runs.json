@@ -1,0 +1,50 @@
+{
+  "inventory": [
+    {
+      "id": "cmwwjmaqw000173y04sihmbfu",
+      "label": "mb-factory-real-mbr-24552",
+      "status": "PARTIAL_REVIEW_REQUIRED",
+      "reviewStatus": "PARTIAL_REVIEW_REQUIRED",
+      "retainedForManualReview": true,
+      "articles": 0,
+      "factoryRuns": 1
+    },
+    {
+      "id": "cmwwjdb5h000173z0xwfgs2w5",
+      "label": "mb-factory-real-mbr-18108",
+      "status": "PARTIAL_REVIEW_REQUIRED",
+      "reviewStatus": "PARTIAL_REVIEW_REQUIRED",
+      "retainedForManualReview": true,
+      "articles": 0,
+      "factoryRuns": 1
+    },
+    {
+      "id": "cmwwj2lqo000173gsiu527sy5",
+      "label": "mb-factory-real-mbr-35596",
+      "status": "PARTIAL_REVIEW_REQUIRED",
+      "reviewStatus": "PARTIAL_REVIEW_REQUIRED",
+      "retainedForManualReview": true,
+      "articles": 0,
+      "factoryRuns": 1
+    },
+    {
+      "id": "cmwwhswxn000173vgwma1pba6",
+      "label": "mb-factory-real-mbr-21868",
+      "status": "AWAITING_MANUAL_REVIEW",
+      "reviewStatus": "PENDING_MANUAL_REVIEW",
+      "retainedForManualReview": true,
+      "articles": 1,
+      "factoryRuns": 1
+    },
+    {
+      "id": "cmwwenmze0001737soc4zbk4s",
+      "label": "mb-factory-real-mbr-18424",
+      "status": "PARTIAL_REVIEW_REQUIRED",
+      "reviewStatus": "PARTIAL_REVIEW_REQUIRED",
+      "retainedForManualReview": true,
+      "articles": 0,
+      "factoryRuns": 0
+    }
+  ],
+  "chosen": "cmwwhswxn000173vgwma1pba6"
+}

@@ -1,0 +1,102 @@
+{
+  "generatedAt": "2026-12-01T13:57:25.353Z",
+  "sourceDb": "model-backed.db",
+  "workingCopy": "mbrq-retained-copy-33156.db",
+  "facts": [
+    {
+      "name": "1. Retained run найден",
+      "ok": true,
+      "detail": "cmwwhswxn000173vgwma1pba6 (mb-factory-real-mbr-21868) status=AWAITING_MANUAL_REVIEW reviewStatus=PENDING_MANUAL_REVIEW · всего retained: 5"
+    },
+    {
+      "name": "2. Артефакты найдены",
+      "ok": true,
+      "detail": "factoryRuns=1 articles=1 traces=5 reservations=5"
+    },
+    {
+      "name": "3. Recovery preview: повторно ничего не запускается",
+      "ok": true,
+      "detail": "completed=[TITLES,CONCEPTS,BRIEF,ARTICLE] remaining=[] wouldReRun=[]"
+    },
+    {
+      "name": "4. Recovery preview: стоимость не выдумана, подтверждение обязательно",
+      "ok": true,
+      "detail": "costStatus=UNKNOWN defaultModelCalls=0"
+    },
+    {
+      "name": "5. Resume: повторных платных стадий нет",
+      "ok": true,
+      "detail": "reason=ALL_STAGES_COMPLETE executed=[] providerCalls=0"
+    },
+    {
+      "name": "6. Повторный вызов не добавил трасс",
+      "ok": true,
+      "detail": "traces 5 → 5"
+    },
+    {
+      "name": "7. Состояние статьи зафиксировано",
+      "ok": true,
+      "detail": "versions=v1, v2 manualV2=cmwwm47ua000173kc95y1e6rf publications=0"
+    },
+    {
+      "name": "8. На копии оставлена v1 как источник (retained-файл не тронут)",
+      "ok": true,
+      "detail": "source v1=cmwwlfqtl000h73bkfxo87x6m, 3646 символов"
+    },
+    {
+      "name": "9. Editorial preview: v1 → v2 применимо, review по 11 осям",
+      "ok": true,
+      "detail": "applied=false review=NEEDS_REVISION → NEEDS_REVISION diff=+0/-0"
+    },
+    {
+      "name": "9b. ТЗ и канал найдены по контуру MODEL_BACKED (статья без прямых связей)",
+      "ok": true,
+      "detail": "briefVia=FACTORY_VARIANT_BRIEF channelVia=FACTORY_RUN channel=DZEN"
+    },
+    {
+      "name": "9c. Оси проверены по реальным данным, а не по пустому месту",
+      "ok": true,
+      "detail": "осей с evidence: 10/11; BRIEF=PASS CHANNEL=PASS FORBIDDEN=WARN"
+    },
+    {
+      "name": "10. Без подтверждения версия не создаётся",
+      "ok": true,
+      "detail": "reason=CONFIRMATION_REQUIRED"
+    },
+    {
+      "name": "11. Правка не нужна: детерминированные правила текст не меняют",
+      "ok": true,
+      "detail": "reason=REVISION_NOT_APPLICABLE versions 1 → 1 appliedRules=[нет]"
+    },
+    {
+      "name": "11b. Контур применения создаёт версию v+1 и снимает нарушение",
+      "ok": true,
+      "detail": "контролируемое нарушение: v2 → v3"
+    },
+    {
+      "name": "12. Исходная v1 не изменена",
+      "ok": true,
+      "detail": "v1 3646 символов, reviewJson=null"
+    },
+    {
+      "name": "13. v2 содержит review/provenance/diff",
+      "ok": true,
+      "detail": "v2 3686 символов, provenance.modelCalls=0"
+    },
+    {
+      "name": "14. Текущая статья обновлена на v2",
+      "ok": true,
+      "detail": "article=3686 символов"
+    },
+    {
+      "name": "15. Аудит записан",
+      "ok": true,
+      "detail": "Редакторская правка применена: v2 → v3, model calls: 0"
+    },
+    {
+      "name": "16. Итог: реальных model calls 0, публикаций 0",
+      "ok": true,
+      "detail": "traces=5 reservations=5 publications=0 versions=3"
+    }
+  ]
+}

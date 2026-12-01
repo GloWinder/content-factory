@@ -1,0 +1,77 @@
+{
+  "factoryRunId": "cmwwht6l2000873vgqw1d730g",
+  "projectId": "proj_pulse",
+  "status": "TOPICS_READY",
+  "generationMode": "MODEL_BACKED",
+  "channel": "DZEN",
+  "stages": [
+    {
+      "stage": "TITLES",
+      "label": "Заголовки",
+      "taskType": "FACTORY_TITLES",
+      "artifact": "TitleVariant",
+      "status": "COMPLETED",
+      "artifactPresent": true,
+      "artifactCount": 5,
+      "paidCalls": 1,
+      "autoResumable": true,
+      "blockers": []
+    },
+    {
+      "stage": "CONCEPTS",
+      "label": "Концепции",
+      "taskType": "FACTORY_CONCEPTS",
+      "artifact": "FactoryRun.conceptsJson",
+      "status": "COMPLETED",
+      "artifactPresent": true,
+      "artifactCount": 3,
+      "paidCalls": 2,
+      "autoResumable": true,
+      "blockers": []
+    },
+    {
+      "stage": "BRIEF",
+      "label": "ТЗ (Brief)",
+      "taskType": "FACTORY_BRIEF",
+      "artifact": "Brief + FactoryVariant",
+      "status": "COMPLETED",
+      "artifactPresent": true,
+      "artifactCount": 1,
+      "paidCalls": 1,
+      "autoResumable": false,
+      "blockers": []
+    },
+    {
+      "stage": "ARTICLE",
+      "label": "Черновик статьи",
+      "taskType": "FACTORY_ARTICLE",
+      "artifact": "Article + ArticleVersion v1",
+      "status": "COMPLETED",
+      "artifactPresent": true,
+      "artifactCount": 1,
+      "paidCalls": 1,
+      "autoResumable": false,
+      "blockers": []
+    }
+  ],
+  "completedStages": [
+    "TITLES",
+    "CONCEPTS",
+    "BRIEF",
+    "ARTICLE"
+  ],
+  "remainingStages": [],
+  "nextStage": null,
+  "paidStagesWithoutArtifact": [],
+  "wouldReRunPaidStages": [],
+  "autoResumableStages": [],
+  "estimatedCalls": 0,
+  "estimatedInputTokens": 0,
+  "estimatedOutputTokens": 0,
+  "estimatedTokens": 0,
+  "estimatedCost": null,
+  "costStatus": "UNKNOWN",
+  "requiresManualConfirmation": true,
+  "defaultModelCalls": 0,
+  "blockers": []
+}

@@ -1,0 +1,51 @@
+{
+  "testRun": {
+    "id": "cmwwhswxn000173vgwma1pba6",
+    "label": "mb-factory-real-mbr-21868",
+    "status": "AWAITING_MANUAL_REVIEW",
+    "reviewStatus": "PENDING_MANUAL_REVIEW"
+  },
+  "factoryRun": {
+    "id": "cmwwht6l2000873vgqw1d730g",
+    "status": "TOPICS_READY",
+    "generationMode": "MODEL_BACKED",
+    "channel": "DZEN"
+  },
+  "article": {
+    "id": "cmwwlfqtb000f73bkji5es5ac",
+    "title": "Семейный бюджет: 4 шага, чтобы понять, куда уходят деньги",
+    "status": "draft",
+    "language": "ru",
+    "briefId": null,
+    "channelId": null,
+    "writerProfileId": null,
+    "workflowJson": "{\"generationMode\":\"MODEL_BACKED\",\"steps\":[{\"key\":\"model_backed_draft\",\"label\":\"Черновик модели\",\"ok\":true,\"detail\":\"Черновик создан моделью в режиме MODEL_BACKED; факты не подтверждены моделью.\"},{\"key\":\"human_checks\",\"label\":\"Ручные проверки\",\"ok\":false,\"detail\":\"Требуется ручной fact-check, редактура и Critic перед утверждением.\"}]}",
+    "markdownLength": 4208
+  },
+  "versions": [
+    {
+      "id": "cmwwlfqtl000h73bkfxo87x6m",
+      "version": 1,
+      "changeNote": "Черновик MODEL_BACKED recovery",
+      "markdownLength": 3646,
+      "hasReview": false,
+      "hasProvenance": false,
+      "hasDiff": false
+    },
+    {
+      "id": "cmwwm47ua000173kc95y1e6rf",
+      "version": 2,
+      "changeNote": "MANUAL_EDITORIAL_REVISION: согласован период (последний месяц), 4 непересекающиеся категории, еженедельная сверка; смягчены неподтверждённые утверждения при Sources=0; исправлены формулировки и обращение к аудитории; добавлены мини-действия; обновлён CTA. generationOrigin=MODEL_BACKED, revisionOrigin=MANUAL.",
+      "markdownLength": 4208,
+      "hasReview": false,
+      "hasProvenance": false,
+      "hasDiff": false
+    }
+  ],
+  "retainedTotals": {
+    "traces": 5,
+    "reservations": 5,
+    "publications": 0,
+    "modelCallsAfterResume": 5
+  }
+}
