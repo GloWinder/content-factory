@@ -184,14 +184,18 @@ export function buildArticleDraft(input: {
   brief: DraftBrief;
   expertAnswers: DraftExpertAnswer[];
   knowledgeBase: KnowledgeBaseSnapshot;
+  researchContext?: string | null;
 }): ArticleDraft {
-  const { brief, expertAnswers, knowledgeBase } = input;
+  const { brief, expertAnswers, knowledgeBase, researchContext } = input;
   const title = brief.h1 ?? brief.title ?? "Черновик статьи";
   const blocks: string[] = [`# ${title}`, ""];
 
   const directAnswer = brief.uniqueAngle ?? brief.expectedResult;
   if (directAnswer) {
     blocks.push(`**Короткий ответ.** ${directAnswer}`, "");
+  }
+  if (researchContext?.trim()) {
+    blocks.push("## Данные исследования", "", researchContext.trim(), "");
   }
   if (brief.readerSituation) {
     blocks.push(brief.readerSituation, "");
@@ -248,6 +252,14 @@ export function buildArticleDraft(input: {
       detail: knowledgeBase.files.length
         ? `Файлы: ${knowledgeBase.files.join(", ")}`
         : "Файлы базы знаний не найдены.",
+    },
+    {
+      key: "research-context",
+      label: "Исследование прочитано",
+      ok: Boolean(researchContext?.trim()),
+      detail: researchContext?.trim()
+        ? "Research Decision Context добавлен в черновик с provenance."
+        : "Утверждённого исследования нет; черновик создан без данных исследования.",
     },
     { key: "brief", label: "ТЗ прочитано", ok: true, detail: "Поля ТЗ перенесены в черновик." },
     {

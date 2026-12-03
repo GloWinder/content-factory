@@ -99,7 +99,10 @@ export async function startSmartFactoryAction(_prev: ActionState, formData: Form
       project.brandProfile?.clientProblems, project.brandProfile?.clientNeeds, project.brandProfile?.targetAudience,
       ...project.audiences.map((audience) => `${audience.name}: ${audience.description ?? ""}`),
       ...project.products.map((product) => `${product.name}: ${product.description ?? product.valueProp ?? ""}`)].filter(Boolean).join("\n");
-    const audience = parsed.data.targetAudienceOverride || project.brandProfile?.targetAudience || project.audiences.map((item) => item.name).join(", ") || "Аудитория проекта уточняется";
+    const baseAudience = project.brandProfile?.targetAudience
+      || project.audiences.map((item) => item.name).join(", ")
+      || "Аудитория проекта уточняется";
+    const audience = parsed.data.targetAudienceOverride || baseAudience;
     const candidates: OpportunityInput[] = project.topics.map((topic) => {
       const matchingResults = project.wordstatRuns
         .filter((wordstatRun) => wordstatRun.region === parsed.data.region)
@@ -167,9 +170,22 @@ export async function startSmartFactoryAction(_prev: ActionState, formData: Form
       entityType: "factoryRun",
       entityId: created.id,
       summary: `Запущен контент-завод для проекта «${project.name}»`,
+      details: {
+        audienceOverride: parsed.data.targetAudienceOverride
+          ? {
+              value: parsed.data.targetAudienceOverride,
+              provenance: "MANUAL_OPERATOR_INPUT",
+              baseValue: baseAudience,
+              warning: "Аудитория переопределена вручную; материалы могут слабее соответствовать исследованной аудитории.",
+            }
+          : null,
+      },
     }));
     revalidatePath("/content/workspace");
-    return actionOk(`Подготовлено направлений для исследования: ${opportunities.length}.`);
+    const overrideWarning = parsed.data.targetAudienceOverride
+      ? ` Аудитория задана вручную: «${parsed.data.targetAudienceOverride}» (источник: ручной ввод оператора; базовое значение: «${baseAudience}»). Вероятное следствие: материалы могут слабее соответствовать исследованной аудитории.`
+      : "";
+    return actionOk(`Подготовлено направлений для исследования: ${opportunities.length}.${overrideWarning}`);
   });
 }
 
@@ -696,8 +712,28 @@ export async function updateFactoryOpportunityAction(_prev: ActionState, formDat
         description: current.instructions || niche.description,
       } });
     }
+    const changedFields = (["title", "audience", "pain", "need", "instructions"] as const)
+      .filter((key) => parsed.data[key] !== undefined);
+    await prisma.$transaction((tx) => recordAudit(tx, {
+      projectId: run.projectId,
+      action: "smartFactory.topic.edit",
+      entityType: "factoryRun",
+      entityId: run.id,
+      summary: `Уточнена тема «${current.title || parsed.data.topicId}»: ${changedFields.join(", ") || "без изменений"}`,
+      details: {
+        overrides: {
+          topicId: parsed.data.topicId,
+          changedFields,
+          provenance: "MANUAL_OPERATOR_INPUT",
+          warning: "Ручные правки поверх данных исследования; вероятное следствие — слабое соответствие исследованным болям и потребностям.",
+        },
+      },
+    }));
     revalidatePath("/content/workspace");
-    return actionOk("Формулировка и контекст уточнены; данные проекта не изменены.");
+    const overrideWarning = changedFields.length > 0
+      ? ` Правки применены поверх данных исследования (источник: ручной ввод оператора; поля: ${changedFields.join(", ")}). Вероятное следствие: материал может слабее соответствовать исследованным болям и потребностям.`
+      : "";
+    return actionOk(`Формулировка и контекст уточнены; данные проекта не изменены.${overrideWarning}`);
   });
 }
 
@@ -831,7 +867,17 @@ export async function materializeFactoryTopicAction(_prev: ActionState, formData
       });
     });
     revalidatePath("/content/workspace");
-    return actionOk(`Тема «${title}» выбрана. Происхождение: ${selected.provenance}; спрос: ${selected.demandStatus}.`);
+    const manualFields = [
+      ...(run.targetAudienceOverride ? ["audience"] : []),
+      ...(overrides.title ? ["title"] : []),
+      ...(overrides.audience ? ["audience"] : []),
+      ...(overrides.pain ? ["pain"] : []),
+      ...(overrides.need ? ["need"] : []),
+    ].filter((value, index, arr) => arr.indexOf(value) === index);
+    const overrideWarning = manualFields.length > 0
+      ? ` В теме есть ручные правки поверх данных исследования (поля: ${manualFields.join(", ")}; источник: ручной ввод оператора). Вероятное следствие: материал может слабее соответствовать исследованным болям и потребностям.`
+      : "";
+    return actionOk(`Тема «${title}» выбрана. Происхождение: ${selected.provenance}; спрос: ${selected.demandStatus}.${overrideWarning}`);
   });
 }
 

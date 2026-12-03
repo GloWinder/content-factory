@@ -15,6 +15,7 @@ import {
   type CriticFindingOutput,
   type CriticInput,
 } from "@/lib/content-critic-analyzer";
+import { buildResearchDecisionContext, resolveCurrentResearch } from "@/lib/research-decision-context";
 import { logger } from "@/lib/logger";
 import { CRITIC_RULES_VERSION } from "@/lib/critic-settings";
 
@@ -99,6 +100,49 @@ export async function buildCriticInput(
       take: settings.maxCompetitors,
     }),
   ]);
+
+  // Research Decision Context: компактная сводка актуального исследования
+  // с provenance. Выбор — через общий resolveCurrentResearch: явно указанное →
+  // последнее утверждённое (approvedAt) → последнее завершённое → fallback
+  // на comprehensiveResearch.
+  const resolvedResearch = await resolveCurrentResearch({ projectId });
+  let built = resolvedResearch.found
+    ? await buildResearchDecisionContext({
+        projectId,
+        researchRunId: resolvedResearch.researchRunId,
+        comprehensiveResearchId: resolvedResearch.comprehensiveResearchId,
+      })
+    : null;
+  if (built && !resolvedResearch.approved) {
+    built = {
+      ...built,
+      limitations: [
+        `Исследование не утверждено человеком (взято последнее завершённое).`,
+        ...built.limitations,
+      ],
+    };
+  }
+  const researchContext: CriticInput["researchContext"] = built
+    ? {
+        researchId: built.researchId,
+        researchType: built.researchType,
+        audience: built.audience,
+        channel: built.channel,
+        contentGoal: built.contentGoal,
+        region: built.region,
+        completedAt: built.completedAt,
+        evidenceStatus: built.evidenceStatus,
+        limitations: built.limitations,
+        pains: built.pains.map((item) => ({ title: item.title })),
+        needs: built.needs.map((item) => ({ title: item.title })),
+        queries: built.queries.map((item) => ({ title: item.title })),
+        gaps: built.gaps.map((item) => ({ title: item.title })),
+      }
+    : null;
+  const researchContextHash =
+    researchContext && researchContext.researchId
+      ? sha256(`${researchContext.researchId}:${researchContext.evidenceStatus}:${researchContext.completedAt ?? ""}`)
+      : null;
 
   const competitorMaterials: CriticInput["competitorMaterials"] = [];
   const seenCompetitors = new Set<string>();
@@ -211,6 +255,7 @@ export async function buildCriticInput(
     })),
     mode,
     rulesVersion: settings.rulesVersion || CRITIC_RULES_VERSION,
+    researchContextHash,
   });
 
   return {
@@ -246,6 +291,7 @@ export async function buildCriticInput(
       otherArticles,
       settings,
       environment: project.environment,
+      researchContext,
     },
   };
 }

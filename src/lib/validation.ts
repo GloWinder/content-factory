@@ -11,6 +11,7 @@ import { ARTICLE_TYPES, funnelStageSchema } from "@/lib/article-taxonomy";
 import { IMAGE_ASPECT_RATIOS, IMAGE_FORMATS, IMAGE_PURPOSES } from "@/lib/image-types";
 import { JOB_TYPES } from "@/lib/job-types";
 import { EXPERT_DATA_KINDS, ENVIRONMENTS, IMAGE_SOURCE_TYPES } from "@/lib/environments";
+import { PROJECT_TYPES, PROJECT_BLOCKS } from "@/lib/project-types";
 import {
   CALIBRATION_DECISIONS,
   CALIBRATION_FINDING_EVALUATIONS,
@@ -48,6 +49,9 @@ export const projectSchema = z.object({
   defaultLocale: requiredText("локаль", 20),
   environment: z.enum(ENVIRONMENTS).default("TEST"),
 });
+
+export const projectTypeSchema = z.enum(PROJECT_TYPES).default("PERSONAL_BLOG");
+export const projectBlocksSchema = z.enum(PROJECT_BLOCKS).default("commercial");
 
 export const researchRunSchema = z.object({
   name: requiredText("название исследования", 160),
@@ -271,6 +275,9 @@ export const topicSchema = z.object({
   cannibalizationNote: optionalText(2000),
   existingMaterialNote: optionalText(2000),
   serpSummary: optionalText(5000),
+  // Причина принятия риска: обязательна, если сработали предупреждения
+  // о расхождении темы с исследованием (проверяется в действии).
+  riskReason: optionalText(2000),
   priority,
   status: z.enum(TOPIC_STATUSES).default("idea"),
 });
@@ -651,6 +658,7 @@ export const CRITIC_MODE_VALUES = [
   "ai-style",
   "added-value",
   "competitor-challenge",
+  "research-fit",
   "full-review",
 ] as const;
 
@@ -945,6 +953,7 @@ export const projectCreateSchema = z.object({
   siteUrl: optionalText(500),
   description: optionalText(2000),
   mission: optionalText(2000),
+  projectType: z.enum(PROJECT_TYPES).default("PERSONAL_BLOG"),
 });
 
 export const channelTypes = [

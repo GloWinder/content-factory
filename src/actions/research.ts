@@ -184,8 +184,10 @@ export async function approveResearchAction(
       if (reasons.length === 0) {
         reasons.push(...readiness.checks.filter((check) => !check.ok).map((check) => check.label));
       }
+      // Предупреждение вместо запрета: обычная неготовность не блокирует утверждение.
+      // Действие доступно через «Утвердить с замечаниями» с обязательной причиной.
       return actionFail(
-        `Исследование не готово к утверждению. Блокеры: ${reasons.join("; ")}.`,
+        `Исследование не готово к утверждению. Замечания: ${reasons.join("; ")}. Можно утвердить с замечаниями, указав причину.`,
       );
     }
 
@@ -235,6 +237,122 @@ export async function approveResearchAction(
     revalidatePath("/");
 
     return actionOk(`Исследование «${run.name}» утверждено.`);
+  });
+}
+
+/***
+ * «Утвердить с замечаниями»: осознанное утверждение неполного исследования.
+ * Предупреждение вместо запрета: обычная неготовность не блокирует действие.
+ * Требуется обязательная причина принятия риска; provenance сохраняется
+ * в readinessSnapshotJson и журнале аудита.
+ */
+export async function approveResearchWithDeviationsAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("research.approve.withDeviations", async () => {
+    const project = await getDefaultProject();
+    const researchRunId = String(formData.get("researchRunId") ?? "");
+    const reason = String(formData.get("reason") ?? "").trim();
+    const note = String(formData.get("note") ?? "").trim() || null;
+
+    if (!researchRunId) return actionFail("Не указано исследование.");
+    if (!reason) {
+      return actionFail(
+        "Для утверждения с замечаниями укажите причину: почему продолжаете без полных данных.",
+      );
+    }
+
+    const run = await prisma.researchRun.findFirst({
+      where: { id: researchRunId, projectId: project.id },
+      select: { id: true, name: true, status: true },
+    });
+    if (!run) return actionFail("Исследование не найдено.");
+    if (run.status === "archived") return actionFail("Архивное исследование нельзя утвердить.");
+
+    const readiness = await evaluateResearchReadiness({
+      projectId: project.id,
+      researchId: run.id,
+    });
+
+    if (readiness.ready) {
+      return actionOk(
+        "Исследование уже готово: утвердите обычным путём без принятия риска.",
+      );
+    }
+
+    const unconfirmed = readiness.checks
+      .filter((check) => !check.ok)
+      .map((check) => check.label);
+    const consequences = [
+      "Решения по аудитории, темам и каналам будут менее надёжны: часть данных не подтверждена.",
+      "Материалы, созданные по этому исследованию, могут слабее соответствовать интересам аудитории.",
+      "Рекомендуется обновить исследование, когда появятся данные.",
+    ];
+
+    const approvedAt = new Date();
+    const snapshot = {
+      ...readiness,
+      approvedWithDeviations: true,
+      unconfirmed,
+      consequences,
+      riskAcceptance: {
+        acceptedAt: approvedAt.toISOString(),
+        acceptedBy: "local-user",
+        reason,
+      },
+    };
+
+    await prisma.$transaction(async (tx) => {
+      await tx.researchRun.update({
+        where: { id: run.id },
+        data: {
+          approvedAt,
+          approvedBy: "local-user",
+          approvalFingerprint: readiness.inputFingerprint,
+          readinessSnapshotJson: JSON.stringify(snapshot),
+        },
+      });
+      await recordStatusChange(tx, {
+        projectId: project.id,
+        entityType: "researchRun",
+        entityId: run.id,
+        fromStatus: run.status,
+        toStatus: run.status,
+        note: note ?? "Исследование утверждено с замечаниями (принятие риска)",
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "research.approve.withDeviations",
+        entityType: "researchRun",
+        entityId: run.id,
+        summary: `Исследование «${run.name}» утверждено с замечаниями`,
+        details: {
+          approvedAt: approvedAt.toISOString(),
+          approvedBy: "local-user",
+          fingerprint: readiness.inputFingerprint,
+          reason,
+          note,
+          unconfirmed,
+          consequences,
+          readiness: {
+            ready: readiness.ready,
+            checks: readiness.checks,
+            missingData: readiness.missingData,
+            unsupportedClaims: readiness.unsupportedClaims,
+          },
+        },
+      });
+    });
+
+    revalidatePath("/content/workspace");
+    revalidatePath("/research");
+    revalidatePath(`/research/${run.id}`);
+    revalidatePath("/");
+
+    return actionOk(
+      `Исследование «${run.name}» утверждено с замечаниями. Неподтверждено: ${unconfirmed.length}. Решения по этим данным менее надёжны; обновите исследование, когда появятся данные.`,
+    );
   });
 }
 

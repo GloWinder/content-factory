@@ -445,6 +445,21 @@ export default async function TopicsPage({
                 placeholder="Какие материалы уже есть и почему не каннибализация"
               />
             </div>
+            <div>
+              <label className="label" htmlFor="riskReason">
+                Причина принятия риска
+              </label>
+              <textarea
+                id="riskReason"
+                name="riskReason"
+                className="field min-h-14"
+                placeholder="Обязательна, если тема расходится с исследованием: почему продолжаем несмотря на предупреждение"
+              />
+              <p className="mt-1 text-[9px] leading-relaxed text-fog">
+                Если сработает предупреждение о расхождении темы с исследованием,
+                тема создастся только с указанной причиной принятия риска.
+              </p>
+            </div>
             <p className="text-[10px] leading-relaxed text-fog">
               Запрос проверяется на каннибализацию. Один кластер не обязан становиться статьёй:
               выберите формат под задачу пользователя.

@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getDefaultProject } from "@/lib/project";
+import { getDefaultProjectOrNull } from "@/lib/project";
 import { normalizeEnvironment } from "@/lib/environments";
 import { evaluateResearchReadiness } from "@/lib/research-readiness";
 import { evaluateBriefReadiness } from "@/lib/brief-readiness";
@@ -8,12 +9,34 @@ import { listProjects } from "@/lib/project";
 import type { TopicOpportunity } from "@/lib/smart-content-factory";
 import type { ArticleConcept } from "@/lib/smart-content-factory";
 import { readModelBackedReadiness } from "@/lib/model-backed/generation-service";
+import { EmptyState, PageHeader } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Создать статью" };
 
 export default async function WorkspacePage() {
-  const project = await getDefaultProject();
+  const project = await getDefaultProjectOrNull();
+  if (!project) {
+    // Пустая БД: понятный первый шаг вместо ошибки «Проект не найден».
+    return (
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Создать статью"
+          title="Контентная фабрика"
+          description="Проект — основа всей работы: аудитория, каналы, исследование и выпуск материалов."
+        />
+        <EmptyState
+          title="Проектов пока нет"
+          description="Создайте первый проект, чтобы настроить аудиторию, каналы и выпуск материалов."
+          action={
+            <Link href="/projects" className="btn btn-primary">
+              Создать проект
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
   const [projects, niches, topics, researchRuns, titleVariants, briefs, articles, factoryRuns] = await Promise.all([
     listProjects(),
     prisma.niche.findMany({
