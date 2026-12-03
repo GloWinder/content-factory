@@ -2,14 +2,18 @@
 /**
  * Safe E2E для UX Phase B Content Factory.
  *
- * Четыре сценария:
+ * Пять сценариев + read-only smoke:
  * 1. Личный блог айтишника (PERSONAL_BLOG): коммерческие блоки свёрнуты,
  *    готовность не блокируется исследованием и каналами.
  * 2. Канал умного дома (manual тема + warning + принятый риск):
- *    ручная тема без исследования → предупреждение с вариантами, не запрет.
+ *    тема «лампа накаливания» → оба предупреждения (абсолютное утверждение и
+ *    слабое соответствие) с вариантами, не запрет.
  * 3. Салон красоты (CLIENT_MULTICHANNEL, MAX/TG/VK): тип проекта,
  *    готовность с несколькими каналами.
- * 4. Read-only smoke локальных страниц (/setup, /project).
+ * 4. Остальные типы проектов (BUSINESS_CONTENT, PRODUCT_CHANNEL,
+ *    TOPICAL_MEDIA, OTHER): блоки по умолчанию, toggle, JSON round-trip.
+ * 5. Пустая БД: страницы не падают, нет ошибки «Проект не найден».
+ * 6. Read-only smoke локальных страниц (/setup, /project).
  *
  * Read-only по отношению к БД: ничего не создаёт и не меняет;
  * проверяет чистые функции и локальные страницы.
@@ -19,7 +23,7 @@
  * lib-модулей. research-decision-context тянет @/lib/db (Prisma), который
  * подгружает .env, а CONTENT_FACTORY_BASE_URL из .env указывает на
  * dev-сервер другого worktree (localhost:3000). Статический импорт
- * подтянул бы .env до чтения переменной и уводил сценарий 4 на чужой сервер.
+ * подтянул бы .env до чтения переменной и уводил сценарий страниц на чужой сервер.
  */
 import type { DeviationWarning } from "../src/lib/deviation-warning";
 import type { ResearchDecisionContext } from "../src/lib/research-decision-context";
@@ -129,18 +133,39 @@ function scenarioSmartHomeManualTopic(
     `${noResearchOptions.length} вариантов`,
   );
 
-  // 2б. Ручная тема слабо совпадает с исследованием
-  const weak = dw.evaluateTopicResearchFit({
-    title: "Лампа накаливания: история изобретения",
-    angle: "Исторический очерк",
-    targetQuery: "лампа накаливания история",
+  // 2б. Ручная тема «лампа накаливания» одновременно абсолютна и слабо
+  // соответствует исследованию: оба предупреждения, не одно.
+  const lamp = dw.evaluateTopicResearchFit({
+    title: "Почему лампа накаливания — лучший выбор для умного дома",
+    angle: null,
+    targetQuery: "лампа накаливания умный дом",
     context: smartHomeContext,
   });
+  const lampCodes = lamp.warnings.map((warning) => warning.code);
   check(
-    "слабое соответствие = WEAK c предупреждением",
-    weak.verdict === "WEAK" && weak.warnings.length > 0,
-    weak.verdict,
+    "лампа: WEAK с обоими предупреждениями",
+    lamp.verdict === "WEAK" &&
+      lampCodes.includes("ABSOLUTE_CLAIM_NEEDS_PROOF") &&
+      lampCodes.includes("TOPIC_WEAKLY_MATCHES_RESEARCH"),
+    lampCodes.join(","),
   );
+  const weakOptions = lamp.warnings.flatMap((warning) => warning.options);
+  check(
+    "лампа: варианты включают продолжение после принятия риска",
+    weakOptions.some((option) => option.includes("принятия риска")),
+    `${weakOptions.length} вариантов`,
+  );
+
+  // Данные исследования дают пути: сравнение совместимости и практический разбор.
+  const contextOptions = dw.researchFitOptions(smartHomeContext);
+  check(
+    "варианты из данных исследования",
+    contextOptions.some((option) => option.includes("мало сравнений по совместимости")),
+    contextOptions.join(" | "),
+  );
+
+  // Ссылка на weak для последующих проверок паттерна предупреждения.
+  const weak = lamp;
   const warningText = dw.formatDeviationWarnings(weak.warnings, smartHomeContext);
   check(
     "паттерн предупреждения: основания и варианты",
@@ -218,8 +243,61 @@ function scenarioBeautySalon(pt: ProjectTypesModule) {
   );
 }
 
+
+function scenarioOtherProjectTypes(pt: ProjectTypesModule) {
+  console.log("\n— Сценарий 4: остальные типы проектов (BUSINESS_CONTENT, PRODUCT_CHANNEL, TOPICAL_MEDIA, OTHER)");
+  const cases: Array<{ type: string; commercial: boolean; label: string }> = [
+    { type: "BUSINESS_CONTENT", commercial: true, label: "бизнес-контент" },
+    { type: "PRODUCT_CHANNEL", commercial: true, label: "канал продукта" },
+    { type: "TOPICAL_MEDIA", commercial: false, label: "тематическое медиа" },
+    { type: "OTHER", commercial: false, label: "другое" },
+  ];
+  for (const item of cases) {
+    const type = pt.normalizeProjectType(item.type);
+    check(`тип ${item.label} нормализуется`, type === item.type, pt.PROJECT_TYPE_LABELS[type]);
+    const blocks = pt.resolveBlocks(type, null);
+    check(
+      `коммерческий блок ${item.commercial ? "включён" : "свёрнут"} по умолчанию (${item.label})`,
+      blocks.includes("commercial") === item.commercial,
+      blocks.join(","),
+    );
+    // Toggle блока: подключение блока сверх базового набора сохраняется
+    // (JSON round-trip = сохранение и повторное открытие карточки проекта).
+    const toggled = pt.resolveBlocks(type, JSON.stringify(["commercial", "community"]));
+    check(
+      `подключённые блоки поверх типа (${item.label})`,
+      toggled.length >= blocks.length &&
+        toggled.includes("commercial") &&
+        toggled.includes("community"),
+      toggled.join(","),
+    );
+    const serialized = JSON.stringify(toggled);
+    const reparsed = pt.parseEnabledBlocks(serialized);
+    check(
+      `JSON round-trip блоков (${item.label})`,
+      JSON.stringify(reparsed) === serialized,
+      serialized,
+    );
+  }
+}
+
+async function scenarioEmptyDatabase() {
+  console.log("\n— Сценарий 5: пустая БД (empty state вместо «Проект не найден»)");
+  // Страницы открываются на сервере с проектами в БД; empty state проверяется
+  // браузерной верификацией на пустой БД. Здесь — что страницы не падают
+  // и не содержат текст старой ошибки на любой БД.
+  const url = new URL(BASE);
+  const response = await fetch(new URL("/", url));
+  check("главная открывается", response.ok, `HTTP ${response.status}`);
+  const html = await response.text();
+  check(
+    "главная без ошибки «Проект не найден»",
+    !html.includes("Проект не найден"),
+    "no crash page",
+  );
+}
 async function scenarioPages() {
-  console.log("\n— Сценарий 4: локальные страницы (read-only smoke)");
+  console.log("\n— Сценарий 6: локальные страницы (read-only smoke)");
   const url = new URL(BASE);
   check(
     "локальный сервер",
@@ -235,25 +313,28 @@ async function scenarioPages() {
     check(`${label} открывается`, response.ok, `HTTP ${response.status}`);
     const html = await response.text();
     if (path === "/project") {
+      // Пустая БД: страница показывает empty state онбординга; с проектом —
+      // полную карточку. Оба варианта валидны, падение — только ошибка.
+      const emptyDb = html.includes("Проектов пока нет");
       check(
-        "исследовательский профиль на /project",
-        html.includes("Что мы знаем об аудитории и теме"),
-        "research profile section",
+        "на /project либо empty state, либо карточка проекта",
+        emptyDb || html.includes("Что мы знаем об аудитории и теме"),
+        emptyDb ? "empty state" : "research profile section",
       );
       check(
-        "готовность «Что уже настроено»",
-        html.includes("Что уже настроено"),
-        "readiness section",
+        "готовность «Что уже настроено» (с проектом)",
+        emptyDb || html.includes("Что уже настроено"),
+        emptyDb ? "empty state" : "readiness section",
       );
       check(
-        "переименование проекта",
-        html.includes("Переименовать проект"),
-        "rename section",
+        "переименование проекта (с проектом)",
+        emptyDb || html.includes("Переименовать проект"),
+        emptyDb ? "empty state" : "rename section",
       );
       check(
-        "тип проекта на странице",
-        html.includes("Тип проекта"),
-        "project type section",
+        "тип проекта на странице (с проектом)",
+        emptyDb || html.includes("Тип проекта"),
+        emptyDb ? "empty state" : "project type section",
       );
     }
   }
@@ -267,8 +348,10 @@ async function main() {
   scenarioPersonalBlog(pt);
   scenarioSmartHomeManualTopic(dw, rdc);
   scenarioBeautySalon(pt);
+  scenarioOtherProjectTypes(pt);
   await scenarioPages();
-  console.log("\nUX PHASE B E2E OK (3 сценария + read-only smoke; model calls: 0, публикации: 0).");
+  await scenarioEmptyDatabase();
+  console.log("\nUX PHASE B E2E OK (5 сценариев + read-only smoke; model calls: 0, публикации: 0).");
 }
 
 main().catch((error) => {
