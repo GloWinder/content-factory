@@ -101,6 +101,22 @@ function overlapRatio(topicTokens: string[], referenceTokens: string[]): number 
 }
 
 /**
+ * Покрытие темы данными исследования: доля токенов темы, найденная
+ * в объединении токенов болей/потребностей/запросов. В отличие от
+ * overlapRatio (который спасается частичным пересечением одной
+ * категории), покрытие честно показывает, насколько тема в целом
+ * опирается на исследование: «умный дом» в заголовке не спасает
+ * тему про лампу накаливания, если остальное не подтверждено.
+ */
+function coverageRatio(topicTokens: string[], referenceTokens: string[]): number {
+  if (topicTokens.length === 0) return 1;
+  if (referenceTokens.length === 0) return 0;
+  const referenceSet = new Set(referenceTokens);
+  const hits = topicTokens.filter((token) => referenceSet.has(token)).length;
+  return hits / topicTokens.length;
+}
+
+/**
  * Оценка соответствия ручной темы исследования.
  * Детерминированная, без LLM. Возвращает предупреждения (не блокеры).
  *
@@ -151,13 +167,15 @@ export function evaluateTopicResearchFit(input: {
   const needOverlap = overlapRatio(titleTokens, needTokens);
   const queryOverlap = overlapRatio(titleTokens, queryTokens);
   const audienceOverlap = overlapRatio(titleTokens, audienceTokens);
-  const relevanceScore = Math.max(painOverlap, needOverlap, queryOverlap);
+  // Покрытие: доля темы, подтверждённая исследованием в целом
+  // (боли + потребности + запросы вместе, а не максимум по одной категории).
+  const researchCoverage = coverageRatio(titleTokens, [...painTokens, ...needTokens, ...queryTokens]);
 
   const warnings: DeviationWarning[] = [];
   const hasPains = context.pains.length > 0;
   const hasNeeds = context.needs.length > 0;
 
-  if ((hasPains || hasNeeds) && relevanceScore < 0.15) {
+  if ((hasPains || hasNeeds) && researchCoverage < 0.7) {
     const examples = [
       ...context.pains.slice(0, 3).map((item) => item.title),
       ...context.needs.slice(0, 3).map((item) => item.title),
@@ -168,14 +186,14 @@ export function evaluateTopicResearchFit(input: {
       warning:
         "Тема слабо соответствует подтверждённым болям, потребностям и запросам аудитории из исследования. Это может снизить ожидаемый отклик.",
       grounds: [
-        `Совпадение с болями: ${Math.round(painOverlap * 100)}%, с потребностями: ${Math.round(needOverlap * 100)}%, с запросами: ${Math.round(queryOverlap * 100)}%.`,
+        `Тема покрыта данными исследования на ${Math.round(researchCoverage * 100)}% (совпадение с болями: ${Math.round(painOverlap * 100)}%, с потребностями: ${Math.round(needOverlap * 100)}%, с запросами: ${Math.round(queryOverlap * 100)}%).`,
         ...(examples.length ? [`Подтверждённые данные: ${examples.join("; ")}.`] : []),
       ],
       consequences: [
         "Материал может слабее откликаться у основной аудитории.",
         "Потребуется больше усилий на продвижение, чем у тем из исследования.",
       ],
-      options: [],
+      options: researchFitOptions(context),
     });
   }
 
@@ -189,7 +207,7 @@ export function evaluateTopicResearchFit(input: {
       consequences: [
         "Материал может попасть не в тот сегмент; это может снизить ожидаемый отклик.",
       ],
-      options: [],
+      options: [`Проверить, для кого написан материал: аудитория исследования — «${context.audience}».`],
     });
   }
 
@@ -204,7 +222,11 @@ export function evaluateTopicResearchFit(input: {
         "Неподтверждённое превосходство может снизить доверие читателей.",
         "Риск негативной реакции на категоричность без доказательства.",
       ],
-      options: [],
+      options: [
+        "Подтвердить утверждение источником или сравнением в тексте.",
+        "Смягчить формулировку: описать условия, при которых выбор лучший.",
+        "Продолжить без изменений после принятия риска.",
+      ],
     });
   }
 
@@ -235,6 +257,8 @@ export function evaluateTopicResearchFit(input: {
 /**
  * Варианты действий по предупреждению, собранные из данных исследования:
  * близкие боли/потребности/пробелы + осознанное продолжение.
+ * Финальная опция — осознанное продолжение после принятия риска
+ * (не «оставить тему»: продолжение фиксирует причину принятия риска).
  */
 export function researchFitOptions(context: ResearchDecisionContext | null): string[] {
   if (!context) {
@@ -246,21 +270,21 @@ export function researchFitOptions(context: ResearchDecisionContext | null): str
   }
   const options: string[] = [];
   for (const gap of context.gaps.slice(0, 2)) {
-    options.push(`Убрать противоречие и закрыть пробел: «${gap.title}».`);
+    options.push(`Закрыть пробел исследования: «${gap.title}».`);
   }
   for (const need of context.needs.slice(0, 2)) {
-    options.push(`Сравнить подходы для потребности: «${need.title}».`);
+    options.push(`Ответить на подтверждённую потребность: «${need.title}».`);
   }
   for (const pain of context.pains.slice(0, 2)) {
-    options.push(`Практический разбор боли: «${pain.title}».`);
+    options.push(`Разобрать подтверждённую боль: «${pain.title}».`);
   }
   if (options.length === 0 && context.queries.length > 0) {
     for (const query of context.queries.slice(0, 2)) {
       options.push(`Ответить на подтверждённый запрос: «${query.title}».`);
     }
   }
-  options.push("Оставить тему после принятия риска.");
-  return options.slice(0, 5);
+  // Финальная опция обязательна: осознанное продолжение всегда доступно.
+  return [...options.slice(0, 4), "Продолжить без изменений после принятия риска."];
 }
 
 /**
@@ -288,6 +312,8 @@ export function buildRiskAcceptance(input: {
 
 /**
  * Форматирование предупреждений для сообщения действия (не блокирующего).
+ * Рендерит основания, возможные последствия и варианты действий:
+ * специфичные для предупреждения + собранные из данных исследования.
  */
 export function formatDeviationWarnings(warnings: DeviationWarning[], context: ResearchDecisionContext | null): string {
   if (warnings.length === 0) return "";
@@ -298,8 +324,16 @@ export function formatDeviationWarnings(warnings: DeviationWarning[], context: R
     if (warning.grounds.length > 0) {
       lines.push(`  Основания: ${warning.grounds.join(" ")}`);
     }
+    if (warning.consequences.length > 0) {
+      lines.push(`  Возможные последствия: ${warning.consequences.join(" ")}`);
+    }
   }
-  const options = researchFitOptions(context);
+  const options = [
+    ...new Set([
+      ...researchFitOptions(context),
+      ...warnings.flatMap((warning) => warning.options),
+    ]),
+  ].slice(0, 6);
   if (options.length > 0) {
     lines.push(`Варианты: ${options.map((option, index) => `${index + 1}) ${option}`).join(" ")}`);
   }

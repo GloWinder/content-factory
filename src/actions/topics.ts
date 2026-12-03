@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { uniqueArticleSlug, uniqueTopicSlug } from "@/lib/slugs";
 import { buildArticleDraft } from "@/lib/article-draft";
-import { buildResearchDecisionContext, renderResearchDecisionContext } from "@/lib/research-decision-context";
+import { buildResearchDecisionContext, renderResearchDecisionContext, resolveCurrentResearch } from "@/lib/research-decision-context";
 import {
   buildRiskAcceptance,
   evaluateTopicResearchFit,
@@ -102,27 +102,40 @@ export async function createTopicAction(
 
     // Предупреждение вместо запрета: ручная тема без связи с исследованием
     // не блокируется. Оцениваем соответствие Research Decision Context.
-    const latestResearchForTopic = await prisma.researchRun.findFirst({
-      where: { projectId: project.id, status: "completed" },
-      select: { id: true },
-      orderBy: { completedAt: "desc" },
-    });
-    const topicFit = await buildResearchDecisionContext({
+    // При предупреждениях причина принятия риска обязательна: без неё тема
+    // с отклонением не создаётся (автоматической причины больше нет).
+    const resolvedResearch = await resolveCurrentResearch({ projectId: project.id });
+    const topicContext = await buildResearchDecisionContext({
       projectId: project.id,
-      researchRunId: latestResearchForTopic?.id ?? null,
-    }).then((context) =>
-      evaluateTopicResearchFit({
-        title: parsed.data.title,
-        angle: parsed.data.angle ?? null,
-        targetQuery: parsed.data.targetQuery ?? null,
-        context,
-      }),
-    );
-    const riskAcceptance = topicFit.verdict === "NO_RESEARCH" ? null : buildRiskAcceptance({
-      reason: "Тема создана вручную; предупреждение зафиксировано при создании.",
-      warnings: topicFit.warnings,
-      context: null,
+      researchRunId: resolvedResearch.researchRunId,
+      comprehensiveResearchId: resolvedResearch.comprehensiveResearchId,
     });
+    const topicFit = evaluateTopicResearchFit({
+      title: parsed.data.title,
+      angle: parsed.data.angle ?? null,
+      targetQuery: parsed.data.targetQuery ?? null,
+      context: topicContext,
+    });
+    const riskReason = parsed.data.riskReason?.trim() ?? "";
+    if (topicFit.warnings.length > 0 && !riskReason) {
+      // Первая фаза двухфазного flow: показываем предупреждение полностью
+      // (основания, последствия, варианты) и требуем причину принятия риска.
+      return actionFail(
+        `Действие не выполнено: предупреждение требует причины принятия риска.\n${formatDeviationWarnings(
+          topicFit.warnings,
+          topicContext,
+        )}`,
+        { riskReason: ["Опишите причину принятия риска или выберите вариант выше."] },
+      );
+    }
+    const riskAcceptance =
+      topicFit.warnings.length > 0
+        ? buildRiskAcceptance({
+            reason: riskReason,
+            warnings: topicFit.warnings,
+            context: topicContext,
+          })
+        : null;
 
     const initialScores = initialTopicScoreValues({
       frequency: parsed.data.frequency,
@@ -208,7 +221,7 @@ export async function createTopicAction(
     revalidatePath("/");
     const warningText = formatDeviationWarnings(
       topicFit.warnings,
-      null,
+      topicContext,
     );
     return actionOk(
       `Тема «${topic.title}» создана.${warningText ? `\n${warningText}` : ""}`,
@@ -751,14 +764,11 @@ export async function createArticleFromTopicAction(
     // Research Decision Context: компактный контекст исследования с provenance.
     // Передаётся в генерацию черновика, чтобы статья опиралась на подтверждённые
     // боли, потребности, вопросы и пробелы, а не на весь raw research.
-    const latestResearch = await prisma.researchRun.findFirst({
-      where: { projectId: project.id, status: "completed" },
-      select: { id: true },
-      orderBy: { completedAt: "desc" },
-    });
+    const resolvedForDraft = await resolveCurrentResearch({ projectId: project.id });
     const researchContext = await buildResearchDecisionContext({
       projectId: project.id,
-      researchRunId: latestResearch?.id ?? null,
+      researchRunId: resolvedForDraft.researchRunId,
+      comprehensiveResearchId: resolvedForDraft.comprehensiveResearchId,
     });
     const researchContextMarkdown = renderResearchDecisionContext(researchContext);
 

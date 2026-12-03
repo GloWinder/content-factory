@@ -40,6 +40,73 @@ export type ResearchDecisionContext = {
   recommendations: ResearchContextItem[];
 };
 
+/** Результат выбора актуального исследования проекта. */
+export type ResolvedResearch = {
+  researchRunId: string | null;
+  comprehensiveResearchId: string | null;
+  /** true — явно утверждено человеком (approvedAt); false — последнее завершённое, без утверждения. */
+  approved: boolean;
+  /** Найдено ли какое-либо исследование вообще. */
+  found: boolean;
+};
+
+const FIXTURE_SOURCES = new Set(["fixture", "demo", "demo_only", "seed"]);
+
+/**
+ * Единственный общий resolver актуального исследования проекта.
+ * Приоритет:
+ * 1) явно переданный researchRunId / comprehensiveResearchId;
+ * 2) последнее утверждённое researchRun (approvedAt по убыванию);
+ * 3) последнее завершённое researchRun как неподтверждённое;
+ * 4) fallback: последнее завершённое comprehensiveResearch.
+ */
+export async function resolveCurrentResearch(input: {
+  projectId: string;
+  researchRunId?: string | null;
+  comprehensiveResearchId?: string | null;
+}): Promise<ResolvedResearch> {
+  const resolveFallback = async (): Promise<ResolvedResearch> => {
+    const approvedRun = await prisma.researchRun.findFirst({
+      where: { projectId: input.projectId, status: "completed", approvedAt: { not: null } },
+      orderBy: { approvedAt: "desc" },
+      select: { id: true },
+    });
+    if (approvedRun) {
+      return { researchRunId: approvedRun.id, comprehensiveResearchId: null, approved: true, found: true };
+    }
+    const completedRun = await prisma.researchRun.findFirst({
+      where: { projectId: input.projectId, status: "completed" },
+      orderBy: { completedAt: "desc" },
+      select: { id: true },
+    });
+    if (completedRun) {
+      return { researchRunId: completedRun.id, comprehensiveResearchId: null, approved: false, found: true };
+    }
+    const comprehensive = await prisma.comprehensiveResearch.findFirst({
+      where: { projectId: input.projectId, status: "completed" },
+      orderBy: { completedAt: "desc" },
+      select: { id: true },
+    });
+    if (comprehensive) {
+      return { researchRunId: null, comprehensiveResearchId: comprehensive.id, approved: false, found: true };
+    }
+    return { researchRunId: null, comprehensiveResearchId: null, approved: false, found: false };
+  };
+
+  if (input.researchRunId) {
+    return { researchRunId: input.researchRunId, comprehensiveResearchId: null, approved: true, found: true };
+  }
+  if (input.comprehensiveResearchId) {
+    return {
+      researchRunId: null,
+      comprehensiveResearchId: input.comprehensiveResearchId,
+      approved: true,
+      found: true,
+    };
+  }
+  return resolveFallback();
+}
+
 const CONTEXT_BLOCK_KEYS = new Set([
   "wordstat",
   "serp",
@@ -234,6 +301,11 @@ export async function buildResearchDecisionContext(input: {
     if (unconfirmedNeeds.length > 0) {
       limitations.push(`Неподтверждённых потребностей: ${unconfirmedNeeds.length}.`);
     }
+    // evidenceStatus по происхождению данных: source известен у каждого run
+    // (default «wordstat-browser»), поэтому UNKNOWN вслепую не ставим.
+    const runEvidenceStatus = FIXTURE_SOURCES.has(run.source.toLowerCase())
+      ? ("FIXTURE" as const)
+      : ("REAL_SOURCE" as const);
     return {
       researchId: run.id,
       researchType: "researchRun",
@@ -242,7 +314,7 @@ export async function buildResearchDecisionContext(input: {
       contentGoal: null,
       region: run.region,
       completedAt: run.completedAt ? run.completedAt.toISOString() : null,
-      evidenceStatus: "UNKNOWN",
+      evidenceStatus: runEvidenceStatus,
       limitations,
       queries,
       pains,

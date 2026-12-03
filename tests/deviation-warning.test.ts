@@ -105,7 +105,33 @@ describe("researchFitOptions", () => {
     const options = researchFitOptions(context());
     expect(options.some((option) => option.includes("мало сравнений по совместимости"))).toBe(true);
     expect(options.some((option) => option.includes("простая совместимая система"))).toBe(true);
-    expect(options.some((option) => option.includes("Оставить тему"))).toBe(true);
+    expect(options.some((option) => option.includes("Продолжить без изменений после принятия риска"))).toBe(true);
+  });
+
+  it("warns with both absolute claim and weak research match for incandescent lamp topic", () => {
+    const result = evaluateTopicResearchFit({
+      title: "Почему лампа накаливания — лучший выбор для умного дома",
+      angle: null,
+      targetQuery: "лампа накаливания умный дом",
+      context: context(),
+    });
+    const codes = result.warnings.map((warning) => warning.code);
+    expect(codes).toContain("ABSOLUTE_CLAIM_NEEDS_PROOF");
+    expect(codes).toContain("TOPIC_WEAKLY_MATCHES_RESEARCH");
+    expect(result.verdict).toBe("WEAK");
+  });
+
+  it("offers continuation option and coverage grounds in weak-match warning", () => {
+    const result = evaluateTopicResearchFit({
+      title: "Почему лампа накаливания — лучший выбор для умного дома",
+      angle: null,
+      targetQuery: "лампа накаливания умный дом",
+      context: context(),
+    });
+    const weak = result.warnings.find((warning) => warning.code === "TOPIC_WEAKLY_MATCHES_RESEARCH");
+    expect(weak).toBeTruthy();
+    expect(weak?.grounds[0]).toContain("покрыта данными исследования");
+    expect(weak?.options.some((option) => option.includes("принятия риска"))).toBe(true);
   });
 });
 

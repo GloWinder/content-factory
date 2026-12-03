@@ -275,6 +275,9 @@ export const topicSchema = z.object({
   cannibalizationNote: optionalText(2000),
   existingMaterialNote: optionalText(2000),
   serpSummary: optionalText(5000),
+  // Причина принятия риска: обязательна, если сработали предупреждения
+  // о расхождении темы с исследованием (проверяется в действии).
+  riskReason: optionalText(2000),
   priority,
   status: z.enum(TOPIC_STATUSES).default("idea"),
 });
