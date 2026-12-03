@@ -131,7 +131,8 @@ describe("Content Critic integration", () => {
       include: { sections: true, findings: true },
     });
     expect(report.articleVersionId).toBe(firstVersionId);
-    expect(report.sections).toHaveLength(4);
+    // UX Phase B: добавлена пятая секция research-fit
+    expect(report.sections).toHaveLength(5);
     expect(report.findings.length).toBeGreaterThan(0);
     expect(report.findings.every((finding) => Boolean(finding.evidence))).toBe(true);
 

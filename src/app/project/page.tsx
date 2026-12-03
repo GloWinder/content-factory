@@ -1,12 +1,20 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatRelative } from "@/lib/format";
 import { BRAND_FIELD_KEYS, channelTypeLabel, missingFields } from "@/lib/brand-profile";
-import { updateProjectAction } from "@/actions/project";
+import { updateProjectAction, renameProjectAction, updateProjectTypeAction, toggleProjectBlockAction } from "@/actions/project";
 import { ENVIRONMENTS, ENVIRONMENT_META } from "@/lib/environments";
 import { ActionForm } from "@/components/action-form";
 import { KeyValue, PageHeader, Section, StatCard } from "@/components/ui";
+import { buildResearchDecisionContext } from "@/lib/research-decision-context";
+import {
+  evaluateProjectReadiness,
+  PROJECT_TYPE_LABELS,
+  PROJECT_TYPES,
+  PROJECT_TYPE_DESCRIPTIONS,
+  isCommercialCollapsed,
+} from "@/lib/project-types";
 
 export const dynamic = "force-dynamic";
 
@@ -14,21 +22,42 @@ export const metadata = { title: "Проект" };
 
 export default async function ProjectPage() {
   const project = await getDefaultProject();
-  const [audiences, products, competitors, counts, brandProfile, channels] = await Promise.all([
-    prisma.audience.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
-    prisma.product.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
-    prisma.competitor.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
-    Promise.all([
-      prisma.researchRun.count({ where: { projectId: project.id } }),
-      prisma.direction.count({ where: { projectId: project.id } }),
-      prisma.topic.count({ where: { projectId: project.id } }),
-      prisma.article.count({ where: { projectId: project.id } }),
-    ]),
-    prisma.brandProfile.findUnique({ where: { projectId: project.id } }),
-    prisma.channel.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
-  ]);
+  const [audiences, products, competitors, counts, brandProfile, channels, researchRunsRaw] =
+    await Promise.all([
+      prisma.audience.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
+      prisma.product.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
+      prisma.competitor.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
+      Promise.all([
+        prisma.researchRun.count({ where: { projectId: project.id } }),
+        prisma.direction.count({ where: { projectId: project.id } }),
+        prisma.topic.count({ where: { projectId: project.id } }),
+        prisma.article.count({ where: { projectId: project.id } }),
+      ]),
+      prisma.brandProfile.findUnique({ where: { projectId: project.id } }),
+      prisma.channel.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
+      prisma.researchRun.findMany({
+        where: { projectId: project.id, status: "completed" },
+        select: { id: true, approvedAt: true, completedAt: true },
+        orderBy: { completedAt: "asc" },
+        take: 5,
+      }),
+    ]);
 
   const [runs, directions, topics, articles] = counts;
+
+  // Исследовательский профиль: контекст последнего завершённого исследования.
+  const researchRuns = researchRunsRaw;
+  const latestCompletedRun = researchRuns.at(-1) ?? null;
+  const researchContextByRun = new Map<string, Awaited<ReturnType<typeof buildResearchDecisionContext>>>();
+  if (latestCompletedRun) {
+    const context = await buildResearchDecisionContext({
+      projectId: project.id,
+      researchRunId: latestCompletedRun.id,
+    });
+    if (context) {
+      researchContextByRun.set(latestCompletedRun.id, context);
+    }
+  }
 
   return (
     <div className="animate-fade-up">
@@ -89,6 +118,226 @@ export default async function ProjectPage() {
         <StatCard label="Направления" value={directions} hint="Тематические кластеры" accent="cyan" />
         <StatCard label="Темы" value={topics} hint="Очередь тем статей" accent="violet" />
         <StatCard label="Статьи" value={articles} hint="Все статусы" accent="amber" />
+      </div>
+
+      {(() => {
+        // Исследовательский профиль: «Что мы знаем об аудитории и теме».
+        const latestRun = researchRuns.at(-1) ?? null;
+        const context = latestRun
+          ? researchContextByRun.get(latestRun.id) ?? null
+          : null;
+        const evidenceStatusMeta: Record<string, string> = {
+          Актуально: "!text-lime !border-lime/25 !bg-lime/10",
+          "Частично устарело": "!text-amber !border-amber/25 !bg-amber/10",
+          "Требует обновления": "!text-amber !border-amber/25 !bg-amber/10",
+          "Не проверено": "!text-fog !border-line !bg-white/5",
+          "Есть противоречия": "!text-rose !border-rose/25 !bg-rose/10",
+        };
+        const evidenceStatus = (() => {
+          if (!context) return "Не проверено";
+          if (context.limitations.length > 0) return "Есть противоречия";
+          if (context.evidenceStatus === "REAL_SOURCE") return "Актуально";
+          if (context.evidenceStatus === "FIXTURE") return "Частично устарело";
+          return "Не проверено";
+        })();
+        const completedAtText = context?.completedAt
+          ? formatRelative(context.completedAt)
+          : null;
+        return (
+          <div className="mb-5">
+            <Section
+              title="Что мы знаем об аудитории и теме"
+              description={
+                latestRun
+                  ? "Сводка последнего завершённого исследования с provenance"
+                  : "Исследования ещё нет — данные не проверены"
+              }
+              action={
+                <Link href="/research" className="text-[11px] text-lime hover:underline">
+                  Открыть исследование →
+                </Link>
+              }
+            >
+              {!context ? (
+                <p className="text-[11px] leading-relaxed text-fog">
+                  Исследование аудитории и темы не запускалось. Пока система не знает боли,
+                  потребности и запросы аудитории: материалы создаются без этой основы.
+                  Это не блокирует работу, но рекомендуется запустить исследование.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`chip !text-[9px] ${
+                        evidenceStatusMeta[evidenceStatus] ?? ""
+                      }`}
+                    >
+                      {evidenceStatus}
+                    </span>
+                    <span className="font-mono text-[9px] text-fog/60">
+                      {context.researchType === "researchRun" ? "ResearchRun" : "Comprehensive"} ·{" "}
+                      {completedAtText ?? "дата неизвестна"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-fog">
+                    Аудитория: <span className="text-paper">{context.audience || "—"}</span>
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    {[
+                      { key: "pains", label: "Боли", items: context.pains },
+                      { key: "needs", label: "Потребности", items: context.needs },
+                      { key: "queries", label: "Запросы", items: context.queries },
+                      { key: "gaps", label: "Пробелы", items: context.gaps },
+                    ].map((group) => (
+                      <div
+                        key={group.key}
+                        className="rounded-lg border border-line-soft bg-ink/30 p-2.5"
+                      >
+                        <div className="font-mono text-[9px] uppercase tracking-wider text-fog/50">
+                          {group.label} · {group.items.length}
+                        </div>
+                        <ul className="mt-1 space-y-1">
+                          {group.items.slice(0, 3).map((item) => (
+                            <li
+                              key={item.id}
+                              className="truncate text-[10px] text-fog-2"
+                              title={item.title}
+                            >
+                              {item.title}
+                            </li>
+                          ))}
+                          {group.items.length === 0 && (
+                            <li className="text-[10px] text-fog/50">нет данных</li>
+                          )}
+                          {group.items.length > 3 && (
+                            <li className="text-[10px] text-fog/50">
+                              ещё {group.items.length - 3}
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                  {context.limitations.length > 0 && (
+                    <p className="text-[10px] leading-relaxed text-amber/90">
+                      Ограничения: {context.limitations.join("; ")}
+                    </p>
+                  )}
+                </div>
+              )}
+            </Section>
+          </div>
+        );
+      })()}
+
+      {(() => {
+        // Готовность проекта: «Что уже настроено».
+        const profileData = {
+          ...(brandProfile ?? {}),
+          siteUrl: brandProfile?.siteUrl ?? project.siteUrl ?? null,
+        };
+        const missing = missingFields(profileData);
+        const readiness = evaluateProjectReadiness({
+          project: {
+            projectType: project.projectType,
+            brandProfileFilledCount: BRAND_FIELD_KEYS.length - missing.length,
+            brandProfileTotal: BRAND_FIELD_KEYS.length,
+            hasAuthorProfile: Boolean(brandProfile?.businessDescription),
+            channelsCount: channels.length,
+            hasApprovedResearch: researchRuns.some((run) => run.approvedAt !== null),
+            hasResearch: researchRuns.length > 0,
+            hasStrategy: directions > 0,
+            publicationConfigured: channels.length > 0,
+          },
+        });
+        const statusMeta = {
+          done: { label: "Готово", tone: "text-lime" },
+          improvable: { label: "Можно улучшить", tone: "text-cyan" },
+          needs_decision: { label: "Требует решения", tone: "text-amber" },
+          blocks_launch: { label: "Блокирует запуск", tone: "text-rose" },
+        } as const;
+        return (
+          <div className="mb-5">
+            <Section
+              title="Что уже настроено"
+              description="Готовность проекта к запуску: необязательные коммерческие поля не блокируют"
+            >
+              <div className="grid gap-2 md:grid-cols-2">
+                {readiness.map((item) => {
+                  const meta = statusMeta[item.status];
+                  return (
+                    <div
+                      key={item.key}
+                      className="rounded-lg border border-line-soft bg-ink/30 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-paper">{item.label}</span>
+                        <span className={`text-[10px] ${meta.tone}`}>{meta.label}</span>
+                      </div>
+                      <p className="mt-1 text-[10px] leading-relaxed text-fog/70">{item.detail}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </Section>
+          </div>
+        );
+      })()}
+
+      <div className="mb-5 grid gap-5 xl:grid-cols-3">
+        <Section
+          title="Переименовать проект"
+          description="Меняет только отображаемое имя: ID, slug и история не затрагиваются"
+          className="xl:col-span-1"
+        >
+          <ActionForm action={renameProjectAction} submitLabel="Переименовать">
+            <input
+              name="name"
+              defaultValue={project.name}
+              className="field"
+              required
+              placeholder="Новое название проекта"
+            />
+            <p className="text-[9px] leading-relaxed text-fog/60">
+              Слаг, каталог brand/, связи и журнал аудита остаются прежними.
+              Полное текущее название: «{project.name}».
+            </p>
+          </ActionForm>
+        </Section>
+
+        <Section
+          title="Тип проекта"
+          description="Задаёт рекомендуемый набор полей; ничего не запрещает"
+          className="xl:col-span-1"
+        >
+          <ActionForm action={updateProjectTypeAction} submitLabel="Сменить тип">
+            <select name="projectType" defaultValue={project.projectType} className="field">
+              {PROJECT_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {PROJECT_TYPE_LABELS[type]} — {PROJECT_TYPE_DESCRIPTIONS[type]}
+                </option>
+              ))}
+            </select>
+            <p className="text-[9px] leading-relaxed text-fog/60">
+              Смена типа не удаляет заполненные данные: меняется только основной путь мастера.
+            </p>
+          </ActionForm>
+          {isCommercialCollapsed(project.projectType, project.enabledBlocksJson) && (
+            <div className="mt-3 rounded-lg border border-line-soft bg-ink/30 p-2.5">
+              <div className="text-[10px] text-fog-2">Коммерческие блоки свёрнуты</div>
+              <p className="mt-0.5 text-[10px] leading-relaxed text-fog/60">
+                Услуги, продукты и целевые действия не входят в основной путь этого типа.
+                Их можно включить — данные не блокируют готовность.
+              </p>
+              <div className="mt-2">
+                <ActionForm action={toggleProjectBlockAction} submitLabel="Включить коммерческий блок">
+                  <input type="hidden" name="block" value="commercial" />
+                  <input type="hidden" name="enable" value="on" />
+                </ActionForm>
+              </div>
+            </div>
+          )}
+        </Section>
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">

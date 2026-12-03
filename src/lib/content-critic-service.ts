@@ -15,6 +15,7 @@ import {
   type CriticFindingOutput,
   type CriticInput,
 } from "@/lib/content-critic-analyzer";
+import { buildResearchDecisionContext } from "@/lib/research-decision-context";
 import { logger } from "@/lib/logger";
 import { CRITIC_RULES_VERSION } from "@/lib/critic-settings";
 
@@ -99,6 +100,74 @@ export async function buildCriticInput(
       take: settings.maxCompetitors,
     }),
   ]);
+
+  // Research Decision Context: компактная сводка утверждённого исследования
+  // с provenance. Не передаётся в критик целиком — только боли/потребности/
+  // запросы/пробелы + статусы. Приоритет: последнее завершённое исследование
+  // (researchRun), затем comprehensiveResearch.
+  const latestResearchRun = await prisma.researchRun.findFirst({
+    where: { projectId, status: "completed" },
+    orderBy: [{ approvedAt: "desc" }, { completedAt: "desc" }],
+    select: { id: true },
+  });
+  let researchContext: CriticInput["researchContext"] = null;
+  if (latestResearchRun) {
+    const built = await buildResearchDecisionContext({
+      projectId,
+      researchRunId: latestResearchRun.id,
+    });
+    researchContext = built
+      ? {
+          researchId: built.researchId,
+          researchType: built.researchType,
+          audience: built.audience,
+          channel: built.channel,
+          contentGoal: built.contentGoal,
+          region: built.region,
+          completedAt: built.completedAt,
+          evidenceStatus: built.evidenceStatus,
+          limitations: built.limitations,
+          pains: built.pains.map((item) => ({ title: item.title })),
+          needs: built.needs.map((item) => ({ title: item.title })),
+          queries: built.queries.map((item) => ({ title: item.title })),
+          gaps: built.gaps.map((item) => ({ title: item.title })),
+        }
+      : null;
+  }
+  if (!researchContext) {
+    const latestComprehensive = await prisma.comprehensiveResearch.findFirst({
+      where: { projectId, status: "completed" },
+      orderBy: { completedAt: "desc" },
+      select: { id: true },
+    });
+    if (latestComprehensive) {
+      const built = await buildResearchDecisionContext({
+        projectId,
+        comprehensiveResearchId: latestComprehensive.id,
+      });
+      researchContext = built
+        ? {
+            researchId: built.researchId,
+            researchType: built.researchType,
+            audience: built.audience,
+            channel: built.channel,
+            contentGoal: built.contentGoal,
+            region: built.region,
+            completedAt: built.completedAt,
+            evidenceStatus: built.evidenceStatus,
+            limitations: built.limitations,
+            pains: built.pains.map((item) => ({ title: item.title })),
+            needs: built.needs.map((item) => ({ title: item.title })),
+            queries: built.queries.map((item) => ({ title: item.title })),
+            gaps: built.gaps.map((item) => ({ title: item.title })),
+          }
+        : null;
+    }
+  }
+  const researchContextHash =
+    researchContext && researchContext.researchId
+      ? sha256(`${researchContext.researchId}:${researchContext.evidenceStatus}:${researchContext.completedAt ?? ""}`)
+      : null;
 
   const competitorMaterials: CriticInput["competitorMaterials"] = [];
   const seenCompetitors = new Set<string>();
@@ -211,6 +280,7 @@ export async function buildCriticInput(
     })),
     mode,
     rulesVersion: settings.rulesVersion || CRITIC_RULES_VERSION,
+    researchContextHash,
   });
 
   return {
@@ -246,6 +316,7 @@ export async function buildCriticInput(
       otherArticles,
       settings,
       environment: project.environment,
+      researchContext,
     },
   };
 }

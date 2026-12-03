@@ -5,6 +5,7 @@ export const CRITIC_MODES = [
   "ai-style",
   "added-value",
   "competitor-challenge",
+  "research-fit",
   "full-review",
 ] as const;
 export type CriticMode = (typeof CRITIC_MODES)[number];
@@ -14,6 +15,7 @@ export const CRITIC_SECTION_TYPES = [
   "ai-style",
   "added-value",
   "competitor-challenge",
+  "research-fit",
 ] as const;
 export type CriticSectionType = (typeof CRITIC_SECTION_TYPES)[number];
 
@@ -58,6 +60,7 @@ export const CRITIC_MODE_LABELS: Record<CriticMode, string> = {
   "ai-style": "Шаблонность",
   "added-value": "Добавленная ценность",
   "competitor-challenge": "Сравнение с конкурентами",
+  "research-fit": "Соответствие исследованию",
   "full-review": "Полная проверка",
 };
 
@@ -66,6 +69,7 @@ export const CRITIC_SECTION_LABELS: Record<CriticSectionType, string> = {
   "ai-style": "Шаблонность",
   "added-value": "Добавленная ценность",
   "competitor-challenge": "Сравнение с конкурентами",
+  "research-fit": "Соответствие исследованию",
 };
 
 export const CRITIC_SEVERITY_LABELS: Record<CriticSeverity, string> = {
@@ -138,6 +142,12 @@ export const CRITIC_CATEGORY_LABELS: Record<string, string> = {
   MISSING_COMPETITOR_COVERAGE: "Не покрыт конкурентный блок",
   UNANSWERED_QUESTION: "Вопрос остался без ответа",
   NO_ADDITIONAL_VALUE: "Нет дополнительной ценности",
+  RESEARCH_PAIN_COVERAGE_LOW: "Подтверждённые боли раскрыты слабо",
+  RESEARCH_NEED_COVERAGE_LOW: "Подтверждённые потребности покрыты слабо",
+  RESEARCH_GAP_UNADDRESSED: "Пробелы исследования не закрыты",
+  RESEARCH_DATA_STALE: "Данные исследования могли устареть",
+  RESEARCH_LIMITATIONS_PRESENT: "Ограничения исследования",
+  CRITIC_MISSING_RESEARCH_CONTEXT: "Нет исследования для сверки",
 };
 
 export type CriticMetricDefinition = {
@@ -208,6 +218,20 @@ export const CRITIC_METRICS: readonly CriticMetricDefinition[] = [
     direction: "HIGHER_BETTER",
     description: "Полнота входных данных и завершённость разделов отчёта.",
   },
+  {
+    key: "research-audience-fit",
+    label: "Research Audience Fit",
+    direction: "HIGHER_BETTER",
+    description:
+      "Соответствие материала аудитории и её подтверждённым болям и потребностям из исследования. Оценка вероятностная.",
+  },
+  {
+    key: "research-topical-fit",
+    label: "Research Topical Fit",
+    direction: "HIGHER_BETTER",
+    description:
+      "Соответствие темы материала подтверждённым запросам, пробелам и рекомендациям исследования.",
+  },
 ] as const;
 
 export const CRITIC_METRIC_BY_KEY = new Map(CRITIC_METRICS.map((metric) => [metric.key, metric]));
@@ -222,6 +246,7 @@ export type CriticFingerprintInput = {
   competitorMaterials: Array<Record<string, unknown>>;
   mode: CriticMode;
   rulesVersion: string;
+  researchContextHash?: string | null;
 };
 
 export function sha256(value: string): string {
@@ -239,6 +264,7 @@ export function computeCriticFingerprint(input: CriticFingerprintInput): string 
     competitorMaterials: input.competitorMaterials,
     mode: input.mode,
     rulesVersion: input.rulesVersion,
+    researchContextHash: input.researchContextHash ?? null,
   };
   return sha256(stableStringify(payload));
 }

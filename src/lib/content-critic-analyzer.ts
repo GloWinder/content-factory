@@ -83,6 +83,28 @@ export type CriticOtherArticleInput = {
   status: string;
 };
 
+/**
+ * Компактная сводка Research Decision Context для критика.
+ * Отдельный структурный тип (не импорт из research-decision-context),
+ * чтобы analyzer оставался независимым от Prisma-слоя.
+ */
+export type ResearchDecisionContextSummary = {
+  researchId: string | null;
+  researchType: string | null;
+  audience: string;
+  channel?: string | null;
+  contentGoal?: string | null;
+  region?: string | null;
+  completedAt: string | null;
+  evidenceStatus: string;
+  limitations?: string[];
+  pains: Array<{ title: string }>;
+  needs: Array<{ title: string }>;
+  queries: Array<{ title: string }>;
+  gaps: Array<{ title: string }>;
+  recommendations?: Array<{ title: string }>;
+};
+
 export type CriticInput = {
   mode: CriticMode;
   article: CriticArticleInput;
@@ -93,6 +115,7 @@ export type CriticInput = {
   otherArticles: CriticOtherArticleInput[];
   settings: CriticSettings;
   environment: string;
+  researchContext?: ResearchDecisionContextSummary | null;
 };
 
 export type CriticMetricOutput = {
@@ -1167,6 +1190,285 @@ function analyzeCompetitorChallenge(input: CriticInput): CriticSectionOutput {
   };
 }
 
+/**
+ * Проверяет, покрывает ли множество токенов статьи значимую часть фразы
+ * (боль/потребность/запрос из исследования). Порог ~40% значимых слов.
+ */
+function textCoversTokens(articleTokens: Set<string>, phrase: string): boolean {
+  const phraseTokens = tokenSet(phrase);
+  if (phraseTokens.size === 0) return false;
+  let hits = 0;
+  for (const token of phraseTokens) {
+    if (articleTokens.has(token)) hits += 1;
+  }
+  return hits / phraseTokens.size >= 0.4;
+}
+
+/**
+ * Секция «Соответствие исследованию»: сверяет материал с Research Decision Context.
+ *
+ * Принципы формулировок (UX Phase B):
+ * - вероятностные последствия («может снизить ожидаемый отклик»),
+ * - «слабо соответствует» вместо категоричных «не соответствует»,
+ * - «рекомендуется проверить» вместо требования.
+ * Критик не утверждает про низкий охват/отписки — только про возможное
+ * снижение отклика и слабое соответствие интересам аудитории.
+ */
+function analyzeResearchFit(input: CriticInput): CriticSectionOutput {
+  const research = input.researchContext ?? null;
+  const findings: CriticFindingOutput[] = [];
+
+  const findingsSection = (
+    summary: string,
+    metrics: CriticMetricOutput[],
+    recommendations: string[],
+    completeness: CriticCompleteness,
+  ): CriticSectionOutput => {
+    const score = metrics.length
+      ? Math.round(
+          metrics.reduce((acc, item) => acc + item.value, 0) / metrics.length,
+        )
+      : completeness === "INSUFFICIENT_DATA"
+        ? 0
+        : 50;
+    const riskLevel: CriticRiskLevel =
+      completeness === "INSUFFICIENT_DATA"
+        ? "GRAY"
+        : score >= 70
+          ? "GREEN"
+          : score >= 45
+            ? "YELLOW"
+            : "RED";
+    return {
+      sectionType: "research-fit",
+      score,
+      riskLevel,
+      completeness,
+      summary,
+      metrics,
+      recommendations,
+      findings,
+    };
+  };
+
+  if (!research) {
+    const missing = metric(
+      "research-audience-fit",
+      0,
+      "Исследование аудитории и темы отсутствует. Проверить соответствие материала интересам аудитории не по чему. Это не блокирует публикацию: раздел сообщает об ограничении проверки.",
+      { researchContext: "missing" },
+      input.settings,
+      "PARTIAL",
+    );
+    findings.push({
+      sectionType: "research-fit",
+      category: "CRITIC_MISSING_RESEARCH_CONTEXT",
+      severity: "INFO",
+      status: "OPEN",
+      title: "Исследование аудитории и темы отсутствует",
+      description:
+        "У проекта нет завершённого исследования, по которому можно проверить соответствие материала интересам аудитории. Это ограничение проверки, а не проблема материала.",
+      evidence: { researchContext: "missing" },
+      recommendation:
+        "Запустить исследование аудитории и темы, чтобы критик мог сверять материалы с подтверждёнными данными.",
+    });
+    return findingsSection(
+      "Исследование аудитории и темы не найдено. Проверка соответствия не выполнена.",
+      [missing],
+      [
+        "Запустить исследование аудитории и темы.",
+        "Проверить материал вручную: для кого он написан и какие боли закрывает.",
+      ],
+      "PARTIAL",
+    );
+  }
+
+  const title = input.article.title;
+  const markdown = input.article.markdown;
+  const articleTokens = tokenSet(`${title}\n${markdown}`);
+
+  const researchPains = research.pains.map((item) => item.title);
+  const researchNeeds = research.needs.map((item) => item.title);
+  const researchQueries = research.queries.map((item) => item.title);
+  const researchGaps = research.gaps.map((item) => item.title);
+
+  const audienceTokens = tokenSet(research.audience);
+  const queryText = researchQueries.join("\n");
+
+  const coveredPains = researchPains.filter((pain) => textCoversTokens(articleTokens, pain));
+  const coveredNeeds = researchNeeds.filter((need) => textCoversTokens(articleTokens, need));
+
+  const audienceOverlap = jaccard(articleTokens, audienceTokens);
+  const painCoverage = researchPains.length
+    ? coveredPains.length / researchPains.length
+    : null;
+  const needCoverage = researchNeeds.length
+    ? coveredNeeds.length / researchNeeds.length
+    : null;
+  const queryOverlap = researchQueries.length ? jaccard(articleTokens, tokenSet(queryText)) : null;
+  const gapCoverage = researchGaps.length
+    ? researchGaps.filter((gap) => textCoversTokens(articleTokens, gap)).length /
+      researchGaps.length
+    : null;
+
+  const metrics: CriticMetricOutput[] = [];
+  const evidence: Record<string, unknown> = {
+    researchId: research.researchId,
+    researchType: research.researchType,
+    evidenceStatus: research.evidenceStatus,
+    completedAt: research.completedAt,
+    audience: research.audience,
+    painsTotal: researchPains.length,
+    needsTotal: researchNeeds.length,
+    queriesTotal: researchQueries.length,
+    gapsTotal: researchGaps.length,
+  };
+
+  const audienceFitValue = Math.round(audienceOverlap * 100);
+  metrics.push(
+    metric(
+      "research-audience-fit",
+      audienceFitValue,
+      `Пересечение материала с описанием аудитории исследования: ${audienceFitValue}%. ${research.pains.length || research.needs.length ? "Оценка вероятностная." : ""}`,
+      { ...evidence, audienceOverlap, coveredPains: coveredPains.length },
+      input.settings,
+      research.pains.length || research.needs.length ? "COMPLETE" : "PARTIAL",
+    ),
+  );
+
+  const topicalFitParts: number[] = [];
+  if (painCoverage !== null) topicalFitParts.push(painCoverage);
+  if (needCoverage !== null) topicalFitParts.push(needCoverage);
+  if (queryOverlap !== null) topicalFitParts.push(queryOverlap);
+  const topicalFitValue =
+    topicalFitParts.length > 0
+      ? Math.round((topicalFitParts.reduce((a, b) => a + b, 0) / topicalFitParts.length) * 100)
+      : null;
+  if (topicalFitValue !== null) {
+    metrics.push(
+      metric(
+        "research-topical-fit",
+        topicalFitValue,
+        `Среднее покрытие подтверждённых болей, потребностей и запросов: ${topicalFitValue}%.`,
+        {
+          ...evidence,
+          painCoverage,
+          needCoverage,
+          queryOverlap,
+          coveredPains: coveredPains.map((pain) => pain.slice(0, 80)),
+          coveredNeeds: coveredNeeds.map((need) => need.slice(0, 80)),
+        },
+        input.settings,
+        "COMPLETE",
+      ),
+    );
+  }
+
+  if (painCoverage !== null && painCoverage < 0.3) {
+    findings.push({
+      sectionType: "research-fit",
+      category: "RESEARCH_PAIN_COVERAGE_LOW",
+      severity: "MEDIUM",
+      status: "OPEN",
+      title: "Подтверждённые боли аудитории раскрыты слабо",
+      description: `Материал раскрывает ${coveredPains.length} из ${researchPains.length} подтверждённых болей аудитории. Это может снизить ожидаемый отклик.`,
+      articleExcerpt: null,
+      comparisonExcerpt: coveredPains.length
+        ? coveredPains.slice(0, 3).join("; ")
+        : researchPains.slice(0, 3).join("; "),
+      evidence: { ...evidence, painCoverage, coveredPains: coveredPains.length },
+      recommendation:
+        "Рекомендуется проверить, какие боли из исследования должен закрывать материал, и усилить их раскрытие.",
+    });
+  }
+  if (needCoverage !== null && needCoverage < 0.3) {
+    findings.push({
+      sectionType: "research-fit",
+      category: "RESEARCH_NEED_COVERAGE_LOW",
+      severity: "MEDIUM",
+      status: "OPEN",
+      title: "Подтверждённые потребности покрыты слабо",
+      description: `Материал закрывает ${coveredNeeds.length} из ${researchNeeds.length} подтверждённых потребностей. Это может снизить ожидаемый отклик.`,
+      articleExcerpt: null,
+      comparisonExcerpt: coveredNeeds.length
+        ? coveredNeeds.slice(0, 3).join("; ")
+        : researchNeeds.slice(0, 3).join("; "),
+      evidence: { ...evidence, needCoverage, coveredNeeds: coveredNeeds.length },
+      recommendation:
+        "Рекомендуется проверить, какие потребности из исследования обещает закрыть материал.",
+    });
+  }
+  if (gapCoverage !== null && researchGaps.length > 0 && gapCoverage < 0.34) {
+    findings.push({
+      sectionType: "research-fit",
+      category: "RESEARCH_GAP_UNADDRESSED",
+      severity: "LOW",
+      status: "OPEN",
+      title: "Пробелы исследования не закрыты",
+      description: `Материал не затрагивает большинство выявленных пробелов (${researchGaps.filter((gap) => markdown.toLowerCase().includes(gap.toLowerCase().slice(0, 20))).length} из ${researchGaps.length}). Материал может повторять уже имеющиеся в выдаче ответы, а не закрывать пробел.`,
+      comparisonExcerpt: researchGaps.slice(0, 3).join("; "),
+      evidence: { ...evidence, gapCoverage },
+      recommendation: "Рекомендуется закрыть хотя бы один пробел из исследования как уникальный угол.",
+    });
+  }
+
+  if (research.completedAt) {
+    const ageDays = Math.floor(
+      (Date.now() - Date.parse(research.completedAt)) / 86_400_000,
+    );
+    if (ageDays > 90) {
+      findings.push({
+        sectionType: "research-fit",
+        category: "RESEARCH_DATA_STALE",
+        severity: "INFO",
+        status: "OPEN",
+        title: "Данные исследования могли устареть",
+        description: `Исследование завершено ${research.completedAt.slice(0, 10)} (${ageDays} дн. назад). Текущие интересы аудитории могли измениться; рекомендуется проверить актуальность.`,
+        evidence: { ...evidence, ageDays },
+        recommendation: "Обновить исследование и перепроверить выводы по материалу.",
+      });
+    }
+  }
+  if ((research.limitations ?? []).length > 0) {
+    findings.push({
+      sectionType: "research-fit",
+      category: "RESEARCH_LIMITATIONS_PRESENT",
+      severity: "INFO",
+      status: "OPEN",
+      title: "У исследования есть ограничения",
+      description: `Ограничения исследования: ${(research.limitations ?? []).join("; ")}. Выводы раздела следует воспринимать с этими ограничениями.`,
+      evidence: { ...evidence, limitations: research.limitations },
+      recommendation: "Учесть ограничения при принятии решения по материалу.",
+    });
+  }
+
+  const completeness: CriticCompleteness =
+    research.pains.length === 0 && research.needs.length === 0 && research.queries.length === 0
+      ? "INSUFFICIENT_DATA"
+      : research.gaps.length === 0 || (research.limitations ?? []).length > 0
+        ? "PARTIAL"
+        : "COMPLETE";
+
+  const summary = research
+    ? `Аудитория: ${research.audience.slice(0, 140)}. Боли: ${researchPains.length}, потребности: ${researchNeeds.length}, запросы: ${researchQueries.length}, пробелы: ${researchGaps.length}. ${completeness === "INSUFFICIENT_DATA" ? "Данных для полной проверки мало." : ""}`
+    : "Исследование отсутствует.";
+
+  return findingsSection(
+    summary,
+    metrics,
+    [
+      painCoverage !== null && painCoverage < 0.3
+        ? "Усилить раскрытие подтверждённых болей из исследования."
+        : "",
+      gapCoverage !== null && gapCoverage < 0.34 && researchGaps.length > 0
+        ? "Закрыть пробел из исследования как уникальный угол."
+        : "",
+      "Проверить формулировки аудитории: для кого написан материал.",
+    ].filter(Boolean),
+    completeness,
+  );
+}
+
 function combineVerdict(sections: CriticSectionOutput[], missingInputs: string[]): CriticVerdict {
   const all = sections.flatMap((section) => section.findings);
   if (all.some((item) => item.severity === "CRITICAL")) return "DO_NOT_PUBLISH";
@@ -1201,6 +1503,7 @@ export function analyzeArticleForCritic(input: CriticInput): CriticAnalysis {
     "ai-style": analyzeAiStyle,
     "added-value": analyzeAddedValue,
     "competitor-challenge": analyzeCompetitorChallenge,
+    "research-fit": analyzeResearchFit,
   };
   const requestedSections: CriticSectionType[] =
     mode === "full-review" ? [...CRITIC_SECTION_TYPES] : [mode as CriticSectionType];
@@ -1209,6 +1512,7 @@ export function analyzeArticleForCritic(input: CriticInput): CriticAnalysis {
   const needsComparison =
     mode === "originality" || mode === "competitor-challenge" || mode === "full-review";
   const needsAddedValue = mode === "added-value" || mode === "full-review";
+  const needsResearch = mode === "research-fit" || mode === "full-review";
   if (needsComparison && input.competitorMaterials.length === 0) {
     missingInputs.push("CRITIC_MISSING_COMPETITORS");
   }
@@ -1216,6 +1520,13 @@ export function analyzeArticleForCritic(input: CriticInput): CriticAnalysis {
     missingInputs.push("CRITIC_SOURCES_MISSING");
   }
   if (needsAddedValue && !input.brief) missingInputs.push("CRITIC_BRIEF_MISSING");
+  if (needsResearch && !input.researchContext) {
+    // Принцип «предупреждение вместо запрета»: отсутствие исследования —
+    // не блокер. Вердикт RESEARCH_MORE сообщает о неполноте проверки
+    // (секция research-fit уже PARTIAL + INFO), но не запрещает публикацию
+    // и не переводит материал в DO_NOT_PUBLISH.
+    missingInputs.push("CRITIC_MISSING_RESEARCH_CONTEXT");
+  }
   if (
     needsAddedValue &&
     sections.some((section) =>

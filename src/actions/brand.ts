@@ -16,6 +16,7 @@ import {
 } from "@/lib/brand-profile";
 import { ensureBrandProfile, regenerateBrand, type BrandSnapshot } from "@/lib/brand-service";
 import { importKnowledge } from "@/lib/brand-import";
+import { PROJECT_TYPES } from "@/lib/project-types";
 import { ACTIVE_PROJECT_COOKIE, getDefaultProject } from "@/lib/project";
 import {
   brandProfileSaveSchema,
@@ -29,6 +30,46 @@ function revalidateBrand() {
   revalidatePath("/project");
   revalidatePath("/projects");
   revalidatePath("/market");
+}
+
+/***
+ * Первый вопрос мастера: «Что вы хотите вести?» — сохранение типа проекта.
+ * Тип задаёт рекомендуемый набор шагов; ничего не запрещает и не удаляет.
+ */
+export async function saveProjectTypeFormAction(formData: FormData): Promise<void> {
+  const project = await getDefaultProject();
+  const raw = String(formData.get("projectType") ?? "");
+  const parsed = PROJECT_TYPES.includes(raw as (typeof PROJECT_TYPES)[number])
+    ? (raw as (typeof PROJECT_TYPES)[number])
+    : null;
+
+  if (!parsed) redirect("/setup?error=step");
+
+  const previousType = project.projectType;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.project.update({
+        where: { id: project.id },
+        data: { projectType: parsed },
+      });
+      await recordAudit(tx, {
+        projectId: project.id,
+        action: "project.updateType",
+        entityType: "project",
+        entityId: project.id,
+        summary: `Тип проекта: ${previousType} → ${parsed}`,
+        details: { previousType, projectType: parsed, source: "setup-wizard" },
+      });
+    });
+  } catch (error) {
+    await logger.error("project.type.save.failed", {
+      projectId: project.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    redirect("/setup?error=save");
+  }
+
+  redirect("/setup?step=project-name");
 }
 
 export async function saveBrandStepFormAction(formData: FormData): Promise<void> {

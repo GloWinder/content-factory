@@ -7,6 +7,12 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { uniqueArticleSlug, uniqueTopicSlug } from "@/lib/slugs";
 import { buildArticleDraft } from "@/lib/article-draft";
+import { buildResearchDecisionContext, renderResearchDecisionContext } from "@/lib/research-decision-context";
+import {
+  buildRiskAcceptance,
+  evaluateTopicResearchFit,
+  formatDeviationWarnings,
+} from "@/lib/deviation-warning";
 import { readKnowledgeBase } from "@/lib/knowledge-base";
 import { estimateReadingTime } from "@/lib/markdown";
 import { buildBriefDraft } from "@/lib/brief-draft";
@@ -94,6 +100,30 @@ export async function createTopicAction(
       );
     }
 
+    // Предупреждение вместо запрета: ручная тема без связи с исследованием
+    // не блокируется. Оцениваем соответствие Research Decision Context.
+    const latestResearchForTopic = await prisma.researchRun.findFirst({
+      where: { projectId: project.id, status: "completed" },
+      select: { id: true },
+      orderBy: { completedAt: "desc" },
+    });
+    const topicFit = await buildResearchDecisionContext({
+      projectId: project.id,
+      researchRunId: latestResearchForTopic?.id ?? null,
+    }).then((context) =>
+      evaluateTopicResearchFit({
+        title: parsed.data.title,
+        angle: parsed.data.angle ?? null,
+        targetQuery: parsed.data.targetQuery ?? null,
+        context,
+      }),
+    );
+    const riskAcceptance = topicFit.verdict === "NO_RESEARCH" ? null : buildRiskAcceptance({
+      reason: "Тема создана вручную; предупреждение зафиксировано при создании.",
+      warnings: topicFit.warnings,
+      context: null,
+    });
+
     const initialScores = initialTopicScoreValues({
       frequency: parsed.data.frequency,
       hasProduct: Boolean(parsed.data.productId),
@@ -162,6 +192,13 @@ export async function createTopicAction(
         entityType: "topic",
         entityId: created.id,
         summary: `Создана тема «${created.title}» (${parsed.data.format})`,
+        details: {
+          researchFit: {
+            verdict: topicFit.verdict,
+            warnings: topicFit.warnings.map((warning) => warning.code),
+          },
+          riskAcceptance,
+        },
       });
       return created;
     });
@@ -169,7 +206,13 @@ export async function createTopicAction(
     revalidatePath("/topics");
     revalidatePath("/directions");
     revalidatePath("/");
-    return actionOk(`Тема «${topic.title}» создана.`);
+    const warningText = formatDeviationWarnings(
+      topicFit.warnings,
+      null,
+    );
+    return actionOk(
+      `Тема «${topic.title}» создана.${warningText ? `\n${warningText}` : ""}`,
+    );
   });
 }
 
@@ -705,6 +748,20 @@ export async function createArticleFromTopicAction(
       },
     });
 
+    // Research Decision Context: компактный контекст исследования с provenance.
+    // Передаётся в генерацию черновика, чтобы статья опиралась на подтверждённые
+    // боли, потребности, вопросы и пробелы, а не на весь raw research.
+    const latestResearch = await prisma.researchRun.findFirst({
+      where: { projectId: project.id, status: "completed" },
+      select: { id: true },
+      orderBy: { completedAt: "desc" },
+    });
+    const researchContext = await buildResearchDecisionContext({
+      projectId: project.id,
+      researchRunId: latestResearch?.id ?? null,
+    });
+    const researchContextMarkdown = renderResearchDecisionContext(researchContext);
+
     const articleTitle = brief.h1 ?? topic.title;
     const mode = normalizeGenerationMode(factoryVariant?.factoryRun?.generationMode);
     let draft = null as ReturnType<typeof buildArticleDraft> | null;
@@ -724,6 +781,7 @@ export async function createArticleFromTopicAction(
           requiredSources: brief.requiredSources ?? "",
           forbiddenClaims: brief.forbiddenClaims ?? "",
           channel: topic.channelId ?? "",
+          researchContext: researchContextMarkdown,
         },
         factoryRunId: factoryVariant.factoryRunId,
         factoryVariantId: factoryVariant.id,
@@ -742,6 +800,7 @@ export async function createArticleFromTopicAction(
         brief,
         expertAnswers: brief.expertAnswers,
         knowledgeBase,
+        researchContext: researchContextMarkdown,
       });
     }
     const draftMarkdown = draft.markdown.replace(/^#\s+.*$/m, `# ${articleTitle}`);

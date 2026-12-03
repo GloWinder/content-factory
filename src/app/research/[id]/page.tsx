@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
 import { formatDateTime, formatNumber, truncate } from "@/lib/format";
 import { RESEARCH_STATUS_META, RESEARCH_TRANSITIONS } from "@/lib/statuses";
-import { addSeedQueryAction, approveResearchAction, revokeResearchApprovalAction, transitionResearchAction } from "@/actions/research";
+import { addSeedQueryAction, approveResearchAction, approveResearchWithDeviationsAction, revokeResearchApprovalAction, transitionResearchAction } from "@/actions/research";
 import { evaluateResearchReadiness } from "@/lib/research-readiness";
 import { ActionButton, ActionForm } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
@@ -299,8 +299,13 @@ export default async function ResearchDetailPage({
               <div className="space-y-3">
                 <div className="rounded-lg border border-amber/25 bg-amber/[0.06] p-3">
                   <div className="font-mono text-[9px] uppercase tracking-wider text-amber">
-                    Утверждение заблокировано
+                    Предупреждение: обычное утверждение недоступно
                   </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-amber/90">
+                    Готовность не подтверждена. Это не запрет: можно продолжить и утвердить
+                    с замечаниями, указав причину. Последствия вероятностные: решения по
+                    аудитории, темам и каналам будут менее надёжны.
+                  </p>
                   <ul className="mt-1 list-inside list-disc space-y-0.5 text-[10px] leading-relaxed text-amber/90">
                     {[...readiness.blockingReasons, ...readiness.requiredNextActions].map(
                       (item, index) => (
@@ -335,6 +340,31 @@ export default async function ResearchDetailPage({
                     </ul>
                   </div>
                 )}
+                <div className="rounded-lg border border-line-soft bg-ink/30 p-2.5">
+                  <div className="label">Варианты</div>
+                  <ol className="list-inside list-decimal space-y-0.5 text-[10px] leading-relaxed text-fog">
+                    <li>Дозаполнить данные и утвердить обычным путём.</li>
+                    <li>Утвердить с замечаниями ниже — с обязательной причиной принятия риска.</li>
+                    <li>Подождать обновления исследования.</li>
+                  </ol>
+                </div>
+                <ActionForm
+                  action={approveResearchWithDeviationsAction}
+                  submitLabel="Утвердить с замечаниями"
+                  variant="default"
+                >
+                  <input type="hidden" name="researchRunId" value={run.id} />
+                  <input
+                    name="reason"
+                    className="field"
+                    placeholder="Причина: почему продолжаете без полных данных (обязательно)"
+                  />
+                  <input name="note" className="field" placeholder="Комментарий (необязательно)" />
+                  <p className="text-[9px] leading-relaxed text-fog/60">
+                    Причина сохраняется в журнале аудита вместе со снимком готовности
+                    и списком непроверенных данных. Обновите исследование, когда данные появятся.
+                  </p>
+                </ActionForm>
               </div>
             )}
           </Section>

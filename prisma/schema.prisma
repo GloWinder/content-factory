@@ -21,6 +21,11 @@ model Project {
   defaultLocale   String   @default("ru-RU")
   environment     String   @default("TEST")
   activeTestRunId String?
+  // Тип проекта (PERSONAL_BLOG | BUSINESS_CONTENT | PRODUCT_CHANNEL | TOPICAL_MEDIA | CLIENT_MULTICHANNEL | OTHER).
+  // Задаёт рекомендуемый набор полей, но не запрещает дополнительные блоки.
+  projectType       String   @default("PERSONAL_BLOG")
+  // Дополнительные блоки, включённые пользователем поверх базового набора типа.
+  enabledBlocksJson String   @default("[]")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

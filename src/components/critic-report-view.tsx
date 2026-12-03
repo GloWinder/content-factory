@@ -306,7 +306,7 @@ export function CriticReportView({
         )}
       </div>
 
-      {(["originality", "ai-style", "added-value", "competitor-challenge"] as CriticSectionType[]).map(
+      {(["originality", "ai-style", "added-value", "competitor-challenge", "research-fit"] as CriticSectionType[]).map(
         (sectionType) => {
           const section = sections.get(sectionType);
           if (!section) return null;

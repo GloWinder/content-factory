@@ -112,15 +112,80 @@ function input(overrides: Partial<CriticInput> = {}): CriticInput {
 }
 
 describe("Content Critic analyzer", () => {
-  it("full-review создаёт четыре независимых раздела", () => {
+  it("full-review создаёт пять независимых разделов", () => {
     const analysis = analyzeArticleForCritic(input());
     expect(analysis.sections.map((section) => section.sectionType)).toEqual([
       "originality",
       "ai-style",
       "added-value",
       "competitor-challenge",
+      "research-fit",
     ]);
     expect(analysis.overallVerdict).toMatch(/PUBLISH|REVISE|RESEARCH_MORE|DO_NOT_PUBLISH/);
+  });
+
+  it("research-fit без исследования даёт PARTIAL и INFO-finding, не блокируя публикацию", () => {
+    const analysis = analyzeArticleForCritic(input());
+    const researchSection = analysis.sections.find((section) => section.sectionType === "research-fit");
+    expect(researchSection).toBeTruthy();
+    expect(researchSection?.completeness).toBe("PARTIAL");
+    const missing = researchSection?.findings.find(
+      (finding) => finding.category === "CRITIC_MISSING_RESEARCH_CONTEXT",
+    );
+    expect(missing?.severity).toBe("INFO");
+    // Отсутствие исследования не запрещает публикацию категоричным вердиктом
+    expect(analysis.overallVerdict).not.toBe("DO_NOT_PUBLISH");
+  });
+
+  it("research-fit сверяет материал с болями и потребностями из исследования", () => {
+    const analysis = analyzeArticleForCritic(
+      input({
+        researchContext: {
+          researchId: "run_1",
+          researchType: "researchRun",
+          audience: "руководители отделов аналитики",
+          completedAt: new Date().toISOString(),
+          evidenceStatus: "REAL_SOURCE",
+          limitations: [],
+          pains: [{ title: "отчёты собираются вручную" }],
+          needs: [{ title: "получать отчёт без ручной сборки" }],
+          queries: [{ title: "отчётность без ручной сборки" }],
+          gaps: [{ title: "нет проверки качества данных" }],
+        },
+      }),
+    );
+    const researchSection = analysis.sections.find((section) => section.sectionType === "research-fit");
+    expect(researchSection?.completeness).not.toBe("INSUFFICIENT_DATA");
+    // Статья покрывает боль/потребность/запрос — нет HIGH-находок о несоответствии
+    const highFindings = (researchSection?.findings ?? []).filter(
+      (finding) => finding.severity === "HIGH" || finding.severity === "CRITICAL",
+    );
+    expect(highFindings).toHaveLength(0);
+  });
+
+  it("research-fit мягко предупреждает при слабом соответствии исследованию", () => {
+    const analysis = analyzeArticleForCritic(
+      input({
+        researchContext: {
+          researchId: "run_1",
+          researchType: "researchRun",
+          audience: "владельцы умного дома",
+          completedAt: new Date().toISOString(),
+          evidenceStatus: "REAL_SOURCE",
+          limitations: [],
+          pains: [{ title: "устройства несовместимы между собой" }],
+          needs: [{ title: "простая совместимая система" }],
+          queries: [{ title: "умный дом с нуля" }],
+          gaps: [{ title: "мало сравнений по совместимости" }],
+        },
+      }),
+    );
+    const researchSection = analysis.sections.find((section) => section.sectionType === "research-fit");
+    const text = (researchSection?.findings ?? [])
+      .map((finding) => `${finding.title} ${finding.description}`)
+      .join(" ");
+    // Осторожные формулировки, без категоричных прогнозов про охват/отписки
+    expect(text).not.toMatch(/отпис|охват (упад|снизится на \d)|потеряете подписчик/i);
   });
 
   it("каждый finding имеет evidence, а HIGH/CRITICAL — фрагмент", () => {
