@@ -30,3 +30,18 @@ export async function getDefaultProject() {
   }
   return first;
 }
+
+/**
+ * nullable-вариант getDefaultProject: возвращает null вместо throw на пустой БД.
+ * Страницы с empty state («Проектов пока нет») проверяют null и показывают
+ * экран онбординга вместо падения с ошибкой «Проект не найден».
+ */
+export async function getDefaultProjectOrNull() {
+  const activeId = await getActiveProjectId();
+  const active = activeId
+    ? await prisma.project.findUnique({ where: { id: activeId } })
+    : null;
+  if (active) return active;
+
+  return prisma.project.findFirst({ orderBy: { createdAt: "asc" } });
+}

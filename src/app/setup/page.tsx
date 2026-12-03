@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getDefaultProject } from "@/lib/project";
+import { getDefaultProjectOrNull } from "@/lib/project";
 import { BRAND_STEPS, missingFields } from "@/lib/brand-profile";
 import { PROJECT_TYPE_LABELS, normalizeProjectType } from "@/lib/project-types";
-import { PageHeader, Section } from "@/components/ui";
+import { EmptyState, PageHeader, Section } from "@/components/ui";
 import { ProjectTypeQuestion, SetupWizard } from "@/components/setup-wizard";
 
 export const dynamic = "force-dynamic";
@@ -15,25 +15,37 @@ export default async function SetupPage({
   searchParams: Promise<{ step?: string; type?: string; done?: string; error?: string }>;
 }) {
   const { step, type, done, error } = await searchParams;
-  const activeProject = await getDefaultProject();
-  const project = await prisma.project.findUnique({
-    where: { id: activeProject.id },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      siteUrl: true,
-      projectType: true,
-      enabledBlocksJson: true,
-    },
-  });
+  const activeProject = await getDefaultProjectOrNull();
+  const project = activeProject
+    ? await prisma.project.findUnique({
+        where: { id: activeProject.id },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          siteUrl: true,
+          projectType: true,
+          enabledBlocksJson: true,
+        },
+      })
+    : null;
   if (!project) {
+    // Пустая БД: не «Проект не найден», а понятный первый шаг онбординга.
     return (
       <div className="animate-fade-up">
         <PageHeader
           eyebrow="Мастер настройки"
-          title="Проект не найден"
-          description="Создайте проект, чтобы начать настройку."
+          title="Первоначальная настройка проекта"
+          description="Проект — основа всей работы: аудитория, каналы, исследование и выпуск материалов."
+        />
+        <EmptyState
+          title="Проектов пока нет"
+          description="Создайте первый проект, чтобы настроить аудиторию, каналы и выпуск материалов."
+          action={
+            <Link href="/projects" className="btn btn-primary">
+              Создать проект
+            </Link>
+          }
         />
       </div>
     );

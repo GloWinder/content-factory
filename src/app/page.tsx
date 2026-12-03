@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getDefaultProject } from "@/lib/project";
+import { getDefaultProjectOrNull } from "@/lib/project";
 import { formatNumber, formatRelative, truncate } from "@/lib/format";
 import { ARTICLE_STATUSES, ARTICLE_STATUS_META } from "@/lib/statuses";
 import { PageHeader, Section, StatCard, StatusBadge, EmptyState, Progress } from "@/components/ui";
@@ -8,7 +8,27 @@ import { PageHeader, Section, StatCard, StatusBadge, EmptyState, Progress } from
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const project = await getDefaultProject();
+  const project = await getDefaultProjectOrNull();
+  if (!project) {
+    return (
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Главная"
+          title="Контент-завод"
+          description="Проект — основа всей работы: аудитория, каналы, исследование и выпуск материалов."
+        />
+        <EmptyState
+          title="Проектов пока нет"
+          description="Создайте первый проект, чтобы настроить аудиторию, каналы и выпуск материалов."
+          action={
+            <Link href="/projects" className="btn btn-primary">
+              Создать проект
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
   const [
     statusCounts,
     recentArticles,

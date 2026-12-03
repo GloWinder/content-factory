@@ -67,7 +67,10 @@ export async function createProjectAction(
   await regenerateBrand(createdId, "Создан проект и база знаний").catch(() => null);
 
   revalidatePath("/", "layout");
-  redirect("/setup");
+
+  // После создания первого проекта пользователь сразу отвечает на первый
+  // вопрос мастера («Что вы хотите вести?») — выбор типа проекта.
+  redirect("/setup?type=1");
 }
 
 export async function setActiveProjectAction(formData: FormData): Promise<void> {

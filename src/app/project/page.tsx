@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { getDefaultProject } from "@/lib/project";
+import { getDefaultProjectOrNull } from "@/lib/project";
 import { formatDate, formatRelative } from "@/lib/format";
 import { BRAND_FIELD_KEYS, channelTypeLabel, missingFields } from "@/lib/brand-profile";
 import { updateProjectAction, renameProjectAction, updateProjectTypeAction, toggleProjectBlockAction } from "@/actions/project";
 import { ENVIRONMENTS, ENVIRONMENT_META } from "@/lib/environments";
 import { ActionForm } from "@/components/action-form";
-import { KeyValue, PageHeader, Section, StatCard } from "@/components/ui";
+import { EmptyState, KeyValue, PageHeader, Section, StatCard } from "@/components/ui";
 import { buildResearchDecisionContext } from "@/lib/research-decision-context";
 import {
   evaluateProjectReadiness,
@@ -21,7 +21,28 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Проект" };
 
 export default async function ProjectPage() {
-  const project = await getDefaultProject();
+  const project = await getDefaultProjectOrNull();
+  if (!project) {
+    // Пустая БД: понятный первый шаг вместо ошибки «Проект не найден».
+    return (
+      <div className="animate-fade-up">
+        <PageHeader
+          eyebrow="Проект"
+          title="Карточка проекта"
+          description="Проект — основа всей работы: аудитория, каналы, исследование и выпуск материалов."
+        />
+        <EmptyState
+          title="Проектов пока нет"
+          description="Создайте первый проект, чтобы настроить аудиторию, каналы и выпуск материалов."
+          action={
+            <Link href="/projects" className="btn btn-primary">
+              Создать проект
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
   const [audiences, products, competitors, counts, brandProfile, channels, researchRunsRaw] =
     await Promise.all([
       prisma.audience.findMany({ where: { projectId: project.id }, orderBy: { createdAt: "asc" } }),
