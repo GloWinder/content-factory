@@ -1,14 +1,27 @@
 "use server";
 
-import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { recordAudit } from "@/lib/audit";
-import { actionOk, actionFail, runAction, type ActionState } from "@/lib/action-result";
+import { actionOk, actionFail, parseWith, runAction, type ActionState } from "@/lib/action-result";
+import {
+  preparePublicationPackageService,
+  approvePublicationPackageService,
+  rejectPublicationPackageService,
+  updatePublicationPackageService,
+} from "@/lib/planning-service";
+import { z } from "zod";
+
+const prepareSchema = z.object({
+  articleId: z.string().min(1, "Укажите материал."),
+  channelId: z.string().min(1, "Укажите канал."),
+  slotId: z.string().optional(),
+  operationId: z.string().trim().min(3, "Идентификатор операции обязателен."),
+});
 
 /**
- * Публикационный комплект: подготовка к публикации БЕЗ отправки.
- * Реальная публикация на MAX/TG/VK не выполняется в этой фазе.
- * Идемпотентность: @@unique([slotId, channel]) + проверка перед create.
+ * Публикационный комплект через производственный сервис:
+ * body из версии для площадки, channelId по id+projectId, идемпотентность
+ * по operationId (unique на уровне БД), транзакция, статус PENDING.
+ * Отправка на площадку НЕ выполняется — будет подключена на отдельном этапе.
  */
 export async function preparePublicationPackageAction(
   _prev: ActionState,
@@ -16,112 +29,97 @@ export async function preparePublicationPackageAction(
 ): Promise<ActionState> {
   return runAction("publicationPackage.prepare", async () => {
     const project = await getDefaultProject();
-    const slotId = String(formData.get("slotId") ?? "") || null;
-    const articleId = String(formData.get("articleId") ?? "");
-    const channel = String(formData.get("channel") ?? "");
-    if (!articleId) return actionFail("Укажите материал.");
-    if (!channel) return actionFail("Укажите канал.");
+    const parsed = parseWith(prepareSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
 
-    const article = await prisma.article.findFirst({
-      where: { id: articleId, projectId: project.id },
-    });
-    if (!article) return actionFail("Материал не найден.");
-
-    const latestVersion = await prisma.articleVersion.findFirst({
-      where: { articleId: article.id },
-      orderBy: { version: "desc" },
-    });
-
-    if (slotId) {
-      const slot = await prisma.contentPlanSlot.findFirst({
-        where: { id: slotId, projectId: project.id },
-      });
-      if (!slot) return actionFail("Место плана не найдено.");
-    }
-
-    const existing = await prisma.publicationPackage.findFirst({
-      where: slotId
-        ? { slotId, channel, projectId: project.id }
-        : { articleId, channel, projectId: project.id, slotId: null },
-    });
-    if (existing) {
-      return actionOk("Публикационный комплект уже существует — дубликат не создан.");
-    }
-
-    const channelVariant = await prisma.channelVariant.findFirst({
-      where: { sourceArticleId: article.id, channel: { name: channel }, projectId: project.id },
-    });
-
-    const pkg = await prisma.publicationPackage.create({
-      data: {
-        projectId: project.id,
-        slotId,
-        articleId: article.id,
-        articleVersionId: latestVersion?.id ?? null,
-        channelVariantId: channelVariant?.id ?? null,
-        channel,
-        title: article.title,
-        excerpt: article.excerpt ?? null,
-        ctaText: channelVariant?.ctaText ?? null,
-        imagesJson: JSON.stringify([]),
-        altTextsJson: JSON.stringify([]),
-        campaignMetadataJson: JSON.stringify({}),
-        status: "DRAFT",
-        approvalStatus: "PENDING",
-        provenanceJson: JSON.stringify({
-          sourceArticleId: article.id,
-          sourceVersionId: latestVersion?.id ?? null,
-          channelVariantId: channelVariant?.id ?? null,
-          preparedBy: "publicationPackage.prepare",
-          note: "Черновик комплекта; реальная отправка не выполняется.",
-        }),
-      },
-    });
-
-    await recordAudit(prisma, {
+    const result = await preparePublicationPackageService({
       projectId: project.id,
-      action: "publicationPackage.prepare",
-      entityType: "publicationPackage",
-      entityId: pkg.id,
-      summary: `Подготовлен публикационный комплект (черновик) для «${article.title}» → ${channel}`,
-      details: { slotId, articleId: article.id, channel },
+      articleId: parsed.data.articleId,
+      channelId: parsed.data.channelId,
+      slotId: parsed.data.slotId || null,
+      operationId: parsed.data.operationId,
     });
-
-    return actionOk("Публикационный комплект подготовлен (черновик). Отправка не выполняется.");
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
+const approveSchema = z.object({
+  packageId: z.string().min(1, "Укажите комплект."),
+});
+
+/**
+ * Утверждение комплекта ≠ публикация. Кнопки «Опубликовать» нет:
+ * отправка на площадку будет подключена на отдельном этапе.
+ */
 export async function approvePublicationPackageAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
   return runAction("publicationPackage.approve", async () => {
     const project = await getDefaultProject();
-    const packageId = String(formData.get("packageId") ?? "");
-    if (!packageId) return actionFail("Укажите комплект.");
+    const parsed = parseWith(approveSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
 
-    const pkg = await prisma.publicationPackage.findFirst({
-      where: { id: packageId, projectId: project.id },
-    });
-    if (!pkg) return actionFail("Комплект не найден.");
-
-    await prisma.publicationPackage.update({
-      where: { id: pkg.id },
-      data: {
-        approvalStatus: "APPROVED",
-        approvedBy: "local-user",
-        approvedAt: new Date(),
-      },
-    });
-
-    await recordAudit(prisma, {
+    const result = await approvePublicationPackageService({
       projectId: project.id,
-      action: "publicationPackage.approve",
-      entityType: "publicationPackage",
-      entityId: pkg.id,
-      summary: `Комплект для «${pkg.title}» (${pkg.channel}) утверждён пользователем`,
+      packageId: parsed.data.packageId,
     });
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
+  });
+}
 
-    return actionOk("Комплект утверждён. Публикация не выполняется на этом этапе.");
+const rejectSchema = z.object({
+  packageId: z.string().min(1, "Укажите комплект."),
+  reason: z.string().trim().min(5, "Укажите причину возврата на доработку."),
+});
+
+/** Возврат комплекта на доработку с обязательной причиной. */
+export async function rejectPublicationPackageAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("publicationPackage.reject", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(rejectSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await rejectPublicationPackageService({
+      projectId: project.id,
+      packageId: parsed.data.packageId,
+      reason: parsed.data.reason,
+    });
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
+  });
+}
+
+const updateSchema = z.object({
+  packageId: z.string().min(1, "Укажите комплект."),
+  title: z.string().trim().max(300).optional(),
+  ctaText: z.string().trim().max(200).optional(),
+  scheduledAt: z.string().optional(),
+});
+
+/** Изменение комплекта вручную: версия инкрементируется, изменение фиксируется в аудите. */
+export async function updatePublicationPackageAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("publicationPackage.update", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(updateSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await updatePublicationPackageService({
+      projectId: project.id,
+      packageId: parsed.data.packageId,
+      title: formData.has("title") ? String(formData.get("title") ?? "") : undefined,
+      ctaText: formData.has("ctaText") ? String(formData.get("ctaText") ?? "") : undefined,
+      scheduledAt: parsed.data.scheduledAt || undefined,
+    });
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }

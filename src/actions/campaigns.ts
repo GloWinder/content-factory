@@ -1,19 +1,33 @@
 "use server";
 
-import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { recordAudit } from "@/lib/audit";
 import { actionOk, actionFail, parseWith, runAction, type ActionState } from "@/lib/action-result";
-import { z } from "zod";
 import {
   CAMPAIGN_STATUSES,
   CAMPAIGN_TYPES,
   AFTER_END_ACTIONS,
   RECURRENCE_MODES,
-  isCampaignActive,
-  toCampaignDomain,
-  standaloneSlotsPerWeek,
+  parseCampaignBoundary,
 } from "@/lib/campaign";
+import { z } from "zod";
+import { prisma } from "@/lib/db";
+import { recordAudit } from "@/lib/audit";
+import {
+  applyCampaignToArticleService,
+  excludeSlotFromCampaignService,
+  previewCampaignApplicationService,
+} from "@/lib/planning-service";
+
+const CAMPAIGN_TIMEZONES = [
+  "Europe/Moscow",
+  "Europe/Kaliningrad",
+  "Europe/Samara",
+  "Asia/Yekaterinburg",
+  "Asia/Novosibirsk",
+  "Asia/Krasnoyarsk",
+  "Asia/Irkutsk",
+  "Asia/Vladivostok",
+] as const;
 
 const campaignSchema = z.object({
   name: z.string().trim().min(2, "Укажите название кампании (минимум 2 символа).").max(120, "Слишком длинное название."),
@@ -30,13 +44,14 @@ const campaignSchema = z.object({
   maxMentions: z.coerce.number().int().min(1).max(1000).optional(),
   afterEndAction: z.enum(AFTER_END_ACTIONS),
   forbiddenClaims: z.string().trim().max(1000).optional().or(z.literal("")),
+  priority: z.coerce.number().int().min(1, "Приоритет: 1 — наивысший.").max(9).optional(),
+  timezone: z.enum(CAMPAIGN_TIMEZONES).optional(),
 });
 
-function parseDate(value: string): Date | null {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
+/**
+ * Создание кампании. Даты-только трактуются в таймзоне кампании:
+ * startAt — начало дня, endAt — конец дня (включительно), а не зона процесса.
+ */
 export async function createCampaignAction(
   _prev: ActionState,
   formData: FormData,
@@ -46,8 +61,9 @@ export async function createCampaignAction(
     const parsed = parseWith(campaignSchema, Object.fromEntries(formData));
     if (!parsed.success) return parsed.state;
 
-    const startAt = parseDate(parsed.data.startAt);
-    const endAt = parseDate(parsed.data.endAt);
+    const timezone = parsed.data.timezone ?? "Europe/Moscow";
+    const startAt = parseCampaignBoundary(parsed.data.startAt, timezone, "start");
+    const endAt = parseCampaignBoundary(parsed.data.endAt, timezone, "end");
     if (!startAt) return actionFail("Некорректная дата начала.", { startAt: ["Некорректная дата."] });
     if (!endAt) return actionFail("Некорректная дата окончания.", { endAt: ["Некорректная дата."] });
     if (endAt <= startAt) {
@@ -58,6 +74,17 @@ export async function createCampaignAction(
 
     const channelIds = formData.getAll("channelIds").map(String).filter(Boolean);
     const rubricIds = formData.getAll("rubricIds").map(String).filter(Boolean);
+    const topicIds = formData.getAll("topicIds").map(String).filter(Boolean);
+
+    // Изоляция: каналы и темы должны принадлежать проекту.
+    if (channelIds.length > 0) {
+      const own = await prisma.channel.count({ where: { id: { in: channelIds }, projectId: project.id } });
+      if (own !== channelIds.length) return actionFail("Часть каналов не найдена в этом проекте.");
+    }
+    if (topicIds.length > 0) {
+      const own = await prisma.topic.count({ where: { id: { in: topicIds }, projectId: project.id } });
+      if (own !== topicIds.length) return actionFail("Часть тем не найдена в этом проекте.");
+    }
 
     const campaign = await prisma.campaign.create({
       data: {
@@ -68,6 +95,8 @@ export async function createCampaignAction(
         status: "DRAFT",
         startAt,
         endAt,
+        timezone,
+        priority: parsed.data.priority ?? 3,
         offerText: parsed.data.offerText || null,
         callToAction: parsed.data.callToAction || null,
         promoCode: parsed.data.promoCode || null,
@@ -78,13 +107,17 @@ export async function createCampaignAction(
         afterEndAction: parsed.data.afterEndAction,
         channelIdsJson: JSON.stringify(channelIds),
         rubricIdsJson: JSON.stringify(rubricIds),
-        // «запрещены гарантии результата» — стандартное ограничение akционной кампании.
+        topicIdsJson: JSON.stringify(topicIds),
         forbiddenClaimsJson: JSON.stringify(
           parsed.data.forbiddenClaims
             ? parsed.data.forbiddenClaims.split("\n").map((s) => s.trim()).filter(Boolean)
             : ["гарантия результата", "гарантируем результат"],
         ),
-        provenanceJson: JSON.stringify({ createdBy: "local-user", source: "manual" }),
+        provenanceJson: JSON.stringify({
+          createdBy: "local-user",
+          source: "manual",
+          boundarySemantics: "date-only — локальный день таймзоны кампании; startAt/endAt включительно",
+        }),
       },
     });
 
@@ -94,7 +127,13 @@ export async function createCampaignAction(
       entityType: "campaign",
       entityId: campaign.id,
       summary: `Создана кампания «${campaign.name}» (${parsed.data.campaignType})`,
-      details: { startAt: startAt.toISOString(), endAt: endAt.toISOString(), recurrenceMode: parsed.data.recurrenceMode },
+      details: {
+        startAt: startAt.toISOString(),
+        endAt: endAt.toISOString(),
+        timezone,
+        priority: campaign.priority,
+        recurrenceMode: parsed.data.recurrenceMode,
+      },
     });
 
     return actionOk(`Кампания «${campaign.name}» создана (статус: черновик).`);
@@ -124,11 +163,11 @@ export async function transitionCampaignAction(
       return actionFail("Завершённая кампания не может быть активирована снова. Создайте новую.");
     }
 
+    // Версия инкрементируется при каждом изменении статуса (optimistic concurrency).
     const updated = await prisma.campaign.update({
       where: { id: campaign.id },
-      data: { status: parsed.data.status },
+      data: { status: parsed.data.status, version: { increment: 1 } },
     });
-    void updated;
 
     await recordAudit(prisma, {
       projectId: project.id,
@@ -136,16 +175,24 @@ export async function transitionCampaignAction(
       entityType: "campaign",
       entityId: campaign.id,
       summary: `Статус кампании «${campaign.name}»: ${campaign.status} → ${parsed.data.status}`,
+      details: { from: campaign.status, to: parsed.data.status, version: updated.version },
     });
 
-    return actionOk(`Статус кампании «${updated.name}» обновлён.`);
+    return actionOk(`Статус кампании «${updated.name}» обновлён (${updated.version}-я версия).`);
   });
 }
 
+const applyCampaignSchema = z.object({
+  campaignId: z.string().min(1),
+  articleId: z.string().min(1),
+  slotId: z.string().optional(),
+  operationId: z.string().trim().min(3, "Идентификатор операции обязателен."),
+});
+
 /**
- * Идемпотентное применение кампании к материалу: создаёт CampaignVariant,
- * не мутируя исходный Article/ArticleVersion. @@unique([campaignId, articleId])
- * защищает от дублей при повторном submit.
+ * Применение кампании к материалу через производственный сервис:
+ * вариант (не мутация ArticleVersion), идемпотентность, MANUAL_PLACEMENT —
+ * только через это явное действие пользователя.
  */
 export async function applyCampaignToArticleAction(
   _prev: ActionState,
@@ -153,149 +200,80 @@ export async function applyCampaignToArticleAction(
 ): Promise<ActionState> {
   return runAction("campaign.applyToArticle", async () => {
     const project = await getDefaultProject();
-    const campaignId = String(formData.get("campaignId") ?? "");
-    const articleId = String(formData.get("articleId") ?? "");
-    const slotId = String(formData.get("slotId") ?? "") || null;
-    if (!campaignId || !articleId) return actionFail("Укажите кампанию и материал.");
+    const parsed = parseWith(applyCampaignSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
 
-    const [campaign, article] = await Promise.all([
-      prisma.campaign.findFirst({ where: { id: campaignId, projectId: project.id } }),
-      prisma.article.findFirst({ where: { id: articleId, projectId: project.id } }),
-    ]);
-    if (!campaign) return actionFail("Кампания не найдена.");
-    if (!article) return actionFail("Материал не найден.");
-
-    const domain = toCampaignDomain(campaign);
-    const now = new Date();
-    if (!isCampaignActive(domain, now)) {
-      const inFuture = now < campaign.startAt;
-      return actionFail(
-        inFuture
-          ? `Кампания «${campaign.name}» ещё не началась (${campaign.startAt.toLocaleDateString("ru-RU")}). Вставки не создаются.`
-          : `Кампания «${campaign.name}» завершилась ${campaign.endAt.toLocaleDateString("ru-RU")}. Новые вставки не создаются.`,
-      );
-    }
-
-    const latestVersion = await prisma.articleVersion.findFirst({
-      where: { articleId: article.id },
-      orderBy: { version: "desc" },
-    });
-
-    // Идемпотентность: upsert по @@unique([campaignId, articleId]).
-    const existing = await prisma.campaignVariant.findUnique({
-      where: { campaignId_articleId: { campaignId: campaign.id, articleId: article.id } },
-    });
-    if (existing) {
-      return actionOk("Вариант кампании уже существует — дубликат не создан.");
-    }
-
-    const variant = await prisma.campaignVariant.create({
-      data: {
-        projectId: project.id,
-        campaignId: campaign.id,
-        slotId,
-        sourceArticleId: article.id,
-        sourceVersionId: latestVersion?.id ?? null,
-        articleId: article.id,
-        appliedRulesJson: JSON.stringify({
-          recurrenceMode: campaign.recurrenceMode,
-          everyNMaterials: campaign.everyNMaterials,
-          offerText: campaign.offerText,
-          callToAction: campaign.callToAction,
-          forbiddenClaims: JSON.parse(campaign.forbiddenClaimsJson),
-        }),
-        modifierDiffJson: JSON.stringify({
-          note: "Мягкое упоминание кампании добавлено в вариант; исходный материал не изменён.",
-          sourceUnchanged: true,
-        }),
-        validUntil: campaign.endAt,
-        status: "DRAFT",
-        provenanceJson: JSON.stringify({
-          createdBy: "local-user",
-          campaign: campaign.name,
-          campaignVersion: campaign.version,
-          sourceArticleId: article.id,
-          sourceVersionId: latestVersion?.id ?? null,
-        }),
-      },
-    });
-
-    await recordAudit(prisma, {
+    const result = await applyCampaignToArticleService({
       projectId: project.id,
-      action: "campaign.applyToArticle",
-      entityType: "campaignVariant",
-      entityId: variant.id,
-      summary: `Кампания «${campaign.name}» применена к материалу «${article.title}» (вариант, исходник не изменён)`,
-      details: { sourceArticleId: article.id, sourceVersionId: latestVersion?.id ?? null },
+      campaignId: parsed.data.campaignId,
+      articleId: parsed.data.articleId,
+      slotId: parsed.data.slotId || null,
+      operationId: parsed.data.operationId,
+      manual: true,
     });
-
-    return actionOk("Создан вариант материала под кампанию. Исходный материал не изменён.");
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
-/** Исключить материал из кампании (manual override, сохраняется в audit). */
+const excludeSchema = z.object({
+  slotId: z.string().min(1),
+  reason: z.string().trim().max(500).optional(),
+});
+
+/** Исключить материал из кампании (manual override, фиксируется в audit). */
 export async function excludeFromCampaignAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
   return runAction("campaign.excludeSlot", async () => {
     const project = await getDefaultProject();
-    const slotId = String(formData.get("slotId") ?? "");
-    const campaignId = String(formData.get("campaignId") ?? "");
-    if (!slotId) return actionFail("Укажите место плана.");
+    const parsed = parseWith(excludeSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
 
-    const slot = await prisma.contentPlanSlot.findFirst({
-      where: { id: slotId, projectId: project.id },
-    });
-    if (!slot) return actionFail("Место плана не найдено.");
-
-    const updated = await prisma.contentPlanSlot.update({
-      where: { id: slot.id },
-      data: { campaignExcluded: true, campaignId: null, manualOverride: true },
-    });
-    void updated;
-
-    await recordAudit(prisma, {
+    const result = await excludeSlotFromCampaignService({
       projectId: project.id,
-      action: "campaign.excludeSlot",
-      entityType: "contentPlanSlot",
-      entityId: slot.id,
-      summary: "Материал вручную исключён из кампании",
-      details: { campaignId: campaignId || slot.campaignId },
+      slotId: parsed.data.slotId,
+      reason: parsed.data.reason,
     });
-
-    return actionOk("Материал исключён из кампании. Обычный план действует без вставок.");
+    if (!result.ok) return actionFail(result.message);
+    return actionOk(result.message);
   });
 }
 
-/** Предложить применение кампании к местам плана (read-only, для UI). */
+const previewSchema = z.object({
+  campaignId: z.string().min(1),
+});
+
+/**
+ * Preview применения кампании к местам плана (read-only): затронутые слоты,
+ * причины, конфликты, предупреждения о конфигурации.
+ */
 export async function previewCampaignApplicationAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
   return runAction("campaign.preview", async () => {
     const project = await getDefaultProject();
-    const campaignId = String(formData.get("campaignId") ?? "");
-    const campaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, projectId: project.id },
+    const parsed = parseWith(previewSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await previewCampaignApplicationService({
+      projectId: project.id,
+      campaignId: parsed.data.campaignId,
     });
-    if (!campaign) return actionFail("Кампания не найдена.");
-
-    const domain = toCampaignDomain(campaign);
-    const now = new Date();
-    const lines: string[] = [];
-    lines.push(
-      isCampaignActive(domain, now)
-        ? `Кампания активна до ${campaign.endAt.toLocaleDateString("ru-RU")}.`
-        : now < campaign.startAt
-          ? `Кампания начнётся ${campaign.startAt.toLocaleDateString("ru-RU")} — до начала не применяется.`
-          : `Кампания завершилась ${campaign.endAt.toLocaleDateString("ru-RU")} — новые вставки не создаются.`,
-    );
-    const perWeek = standaloneSlotsPerWeek(domain, now);
-    if (perWeek > 0) lines.push(`Отдельных акционных материалов: ${perWeek} в неделю.`);
-    if (domain.everyNMaterials) lines.push(`Мягкое упоминание: каждый ${domain.everyNMaterials}-й обычный материал.`);
-    if (domain.forbiddenClaims.length > 0) lines.push(`Запрещены формулировки: ${domain.forbiddenClaims.join("; ")}.`);
-
+    if (!result.ok) return actionFail(result.message);
+    const preview = result.data;
+    if (!preview) return actionFail("Не удалось построить preview.");
+    const appliedCount = preview.affectedSlots.filter((s) => s.applied).length;
+    const lines = [
+      `Кампания «${preview.name}»: ${preview.active ? "активна" : `статус ${preview.status}`} период ${preview.period}.`,
+      `Затронутых мест: ${preview.affectedSlots.length}, применяется к ${appliedCount}.`,
+      `Отдельных акционных материалов: ${preview.perWeek} в нед.; режим: ${preview.mode}.`,
+    ];
+    if (preview.everyN) lines.push(`Мягкое упоминание: каждый ${preview.everyN}-й материал.`);
+    if (preview.warnings.length > 0) lines.push(`Предупреждения: ${preview.warnings.join(" ")}`);
+    if (preview.conflicts.length > 0) lines.push(`Конфликты: ${preview.conflicts.slice(0, 3).join(" ")}`);
     return actionOk(lines.join(" "));
   });
 }

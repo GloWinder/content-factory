@@ -1,18 +1,22 @@
 "use server";
 
-import { prisma } from "@/lib/db";
 import { getDefaultProject } from "@/lib/project";
-import { recordAudit } from "@/lib/audit";
 import { actionOk, actionFail, parseWith, runAction, type ActionState } from "@/lib/action-result";
-import { resolveCurrentResearch } from "@/lib/research-decision-context";
 import {
   PLAN_HORIZONS,
   SLOT_STATUSES,
-  horizonWeeks,
-  noResearchBasis,
-  researchBasisFromRun,
-  channelProfileRules,
 } from "@/lib/content-plan";
+import {
+  DEFAULT_PLANNING_TIMEZONE,
+  generateContentPlanService,
+  approveContentPlanService,
+  saveContentStrategyService,
+  moveSlotService,
+  transitionSlotService,
+  deleteSlotService,
+  updateSlotService,
+  createChannelVariantService,
+} from "@/lib/planning-service";
 import { z } from "zod";
 
 const generatePlanSchema = z.object({
@@ -20,14 +24,13 @@ const generatePlanSchema = z.object({
   customWeeks: z.coerce.number().int().min(1).max(52).optional(),
   periodStart: z.string().min(1, "Укажите дату начала периода."),
   operationKey: z.string().trim().min(3, "Ключ операции обязателен."),
+  timezone: z.string().trim().optional(),
 });
 
 /**
- * Идемпотентная генерация контент-плана.
- *
- * Повторный запуск с тем же operationKey не создаёт дубликат: план ищется
- * по generatorKey. Слоты строятся из стратегии + исследования; при отсутствии
- * исследования слоты получают честную пометку unconfirmed.
+ * Генерация контент-плана через производственный сервис-слой:
+ * кампании применяются при создании слотов, акционные слоты создаются отдельно,
+ * всё в одной транзакции, идемпотентно по ключу операции.
  */
 export async function generateContentPlanAction(
   _prev: ActionState,
@@ -38,139 +41,43 @@ export async function generateContentPlanAction(
     const parsed = parseWith(generatePlanSchema, Object.fromEntries(formData));
     if (!parsed.success) return parsed.state;
 
-    const start = new Date(parsed.data.periodStart);
-    if (Number.isNaN(start.getTime())) {
-      return actionFail("Некорректная дата начала периода.", { periodStart: ["Некорректная дата."] });
-    }
-    start.setHours(0, 0, 0, 0);
-
-    const generatorKey = `plan:${project.id}:${parsed.data.operationKey}`;
-    const existing = await prisma.contentPlan.findFirst({
-      where: { projectId: project.id, generatorKey },
-    });
-    if (existing) {
-      return actionOk(`План «${existing.name}» уже существует — дубликат не создан.`);
-    }
-
-    const strategy = await prisma.contentStrategy.findUnique({
-      where: { projectId: project.id },
-    });
-    const resolved = await resolveCurrentResearch({ projectId: project.id });
-
-    let researchBasis = noResearchBasis();
-    if (resolved.found && resolved.researchRunId) {
-      const run = await prisma.researchRun.findUnique({
-        where: { id: resolved.researchRunId },
-      });
-      if (run) {
-        researchBasis = researchBasisFromRun({
-          id: run.id,
-          researchType: "researchRun",
-          approved: resolved.approved,
-          completedAt: run.completedAt,
-          maxAgeDays: strategy?.researchMaxAgeDays ?? 90,
-          reason: `Тема предложена на основе исследования «${run.name}».`,
-        });
-      }
-    }
-
-    const weeks = horizonWeeks(parsed.data.horizon, parsed.data.customWeeks ?? 4);
-    const end = new Date(start);
-    end.setDate(end.getDate() + weeks * 7);
-
-    const channels = await prisma.channel.findMany({
-      where: { projectId: project.id },
-      orderBy: { priority: "asc" },
-    });
-
-    // Частота: канал → материалов в неделю (по стратегии или дефолт 1).
-    const frequency: Record<string, number> = strategy
-      ? (JSON.parse(strategy.channelFrequencyJson) as Record<string, number>)
-      : {};
-    const rubrics: string[] = strategy ? (JSON.parse(strategy.rubricsJson) as string[]) : [];
-
-    const plan = await prisma.contentPlan.create({
-      data: {
-        projectId: project.id,
-        strategyId: strategy?.id ?? null,
-        name: `План: ${start.toLocaleDateString("ru-RU")} — ${end.toLocaleDateString("ru-RU")}`,
-        periodStart: start,
-        periodEnd: end,
-        horizon: parsed.data.horizon,
-        status: "DRAFT",
-        generatorKey,
-        provenanceJson: JSON.stringify({
-          researchRunId: researchBasis.researchRunId,
-          researchApproved: researchBasis.approved,
-          researchFreshAt: researchBasis.freshAt,
-          researchUnconfirmed: researchBasis.unconfirmed,
-        }),
-      },
-    });
-
-    // Слоты: по каждому каналу по частоте; рубрики чередуем против однотипности.
-    const slotsToCreate: {
-      scheduledAt: Date;
-      channelId: string;
-      rubric: string | null;
-      status: string;
-    }[] = [];
-    for (const channel of channels) {
-      const perWeek = Math.max(0, frequency[channel.id] ?? 1);
-      for (let week = 0; week < weeks; week++) {
-        for (let i = 0; i < perWeek; i++) {
-          // Дни распределяем по неделе, чтобы не копить всё в один день.
-          const day = new Date(start);
-          day.setDate(day.getDate() + week * 7 + ((i * 2) % 7));
-          day.setHours(10 + i, 0, 0, 0);
-          const rubric = rubrics.length > 0 ? rubrics[(week + i) % rubrics.length] : null;
-          slotsToCreate.push({
-            scheduledAt: day,
-            channelId: channel.id,
-            rubric,
-            status: "PROPOSED",
-          });
-        }
-      }
-    }
-
-    if (slotsToCreate.length > 0) {
-      await prisma.contentPlanSlot.createMany({
-        data: slotsToCreate.map((slot) => ({
-          projectId: project.id,
-          planId: plan.id,
-          scheduledAt: slot.scheduledAt,
-          channelId: slot.channelId,
-          rubric: slot.rubric,
-          status: slot.status,
-          source: "system",
-          researchBasisJson: JSON.stringify(researchBasis),
-          provenanceJson: JSON.stringify({ generatedBy: "contentPlan.generate" }),
-        })),
-      });
-    }
-
-    await recordAudit(prisma, {
+    const result = await generateContentPlanService({
       projectId: project.id,
-      action: "contentPlan.generate",
-      entityType: "contentPlan",
-      entityId: plan.id,
-      summary: `Создан контент-план «${plan.name}»: ${slotsToCreate.length} мест`,
-      details: {
-        horizon: parsed.data.horizon,
-        weeks,
-        researchRunId: researchBasis.researchRunId,
-        researchUnconfirmed: researchBasis.unconfirmed,
-      },
+      horizon: parsed.data.horizon,
+      customWeeks: parsed.data.customWeeks,
+      periodStart: parsed.data.periodStart,
+      operationKey: parsed.data.operationKey,
+      timezone: parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE,
     });
+    if (!result.ok) {
+      return actionFail(result.message, result.fieldErrors);
+    }
+    return actionOk(result.message);
+  });
+}
 
-    return actionOk(
-      `План создан: ${slotsToCreate.length} мест на ${weeks} нед.${
-        researchBasis.unconfirmed
-          ? " Предупреждение: план не подтверждён актуальным исследованием."
-          : ""
-      }`,
-    );
+const approvePlanSchema = z.object({
+  planId: z.string().min(1),
+  riskReason: z.string().trim().optional(),
+});
+
+/** Утверждение плана; при неподтверждённом исследовании требует причину риска. */
+export async function approveContentPlanAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("contentPlan.approve", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(approvePlanSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await approveContentPlanService({
+      projectId: project.id,
+      planId: parsed.data.planId,
+      riskReason: parsed.data.riskReason,
+    });
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
@@ -188,34 +95,23 @@ export async function transitionSlotAction(
     const parsed = parseWith(slotTransitionSchema, Object.fromEntries(formData));
     if (!parsed.success) return parsed.state;
 
-    const slot = await prisma.contentPlanSlot.findFirst({
-      where: { id: parsed.data.slotId, projectId: project.id },
-    });
-    if (!slot) return actionFail("Место плана не найдено.");
-
-    await prisma.contentPlanSlot.update({
-      where: { id: slot.id },
-      data: { status: parsed.data.status, manualOverride: true },
-    });
-
-    await recordAudit(prisma, {
+    const result = await transitionSlotService({
       projectId: project.id,
-      action: "contentPlanSlot.transition",
-      entityType: "contentPlanSlot",
-      entityId: slot.id,
-      summary: `Статус места плана: ${slot.status} → ${parsed.data.status}`,
+      slotId: parsed.data.slotId,
+      status: parsed.data.status,
     });
-
-    return actionOk("Статус места плана обновлён.");
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
 const moveSlotSchema = z.object({
   slotId: z.string().min(1),
   scheduledAt: z.string().min(1, "Укажите новую дату и время."),
+  timezone: z.string().trim().optional(),
 });
 
-/** Перенос слота с проверкой конфликта времени в канале. */
+/** Перенос слота: без вызова модели и без перегенерации текста. */
 export async function moveSlotAction(
   _prev: ActionState,
   formData: FormData,
@@ -225,120 +121,96 @@ export async function moveSlotAction(
     const parsed = parseWith(moveSlotSchema, Object.fromEntries(formData));
     if (!parsed.success) return parsed.state;
 
-    const slot = await prisma.contentPlanSlot.findFirst({
-      where: { id: parsed.data.slotId, projectId: project.id },
-    });
-    if (!slot) return actionFail("Место плана не найдено.");
-
-    const newDate = new Date(parsed.data.scheduledAt);
-    if (Number.isNaN(newDate.getTime())) {
-      return actionFail("Некорректная дата.", { scheduledAt: ["Некорректная дата."] });
-    }
-
-    // Конфликт: тот же канал в то же время (кроме самого слота).
-    if (slot.channelId) {
-      const conflict = await prisma.contentPlanSlot.findFirst({
-        where: {
-          projectId: project.id,
-          channelId: slot.channelId,
-          scheduledAt: newDate,
-          id: { not: slot.id },
-        },
-      });
-      if (conflict) {
-        return actionFail(
-          "Конфликт времени: в этом канале уже есть материал на выбранное время. Выберите другое время.",
-          { scheduledAt: ["Конфликт времени в канале."] },
-        );
-      }
-    }
-
-    await prisma.contentPlanSlot.update({
-      where: { id: slot.id },
-      data: { scheduledAt: newDate, manualOverride: true },
-    });
-
-    await recordAudit(prisma, {
+    const result = await moveSlotService({
       projectId: project.id,
-      action: "contentPlanSlot.move",
-      entityType: "contentPlanSlot",
-      entityId: slot.id,
-      summary: `Место плана перенесено на ${newDate.toLocaleString("ru-RU")}`,
-      details: { from: slot.scheduledAt.toISOString(), to: newDate.toISOString() },
+      slotId: parsed.data.slotId,
+      scheduledAt: parsed.data.scheduledAt,
+      timezone: parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE,
     });
-
-    return actionOk("Место плана перенесено.");
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
+const deleteSlotSchema = z.object({
+  slotId: z.string().min(1),
+});
 
-/** Создать версию для площадки (исходный материал не мутируется). */
+export async function deleteSlotAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("contentPlanSlot.delete", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(deleteSlotSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await deleteSlotService({
+      projectId: project.id,
+      slotId: parsed.data.slotId,
+    });
+    if (!result.ok) return actionFail(result.message);
+    return actionOk(result.message);
+  });
+}
+
+const updateSlotSchema = z.object({
+  slotId: z.string().min(1),
+  channelId: z.string().optional(),
+  topicId: z.string().optional(),
+  rubric: z.string().trim().max(120).optional(),
+});
+
+/** Изменение канала/темы/рубрики слота с проверкой изоляции проекта. */
+export async function updateSlotAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  return runAction("contentPlanSlot.update", async () => {
+    const project = await getDefaultProject();
+    const parsed = parseWith(updateSlotSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
+
+    const result = await updateSlotService({
+      projectId: project.id,
+      slotId: parsed.data.slotId,
+      channelId: formData.get("channelId") ? String(formData.get("channelId")) : undefined,
+      topicId: formData.get("topicId") ? String(formData.get("topicId")) : undefined,
+      rubric: formData.has("rubric") ? String(formData.get("rubric") ?? "") : undefined,
+    });
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
+  });
+}
+
+const channelVariantSchema = z.object({
+  articleId: z.string().min(1),
+  channelId: z.string().min(1),
+  targetLength: z.string().optional(),
+});
+
+/**
+ * Версия для площадки с фактическим body: детерминированная адаптация без
+ * model calls. Исходный материал не мутируется. Если адаптация небезопасна —
+ * честный статус «Требуется ручная адаптация».
+ */
 export async function createChannelVariantAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
   return runAction("channelVariant.create", async () => {
     const project = await getDefaultProject();
-    const articleId = String(formData.get("articleId") ?? "");
-    const channelId = String(formData.get("channelId") ?? "");
-    const targetLength = String(formData.get("targetLength") ?? "medium");
-    if (!articleId || !channelId) return actionFail("Укажите материал и канал.");
+    const parsed = parseWith(channelVariantSchema, Object.fromEntries(formData));
+    if (!parsed.success) return parsed.state;
 
-    const [article, channel] = await Promise.all([
-      prisma.article.findFirst({ where: { id: articleId, projectId: project.id } }),
-      prisma.channel.findFirst({ where: { id: channelId, projectId: project.id } }),
-    ]);
-    if (!article) return actionFail("Материал не найден.");
-    if (!channel) return actionFail("Канал не найден.");
-
-    // Идемпотентность: @@unique([sourceArticleId, channelId]).
-    const existing = await prisma.channelVariant.findUnique({
-      where: {
-        sourceArticleId_channelId: { sourceArticleId: article.id, channelId: channel.id },
-      },
-    });
-    if (existing) {
-      return actionOk("Версия для площадки уже существует — дубликат не создан.");
-    }
-
-    const latestVersion = await prisma.articleVersion.findFirst({
-      where: { articleId: article.id },
-      orderBy: { version: "desc" },
-    });
-
-    const rules = channelProfileRules(channel.name, targetLength);
-    const variant = await prisma.channelVariant.create({
-      data: {
-        projectId: project.id,
-        sourceArticleId: article.id,
-        sourceVersionId: latestVersion?.id ?? null,
-        channelId: channel.id,
-        targetLength,
-        ctaText: rules.cta,
-        appliedRulesJson: JSON.stringify(rules),
-        contentJson: JSON.stringify({
-          title: article.title,
-          excerpt: article.excerpt ?? null,
-          transformation: rules.description,
-          sourceUnchanged: true,
-        }),
-        provenanceJson: JSON.stringify({
-          sourceArticleId: article.id,
-          sourceVersionId: latestVersion?.id ?? null,
-          transformationOrigin: "deterministic-channel-rules",
-        }),
-      },
-    });
-
-    await recordAudit(prisma, {
+    const result = await createChannelVariantService({
       projectId: project.id,
-      action: "channelVariant.create",
-      entityType: "channelVariant",
-      entityId: variant.id,
-      summary: `Создана версия для площадки «${channel.name}» (материал «${article.title}», исходник не изменён)`,
+      articleId: parsed.data.articleId,
+      channelId: parsed.data.channelId,
+      targetLength: parsed.data.targetLength,
     });
-
-    return actionOk(`Версия для площадки «${channel.name}» создана. Исходный материал не изменён.`);
+    if (!result.ok) return actionFail(result.message);
+    return actionOk(result.message);
   });
 }
 
@@ -349,9 +221,13 @@ const saveStrategySchema = z.object({
   evergreenRatio: z.coerce.number().int().min(0).max(100).optional(),
   promotionalMaxShare: z.coerce.number().int().min(0).max(100).optional(),
   automationLevel: z.enum(["RECOMMENDATIONS_ONLY", "DRAFT_PREPARATION", "AUTO_PRODUCTION"]),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
 });
 
-/** Сохранить/создать стратегию (upsert по projectId). */
+/**
+ * Сохранение стратегии: транзакция, версия, идемпотентность повторного
+ * submit, optimistic/version check, пометка будущих слотов NEEDS_UPDATE.
+ */
 export async function saveStrategyAction(
   _prev: ActionState,
   formData: FormData,
@@ -378,33 +254,24 @@ export async function saveStrategyAction(
       }
     }
 
-    const data = {
-      goal: parsed.data.goal || null,
-      planningHorizon: parsed.data.planningHorizon,
-      planningHorizonWeeks: parsed.data.planningHorizonWeeks ?? 4,
-      rubricsJson: JSON.stringify(rubrics),
-      channelFrequencyJson: JSON.stringify(channelFrequency),
-      evergreenRatio: parsed.data.evergreenRatio ?? 50,
-      promotionalMaxShare: parsed.data.promotionalMaxShare ?? 20,
-      preferredDaysJson: JSON.stringify(preferredDays),
-      automationLevel: parsed.data.automationLevel,
-    };
-
-    await prisma.contentStrategy.upsert({
-      where: { projectId: project.id },
-      create: { projectId: project.id, ...data },
-      update: data,
-    });
-
-    await recordAudit(prisma, {
+    const result = await saveContentStrategyService({
       projectId: project.id,
-      action: "contentStrategy.save",
-      entityType: "contentStrategy",
-      entityId: project.id,
-      summary: "Сохранена контент-стратегия",
-      details: { rubrics, automationLevel: parsed.data.automationLevel },
+      expectedVersion: parsed.data.expectedVersion,
+      data: {
+        goal: parsed.data.goal || null,
+        planningHorizon: parsed.data.planningHorizon,
+        planningHorizonWeeks: parsed.data.planningHorizonWeeks ?? 4,
+        rubrics,
+        channelFrequency,
+        evergreenRatio: parsed.data.evergreenRatio ?? 50,
+        promotionalMaxShare: parsed.data.promotionalMaxShare ?? 20,
+        preferredDays,
+        automationLevel: parsed.data.automationLevel,
+      },
     });
-
-    return actionOk("Стратегия сохранена.");
+    if (!result.ok) {
+      return actionFail(result.message, result.fieldErrors);
+    }
+    return actionOk(result.message);
   });
 }
