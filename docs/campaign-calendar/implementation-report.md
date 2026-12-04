@@ -117,17 +117,17 @@ applyCampaign, channelVariant, preparePackage, exclude, readiness-панель,
 | Гейт | Результат |
 |---|---|
 | `prisma validate` | ✅ valid |
-| `prisma migrate deploy` (fresh DB `%TEMP%\opencode\cc-e2e\cc-test.db`) | ✅ все миграции, включая 20261204120000 и 20261204130000 |
-| `prisma migrate deploy` (копия retained DB) | ✅ обе новые миграции применены на копии; retained `data\content-factory.db` не тронута (LastWriteTime 2026-12-03T16:34:32 до/после) |
+| `prisma migrate deploy` (fresh DB `%TEMP%\opencode\cc-e2e\cc-test.db`) | ✅ все миграции, включая 20261204120000, 20261204130000 и 20261204150000_notification_inbox_plan_version |
+| `prisma migrate deploy` (копия retained DB) | ✅ миграции применены на копии; retained `data\content-factory.db` не тронута |
 | `npm run db:generate` | ✅ exit 0 |
 | `npm run typecheck` | ✅ 0 ошибок (включая переписанный e2e-скрипт) |
 | `npm run lint` | ✅ 0 errors, 3 warnings (= baseline: build-mirror.mjs, style-references.ts, style-references-editor.tsx) |
-| `npm test` (unit) | ✅ 61 files, **556/556** (vitest per-file SQLite изоляция, retained DB не затрагивается; включая tests/notification-inbox.test.ts 15/15) |
+| `npm test` (unit) | ✅ 61 files, **566/566** (vitest per-file SQLite изоляция, retained DB не затрагивается; включая tests/notification-inbox.test.ts 25/25) |
 | `npx next build --webpack` | ✅ exit 0 |
-| `npm run test:e2e:campaign-calendar` | ✅ **все сценарии через production path (planning-service)**, включая сценарий 29 Notification & Decision Inbox, model calls: 0, публикации: 0 |
+| `npm run test:e2e:campaign-calendar` | ✅ **все сценарии через production path (planning-service)**, включая сценарий 29 Notification & Decision Inbox (D1–D6), + read-only smoke 6 страниц, model calls: 0, публикации: 0 |
 | `git diff --check` | ✅ exit 0 |
-| Secret scan (15 изменённых файлов) | ✅ 0 совпадений |
-| Browser walkthrough (playwright) | ✅ 6 страниц × 2 viewport (1440×900, 390×844): overflowX=0, console errors=0 |
+| Secret scan (7 изменённых файлов) | ✅ 0 совпадений |
+| Browser walkthrough (playwright) | N/A — UI не изменялся (правки только в `src/lib/*`, schema/миграция, тесты/E2E) |
 
 ### E2E через production path (`scripts/e2e-campaign-calendar.ts`)
 
@@ -173,15 +173,21 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
 13. Read-only smoke 6 страниц: HTTP 200 + маркеры.
 14. Notification & Decision Inbox (граница ADR-007): блокер плана эмитит единое
     BLOCKED-событие (waiting-user, dedupeKey, correlationId, без секретного
-    payload); идемпотентность (events=1 при повторе); DecisionRequest для
+    payload) и полноценный DecisionRequest (contentPlan, без plain APPROVE, с
+    CANCEL); идемпотентность (events=1 при повторе); DecisionRequest для
     комплекта (expectedVersion=1, allowedDecisions, requiresReason); §7 —
     устаревшее решение отклонено (code=stale); APPROVE через resolver →
     APPROVED + событие закрыто (resolvedAt/resolution, Job completed);
-    CANCEL отклонён (code=not_allowed); ctx чужого проекта (code=cross_project)
-    и невидимость события из чужого проекта (not_found); REQUEST_CHANGES без
-    причины (code=reason_required) / с причиной → возврат на доработку;
-    dispatchDueNotifications (только in-app); audit notification.emit /
-    notification.decisionResolved.
+    CANCEL отклонён для комплекта (code=not_allowed); ctx чужого проекта
+    (code=cross_project) и невидимость события из чужого проекта (not_found);
+    REQUEST_CHANGES без причины (code=reason_required) / с причиной → возврат
+    на доработку; dispatchDueNotifications (только in-app) + идемпотентность
+    повторного dispatch; audit notification.emit / notification.decisionResolved
+    (полный набор D1). Дополнительно (D5): expired, повторное решение
+    (already_resolved), plain APPROVE для плана (not_allowed),
+    APPROVE_WITH_NOTES → ACTIVE, REQUEST_CHANGES не утверждает (DRAFT),
+    CANCEL (не трогает план, request CANCELLED), stale plan (version changed),
+    cross-project plan, прямое утверждение закрывает BLOCKED.
 
 ---
 
@@ -307,10 +313,56 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
   напоминаний/эскалаций (сейчас только in-app, model calls: 0).
 - Безопасность: SAFE_EXTERNAL_DECISIONS / NEVER_EXTERNAL_OPERATIONS; секретный
   payload в событии не хранится (только title/summary/preview).
-- Проверено: unit 15 тестов (tests/notification-inbox.test.ts), E2E-сценарий 29
-  (12 проверок: эмиссия, идемпотентность, DecisionRequest, stale-версия,
-  APPROVE через resolver, закрытие события, not_allowed, cross_project × 2,
-  reason_required, dispatch, audit × 2).
+- Проверено: unit 25 тестов (tests/notification-inbox.test.ts), E2E-сценарий 29
+  (эмиссия, идемпотентность, DecisionRequest, stale-версия, APPROVE через
+  resolver, закрытие события, not_allowed, cross_project, reason_required,
+  dispatch, audit + расширенный набор D5).
+
+### Исправления дефектов границы (D1–D6, fix-pass)
+
+Подтверждённые дефекты Notification & Decision Inbox границы закрыты:
+
+- **D1 — полный audit.** Явный результат закрытия запроса
+  (`DECISION_RESULTS`: APPLIED/CANCELED/POSTPONED/CHANGES_REQUESTED/REJECTED,
+  сопоставление `decisionResult`); типизированный builder
+  `buildDecisionResolvedAuditDetails` пишет actorId/actorType (из
+  ExecutionContext), projectId/requestId/entityType/entityId,
+  expectedVersion/operationId (из DecisionRequest, не из клиентского ввода),
+  decision/reason/result/correlationId/resolvedAt/timestamp. summary не
+  является источником результата.
+- **D2 — блокер плана = полноценный DecisionRequest.** Генерация плана с
+  needsRiskAcceptance эмитит `createDecisionRequestService` (entityType=
+  contentPlan, entityId=planId, expectedVersion=plan.version, allowedDecisions
+  БЕЗ plain APPROVE: APPROVE_WITH_NOTES/REQUEST_CHANGES/REJECT/POSTPONE/
+  OPEN_IN_APP/CANCEL, requiresReason=[APPROVE_WITH_NOTES, REQUEST_CHANGES],
+  operationId, correlationId). Прямое утверждение из приложения
+  (`approveContentPlanService`) идемпотентно закрывает связанные
+  DecisionRequest/BLOCKED-события через `closeOpenDecisionsForEntity`.
+- **D3 — CANCEL.** CANCEL добавлен в SAFE_EXTERNAL_DECISIONS; убрано
+  противоречивое исключение `&& decision !== "CANCEL"`. CANCEL допустим только
+  если присутствует в request.allowedDecisions, запрос не истёк, версия
+  актуальна, projectId совпадает. CANCEL отменяет ЗАПРОС (result=CANCELED,
+  requestStatus=CANCELLED), но НЕ выполняет действие над сущностью.
+- **D4 — атомарность.** Применение решения + закрытие DecisionRequest +
+  закрытие NotificationEvent + audit выполняются в ОДНОЙ `prisma.$transaction`
+  (tx-aware ядра applyApprove/applyReject/recordContentPlanDecision +
+  markDecisionResolved внутри транзакции). Нет состояния «сущность применена,
+  а запрос PENDING».
+- **D5 — E2E.** Сценарий 29 расширен: expired, повторное решение
+  (already_resolved), запрещённая операция (plain APPROVE для плана →
+  not_allowed), идемпотентность dispatch, план-blocker → DecisionRequest,
+  APPROVE_WITH_NOTES (ACTIVE), REQUEST_CHANGES не утверждает (DRAFT),
+  CANCEL (не трогает план), stale plan (version changed), cross-project plan,
+  полный audit D1, прямое утверждение закрывает BLOCKED.
+- **D6 — корреляционный код.** `nextUniqueCorrelationCode` генерирует
+  CF-XXXX уникальным в пределах проекта, при коллизии — повтор до
+  `CORRELATION_COLLISION_MAX_ATTEMPTS`, при исчерпании — типизированная ошибка
+  `correlation_collision` (без молчаливого переиспользования чужого кода).
+
+Миграция: `20261204150000_notification_inbox_plan_version` — additive
+`ALTER TABLE "ContentPlan" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 0`
+(защита от устаревшего решения по плану; растёт в move/update/delete/
+transition слота).
 
 ### Оставлено следующему этапу (NOTIFICATION & DECISION INBOX)
 
@@ -333,6 +385,17 @@ approval portal / multi-user RBAC (DecisionRequest уже хранит assignedA
 worker-точка dispatchDueNotifications, сценарий 29 E2E, ADR-007 в docs/adr);
 все гейты перезапущены и зелёные.
 
+Поверх — fix-pass Notification & Decision Inbox (D1–D6): полный audit с явным
+result (APPLIED/CANCELED/POSTPONED/CHANGES_REQUESTED/REJECTED) и типизированным
+`buildDecisionResolvedAuditDetails`; блокер плана → полноценный DecisionRequest
+(contentPlan, без plain APPROVE, с CANCEL); CANCEL в SAFE_EXTERNAL_DECISIONS с
+семантикой «отменяет запрос, не трогает сущность»; атомарное применение решения
+(apply + markDecisionResolved в одной транзакции); расширенный E2E-сценарий 29
+(12 доп. проверок D5); correlation collision retry (D6); малая additive миграция
+`ContentPlan.version`. Три логических коммита: `fix:` (audit + lifecycle),
+`test:` (edge cases), `docs:` (статус). Все гейты перезапущены и зелёные.
+
 ---
 
-**CAMPAIGN CALENDAR PHASE = READY_FOR_FINAL_VERIFICATION**
+**CAMPAIGN CALENDAR NOTIFICATION BOUNDARY FIX = READY_FOR_FINAL_RECHECK**
+*(waitingFor: FINAL_RECHECK_D1_D2_D3)*

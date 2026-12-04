@@ -33,7 +33,12 @@ Operator Inbox (`/inbox`), AuditLog, Channel.
    requiresReason, assignedApprover, dueAt, expiresAt, status, correlationId,
    operationId, createdBy/resolvedBy/resolvedAt/resolutionReason. Решения:
    APPROVE / APPROVE_WITH_NOTES / REQUEST_CHANGES / REJECT / POSTPONE /
-   OPEN_IN_APP / CANCEL — не каждая задача поддерживает все.
+   OPEN_IN_APP / CANCEL — не каждая задача поддерживает все. Закрытие запроса
+   пишет ЯВНЫЙ результат `result` (APPLIED / CANCELED / POSTPONED /
+   CHANGES_REQUESTED / REJECTED) через типизированный builder
+   `buildDecisionResolvedAuditDetails` — неструктурированный summary НЕ
+   является источником результата; actorId/actorType берутся из
+   ExecutionContext, expectedVersion/operationId — из DecisionRequest.
 3. **Коннекторы без бизнес-логики.** Порт `NotificationConnector`
    (sendNotification / updateNotification / cancelNotification / verifySender /
    parseDecision / acknowledgeDecision). Реализации: InApp (сейчас),
@@ -55,30 +60,48 @@ Operator Inbox (`/inbox`), AuditLog, Channel.
    request, expiresAt, actor, допустимость действия, Kill Switch, blockers.
    Версия изменилась → решение НЕ применяется, честный ответ: «Комплект
    изменился после отправки на согласование. Откройте актуальную версию.»
-7. **Хранение без новой миграции.** Событие хранится в существующей модели
-   Job (`type: "notification-event"`, dedupeKey, relatedType/relatedId =
+   Для contentPlan введена колонка `ContentPlan.version` (малая additive
+   миграция), растущая при изменении состава плана (move/update/delete/
+   transition слота) — та же защита от устаревшего решения, что и у
+   PublicationPackage.
+7. **Атомарность разрешения.** Применение решения к сущности + закрытие
+   DecisionRequest + закрытие NotificationEvent + audit выполняются в ОДНОЙ
+   транзакции (`resolvePlanningDecisionService`). Не бывает промежуточного
+   состояния «сущность применена, а запрос остался PENDING». Прямое
+   утверждение из приложения (`approveContentPlanService`) идемпотентно
+   закрывает связанные открытые DecisionRequest/BLOCKED-события по сущности.
+8. **Хранение событий без новой таблицы.** Событие хранится в существующей
+   модели Job (`type: "notification-event"`, dedupeKey, relatedType/relatedId =
    entityType/entityId, waitingFor, payload = JSON события). Показ — в
    существующем Operator Inbox; href-маппинг по relatedType уже добавлен
    (publicationPackage → /planning/packages, contentPlan → /planning/plan,
    contentPlanSlot → /planning/queue, campaign → /planning/campaigns).
-8. **Доставка.** Приоритет каналов: in-app → telegram|max → email →
+9. **Доставка.** Приоритет каналов: in-app → telegram|max → email →
    резервный. Без пользовательской настройки событие НЕ отправляется во все
    каналы сразу. per-event-type политика: enabled, preferredChannels, urgency,
    quietHours, digestMode (INFO-события дайджестятся), debounceMs,
    dedupeKey, reminder schedule, escalation policy, expiresAt, maxReminders.
    Точные интервалы настраиваются, пример из ТЗ не хардкодится.
-9. **Safe actions.** Из внешних сообщений допустимы: approve, approve with
-   note, request changes, reject, postpone, open in app. Публикация из
-   сообщения — только отдельное подтверждение готового неизменившегося
-   Publication Package с expectedVersion. Для рискованных публикаций —
-   [Открыть предпросмотр], финальное действие в приложении.
-   Никогда по внешнему сообщению: credentials, бюджет, удаление проекта,
-   массовая публикация, отключение Kill Switch, правила безопасности,
-   destructive actions (см. `NEVER_EXTERNAL_OPERATIONS`).
-10. **Worker-точка.** `dispatchDueNotifications(db, { ctx, projectId, now })` —
+10. **Safe actions.** Из внешних сообщений допустимы: approve, approve with
+    note, request changes, reject, postpone, open in app, cancel. Публикация из
+    сообщения — только отдельное подтверждение готового неизменившегося
+    Publication Package с expectedVersion. Для рискованных публикаций —
+    [Открыть предпросмотр], финальное действие в приложении.
+    CANCEL отменяет ЗАПРОС согласования (result=CANCELED), но НЕ выполняет
+    действие над сущностью; разрешён только если присутствует в
+    request.allowedDecisions и запрос не истёк/не устарел. Никогда по внешнему
+    сообщению: credentials, бюджет, удаление проекта, массовая публикация,
+    отключение Kill Switch, правила безопасности, destructive actions
+    (см. `NEVER_EXTERNAL_OPERATIONS`).
+11. **Worker-точка.** `dispatchDueNotifications(db, { ctx, projectId, now })` —
     будущая точка планировщика напоминаний/эскалаций (критерии dueAt, не
-    решено, не истекло). Вызов периодическим воркером — следующий этап.
-11. **Escalation/digest.** Напоминания/эскалация/дайджесты — следующий этап
+    решено, не истекло), идемпотентная по deliveryStatus-маркеру. Вызов
+    периодическим воркером — следующий этап.
+12. **Корреляционный код.** Код CF-XXXX генерируется уникальным в пределах
+    проекта; при коллизии — повторная генерация ограниченное число раз
+    (`nextUniqueCorrelationCode`), при исчерпании — типизированная ошибка
+    `correlation_collision` (без молчаливого переиспользования чужого кода).
+13. **Escalation/digest.** Напоминания/эскалация/дайджесты — следующий этап
     (нужны delivery-таблицы); дайджест по умолчанию для INFO уже отражён
     в политике типов.
 
