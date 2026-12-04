@@ -122,9 +122,9 @@ applyCampaign, channelVariant, preparePackage, exclude, readiness-панель,
 | `npm run db:generate` | ✅ exit 0 |
 | `npm run typecheck` | ✅ 0 ошибок (включая переписанный e2e-скрипт) |
 | `npm run lint` | ✅ 0 errors, 3 warnings (= baseline: build-mirror.mjs, style-references.ts, style-references-editor.tsx) |
-| `npm test` (unit) | ✅ 60 files, **541/541** (vitest per-file SQLite изоляция, retained DB не затрагивается) |
+| `npm test` (unit) | ✅ 61 files, **556/556** (vitest per-file SQLite изоляция, retained DB не затрагивается; включая tests/notification-inbox.test.ts 15/15) |
 | `npx next build --webpack` | ✅ exit 0 |
-| `npm run test:e2e:campaign-calendar` | ✅ **все сценарии через production path (planning-service)**, model calls: 0, публикации: 0 |
+| `npm run test:e2e:campaign-calendar` | ✅ **все сценарии через production path (planning-service)**, включая сценарий 29 Notification & Decision Inbox, model calls: 0, публикации: 0 |
 | `git diff --check` | ✅ exit 0 |
 | Secret scan (15 изменённых файлов) | ✅ 0 совпадений |
 | Browser walkthrough (playwright) | ✅ 6 страниц × 2 viewport (1440×900, 390×844): overflowX=0, console errors=0 |
@@ -171,6 +171,17 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
     publications=0); изменение утверждённого отклонено (code=stale); reject →
     PENDING + version выросла → снова редактируется; cross-project отклонён; audit.
 13. Read-only smoke 6 страниц: HTTP 200 + маркеры.
+14. Notification & Decision Inbox (граница ADR-007): блокер плана эмитит единое
+    BLOCKED-событие (waiting-user, dedupeKey, correlationId, без секретного
+    payload); идемпотентность (events=1 при повторе); DecisionRequest для
+    комплекта (expectedVersion=1, allowedDecisions, requiresReason); §7 —
+    устаревшее решение отклонено (code=stale); APPROVE через resolver →
+    APPROVED + событие закрыто (resolvedAt/resolution, Job completed);
+    CANCEL отклонён (code=not_allowed); ctx чужого проекта (code=cross_project)
+    и невидимость события из чужого проекта (not_found); REQUEST_CHANGES без
+    причины (code=reason_required) / с причиной → возврат на доработку;
+    dispatchDueNotifications (только in-app); audit notification.emit /
+    notification.decisionResolved.
 
 ---
 
@@ -263,6 +274,51 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
 - model calls: 0; публикации: 0; images: 0.
 - retained DB `data/content-factory.db` не тронута.
 - миграция 20261204120000 не переписывалась (файл восстановлен до оригинала).
+- Telegram / MAX / email / webhook / входящие ответы / approval portal — НЕ
+  реализованы (граница only; см. 4a).
+
+## 4a. Notification & Decision Inbox — архитектурная граница (ADR-007)
+
+Добавлена как ГРАНИЦА (порты/типы/service boundaries/ADR/точки интеграции),
+без реализации коннекторов и без большой миграции. Полная запись:
+`docs/adr/ADR-007-notification-decision-inbox.md`.
+
+### Что сделано сейчас (не закрывает будущую возможность)
+
+- `src/lib/notification-inbox.ts`: типы NotificationEvent (§5 ТЗ) и
+  DecisionRequest (§6), приоритеты INFO/ACTION_REQUIRED/DUE_SOON/BLOCKED/
+  CRITICAL (CRITICAL запрещён для редакционных рекомендаций), каталог типов
+  событий, политика дайджестов/debounce/maxReminders, correlation code CF-XXXX.
+- Порт `NotificationConnector` (send/update/cancel/verifySender/parseDecision/
+  acknowledge) + InApp-реализация + реестр коннекторов. Коннекторы НЕ применяют
+  решения — их применяет DecisionService.
+- Хранение БЕЗ миграции: событие = Job (`type: "notification-event"`, dedupeKey,
+  relatedType/relatedId, waitingFor, payload=JSON). Inbox-страница маршрутизирует
+  relatedType → planning-страницы.
+- Точки интеграции в планировании: блокер плана (needsRiskAcceptance) эмитит
+  BLOCKED-событие `decision-required.content-plan.risk` (идемпотентно по
+  dedupeKey); preparePublicationPackageService создаёт DecisionRequest с
+  expectedVersion; `resolvePlanningDecisionService` — ЕДИНЫЙ DecisionService
+  (approve → утверждение комплекта + закрытие события; request_changes/reject →
+  возврат на доработку; postpone; open_in_app), с проверками §7 (projectId,
+  статус, expiresAt, allowedDecisions, обязательная причина, expectedVersion —
+  устаревшее решение НЕ применяется, честный ответ «Комплект изменился…»).
+- Worker-точка `dispatchDueNotifications()` — будущая точка планировщика
+  напоминаний/эскалаций (сейчас только in-app, model calls: 0).
+- Безопасность: SAFE_EXTERNAL_DECISIONS / NEVER_EXTERNAL_OPERATIONS; секретный
+  payload в событии не хранится (только title/summary/preview).
+- Проверено: unit 15 тестов (tests/notification-inbox.test.ts), E2E-сценарий 29
+  (12 проверок: эмиссия, идемпотентность, DecisionRequest, stale-версия,
+  APPROVE через resolver, закрытие события, not_allowed, cross_project × 2,
+  reason_required, dispatch, audit × 2).
+
+### Оставлено следующему этапу (NOTIFICATION & DECISION INBOX)
+
+Telegram/MAX/email коннекторы (inline buttons, callback-токены `decision:<shortToken>`,
+email-команды «APPROVE CF-7K2P», парсер строгих команд), webhook, входящие
+ответы, напоминания/эскалация/quiet hours, digest-сборка, настройки
+preferredChannels, отдельные таблицы NotificationEvent/DecisionRequest,
+approval portal / multi-user RBAC (DecisionRequest уже хранит assignedApprover).
 
 ## 5. Коммиты fix-pass (на вершине 24154b4)
 
@@ -272,7 +328,10 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
 изоляция проектов на уровне схемы, E2E через production path, актуализация
 статуса отчёта. Поверх них — коммит границ local-first → SaaS
 (ExecutionContext, сервисы кампаний, DeliveryAdapter, worker-режим E2E,
-раздел 3a отчёта); все гейты перезапущены и зелёные.
+раздел 3a отчёта). Поверх — коммит Notification & Decision Inbox (ADR-007:
+доменный модуль notification-inbox, порт коннекторов, единый resolver решений,
+worker-точка dispatchDueNotifications, сценарий 29 E2E, ADR-007 в docs/adr);
+все гейты перезапущены и зелёные.
 
 ---
 
