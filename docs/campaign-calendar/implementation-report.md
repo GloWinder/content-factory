@@ -3,160 +3,202 @@
 **Ветка:** `feature/content-factory-campaign-calendar` (base: `main` @ `5b21d56`)
 **Worktree:** `C:\Users\ADMIN\Desktop\Контент\worktrees\campaign-calendar`
 **Дата:** 2026-12-04
-**Статус:** READY_FOR_INDEPENDENT_REVIEW
+**Статус:** READY_FOR_FINAL_VERIFICATION
 
 ---
 
-## 1. Что реализовано
+## 1. Контур реализации
 
-### 1.1. Модели данных (чисто additive-миграция)
+### 1.1. Производственный слой (главное изменение fix-pass)
 
-Миграция `20261204120000_campaign_calendar`: **53 CREATE, 0 DROP, 0 ALTER** (проверено `Select-String "DROP|ALTER TABLE"` → 0 совпадений).
+`src/lib/planning-service.ts` — ЕДИНСТВЕННЫЙ путь изменения данных планирования:
 
-| Модель | Назначение |
-|---|---|
-| `ContentStrategy` | Контент-стратегия проекта: цель, горизонт, рубрики, частоты каналов, evergreen/promo-доли, уровень автоматизации. `@@unique(projectId)` — одна стратегия на проект. |
-| `ContentPlan` | Контент-план на период: `generatorKey` для идемпотентности генерации. |
-| `ContentPlanSlot` | Место плана: канал, дата/время, рубрика, статус (11 значений), research basis, кампания, manual override. |
-| `Campaign` | Кампания: 8 типов, 6 статусов, 6 режимов повторения, 4 after-end действия, период `[startAt; endAt]`, каналы/рубрики/темы, запрещённые формулировки, промокод, version. |
-| `CampaignVariant` | Вариант материала под кампанию: `@@unique([campaignId, articleId])` — идемпотентность. **Не мутирует исходный Article/ArticleVersion.** |
-| `ChannelVariant` | Версия для площадки: `@@unique([sourceArticleId, channelId])`, детерминированные правила, CTA. **Исходник не мутируется.** |
-| `PublicationPackage` | Публикационный комплект: `@@unique([slotId, channel])`, черновик без отправки, approval. |
+- вызывается server actions (UI) и E2E (production path);
+- прямая запись в таблицы планирования через prisma минуя слой запрещена
+  (E2E использует prisma только для fixture setup/cleanup);
+- транзакции: план+слоты, стратегия+пометки NEEDS_UPDATE, комплект — атомарны;
+- идемпотентность: `generatorKey` / `operationId` + unique-констрейнты в БД;
+- изоляция проектов: каждая сущность проверяется на принадлежность projectId,
+  канал ищется по `id + projectId` (не по name);
+- version checks: optimistic concurrency для стратегии (code=stale);
+- bounded limits: PLAN_LIMITS (maxSlots 400 / maxChannels 20 / maxStandaloneSlots 50)
+  с validation error вместо бесконтрольной генерации.
 
-Все JSON-поля — String-колонки (паттерн проекта). Именованные Prisma relations для повторяющихся моделей: `SlotChannel`, `SlotTopic`, `SlotArticle`, `SlotCampaign`, `SlotCampaignVariant`, `SlotPublicationPackage`, `CampaignVariantSourceArticle`, `CampaignVariantArticle`, `CampaignVariantChannelVariant`, `ChannelVariantSource`, `ChannelVariantChannel`, `PublicationPackageArticle`, `PublicationPackageChannelVariant`.
+Сервисы: `saveContentStrategyService`, `strategyImpactPreviewService`,
+`generateContentPlanService`, `approveContentPlanService`, `moveSlotService`,
+`transitionSlotService`, `updateSlotService`, `deleteSlotService`,
+`applyCampaignToArticleService`, `excludeSlotFromCampaignService`,
+`previewCampaignApplicationService`, `createChannelVariantService`,
+`preparePublicationPackageService`, `approvePublicationPackageService`,
+`rejectPublicationPackageService`, `updatePublicationPackageService`.
 
-### 1.2. Доменная логика (`src/lib/campaign.ts`, `src/lib/content-plan.ts`)
+Все actions (`src/actions/{content-plan,campaigns,publication-packages}.ts`)
+переписаны как тонкие обёртки над сервисами. Функции, вызываемые только
+unit-тестами или preview-компонентами, считаются нереализованными — все
+пользовательские сценарии идут сквозь сервисный слой.
 
-- `isCampaignActive` — период + статус ACTIVE + enabled.
-- `effectiveCampaign` — решение с объяснением (reason): каналы, рубрики, каждый N-й материал, выбранные темы, лимит упоминаний, manual exclusion.
-- `standaloneSlotsPerWeek` — акционные материалы в неделю (MIXED/STANDALONE_ONLY).
-- `afterEndBehavior` — что происходит после окончания.
-- `noResearchBasis` — честная пометка без исследования: «Предложение основано на настройках проекта, но не подтверждено актуальным исследованием».
-- `researchBasisFromRun` — stale-проверка по `maxAgeDays`, предупреждение при устаревании.
-- `findSlotConflict` — конфликт времени в канале.
-- `evaluateSlotReadiness` — readiness-проверки с человеческими объяснениями.
-- `channelProfileRules` — детерминированные правила площадок (Telegram/MAX/VK) **без model call**.
-- `horizonWeeks` — горизонты планирования.
+### 1.2. Модели данных
 
-### 1.3. Действия (server actions)
+Миграция `20261204120000_campaign_calendar` (base, 53 CREATE, additive) +
+`20261204130000_campaign_calendar_fix` (fix-pass, additive):
 
-| Действие | Идемпотентность | Инварианты |
-|---|---|---|
-| `saveStrategyAction` | upsert по projectId | audit |
-| `generateContentPlanAction` | `generatorKey` — повторный запуск не создаёт дубликат | research basis, слоты по частотам/рубрикам |
-| `transitionSlotAction` | — | manual override + audit |
-| `moveSlotAction` | — | конфликт времени в канале, manual override + audit |
-| `createChannelVariantAction` | `@@unique` + предпроверка | исходник не мутируется, provenance |
-| `createCampaignAction` | — | DRAFT-статус, дефолтный запрет гарантий результата |
-| `transitionCampaignAction` | — | запрет re-activate FINISHED |
-| `applyCampaignToArticleAction` | `@@unique([campaignId, articleId])` | исходник не мутируется, отказ вне периода, provenance |
-| `excludeFromCampaignAction` | — | manual override + audit |
-| `previewCampaignApplicationAction` | read-only | — |
-| `preparePublicationPackageAction` | `@@unique` + предпроверка | черновик без отправки |
-| `approvePublicationPackageAction` | — | утверждение человеком, без публикации |
+- `PublicationPackage`: + `body`, `channelId` (без FK — по `id+projectId`),
+  `operationId` c `@@unique([operationId])`, `version`;
+- `ContentPlan`: `@@unique([generatorKey])` — идемпотентность генерации на уровне БД;
+- генерация плана идемпотентна по ключу `plan:<projectId>:<operationKey>`;
+- сервис отклоняет ключи вида `auto-<дата>` как единственную идентичность.
 
-### 1.4. Страницы ( SIMPLE UX, русские labels)
+### 1.3. Семантика кампаний (`src/lib/campaign.ts`)
 
-- `/planning` — Контент-стратегия: форма стратегии, частоты по каналам, уровни автоматизации, честная пометка про автопубликацию («Будет добавлено на этапе публикационных интеграций»).
-- `/planning/plan` — Контент-план: генерация, список планов, слоты таблицей.
-- `/planning/calendar` — Календарь: месяц/неделя grid + список.
-- `/planning/queue` — Очередь материалов: статусы, фильтр, readiness.
-- `/planning/campaigns` — Кампании: форма создания (тип, даты, offer/CTA/промокод, recurrence, каналы, запрещённые формулировки), список с Запустить/Приостановить/Завершить.
+- период: `startAt` включительно; `endAt` — конец локального дня в
+  `Campaign.timezone` (не таймзона процесса); naive datetime = настенное время в tz кампании;
+- `zonedDateTime` экспортирован и используется действиями со слотами
+  (перенос — настенное время в tz проекта);
+- `SELECTED_RUBRICS` / `SELECTED_TOPICS` — списки включения;
+- `MANUAL_PLACEMENT` — только явное ручное действие (`manual: true`);
+- `STANDALONE_ONLY` — только отдельные акционные слоты, мягких вставок нет;
+- `EVERY_N` n>=2 (неконфигурация — кампания не применяется, warning);
+- `MIXED` — по явным правилам (каждый N-й + standalonePerWeek);
+- несколько кампаний: детерминированное разрешение
+  (priority → специфичность → createdAt → id), конфликт виден в warnings,
+  provenance слота содержит причину победы;
+- `PAUSED` / `FINISHED` / `CANCELED` / `enabled=false` не применяются;
+  `ACTIVE` не отменяет проверку дат.
 
-Навигация: группа «Планирование» в NAV + SIMPLE_HREFS, иконка `calendar`.
+### 1.4. Контент-стратегия
 
-### 1.5. Backlog-фикс: /research/[id] overflow 91px @ 390px
+- сохранение: транзакция, `version++`, идемпотентность (без изменений — версия не растёт),
+  optimistic check (code=stale), audit, operationId;
+- смена стратегии НЕ удаляет слоты: будущие помечаются `NEEDS_UPDATE`;
+- impact preview (кол-во слотов/планов/что будет помечено) до сохранения;
+- PERSONAL_BLOG: `promotionalMaxShare` хранится, автокоммерции нет.
 
-**Диагностика (playwright, viewport 390×844):** overflow 121px → источник: grid-колонки `xl:grid-cols-3` без `min-w-0` (min-width:auto → min-content длинного `pre` с curl-примером растягивал layout).
+### 1.5. План и слоты
 
-**Минимальный фикс:** `min-w-0` на обоих детях grid (`space-y-5 xl:col-span-2` и `space-y-5`). Плюс ранее: `break-words` на td keyword-фраз, `break-all` на fingerprint, `break-words` в PageHeader title.
+- генерация — единая транзакция, bounded limits, validation errors;
+- per-slot research basis: без исследования — честная пометка «не подтверждено»
+  + обязательная причина риска при утверждении (code=risk_required) + audit;
+  с утверждённым исследованием — per-slot привязка к разным болям/потребностям/гэпам;
+- слоты: перенос (конфликт канала/времени отклоняется), статусы, удаление
+  (материал не удаляется), обновление; изоляция projectId;
+- `evaluateSlotReadiness` / `findSlotConflict` подключены к UI (readiness-панель,
+  конфликт-баннер).
 
-**Проверка:** `/research/[id]` @ 390px → overflow **0** (был 121). Regression-тест `tests/research-detail-mobile.test.ts` (4 проверки).
+### 1.6. Варианты и комплекты
+
+- Campaign Variant: не мутирует ArticleVersion; идемпотентен `@@unique([campaignId, articleId])`.
+- Channel Variant: детерминированная адаптация `adaptBodyForChannel` без model calls
+  (provenance: deterministic=true, modelCalls=0); исходник не меняется;
+  короткий/пустой текст → body=null + `NEEDS_MANUAL_ADAPTATION` («Требуется ручная
+  адаптация»), выдуманный текст не создаётся.
+- Publication Package: полный черновик (body из версии площадки, channelId,
+  images, campaign metadata: id/версия/промокод/срок, scheduledAt из слота),
+  PENDING, approval (approvedBy/approvedAt), operationId, version++;
+  утверждение ≠ публикация (коннекторы не вызываются, publications=0);
+  идемпотентность `operationId @unique` — дубль фактически отклоняется,
+  возвращается существующий packageId; утверждение чужого комплекта и
+  cross-project операции отклоняются.
+
+### 1.7. Страницы
+
+`/planning` (expectedVersion), `/planning/plan` (без auto-date; approve-блок
+с обязательной причиной риска), `/planning/queue` (move/transition/update/delete,
+applyCampaign, channelVariant, preparePackage, exclude, readiness-панель,
+конфликт-баннер), `/planning/calendar` (месяц/неделя grid + действия),
+`/planning/campaigns` (timezone/priority/topics, preview, режимы с подсказками,
+счётчики), `/planning/packages` (prepare/approve/reject/update; БЕЗ кнопки
+«Опубликовать» — вместо неё текст «Отправка на площадку будет подключена на
+отдельном этапе»).
 
 ---
 
-## 2. Проверки (гейты)
+## 2. Проверки (гейты, фактические результаты fix-pass)
 
 | Гейт | Результат |
 |---|---|
 | `prisma validate` | ✅ valid |
-| `prisma migrate deploy` (свежая изолированная БД) | ✅ 46/46 миграций, включая новую |
+| `prisma migrate deploy` (fresh DB `%TEMP%\opencode\cc-e2e\cc-test.db`) | ✅ все миграции, включая 20261204120000 и 20261204130000 |
+| `prisma migrate deploy` (копия retained DB) | ✅ обе новые миграции применены на копии; retained `data\content-factory.db` не тронута (LastWriteTime 2026-12-03T16:34:32 до/после) |
 | `npm run db:generate` | ✅ exit 0 |
-| `npm run typecheck` | ✅ 0 ошибок |
-| `npm run lint` | ✅ 0 errors, 3 warnings (= baseline UX Phase B: build-mirror.mjs, style-references.ts, style-references-editor.tsx) |
-| `npm test` (unit) | ✅ 60 files, **524/524** (включая новые campaign.test.ts 36, content-plan.test.ts 25, research-detail-mobile.test.ts 4) |
-| `npx next build --webpack` | ✅ success, все /planning/* маршруты в выводе |
-| `npm run test:e2e:campaign-calendar` | ✅ **8 сценариев OK**, model calls: 0, публикации: 0, network: localhost only |
-| `git diff --check` | ✅ clean |
-| Secret scan (20 файлов) | ✅ clean |
+| `npm run typecheck` | ✅ 0 ошибок (включая переписанный e2e-скрипт) |
+| `npm run lint` | ✅ 0 errors, 3 warnings (= baseline: build-mirror.mjs, style-references.ts, style-references-editor.tsx) |
+| `npm test` (unit) | ✅ 60 files, **541/541** (vitest per-file SQLite изоляция, retained DB не затрагивается) |
+| `npx next build --webpack` | ✅ exit 0 |
+| `npm run test:e2e:campaign-calendar` | ✅ **все сценарии через production path (planning-service)**, model calls: 0, публикации: 0 |
+| `git diff --check` | ✅ exit 0 |
+| Secret scan (15 изменённых файлов) | ✅ 0 совпадений |
+| Browser walkthrough (playwright) | ✅ 6 страниц × 2 viewport (1440×900, 390×844): overflowX=0, console errors=0 |
 
-### E2E-сценарии (scripts/e2e-campaign-calendar.ts, изолированная test DB)
+### E2E через production path (`scripts/e2e-campaign-calendar.ts`)
 
-1. **Личный блог:** стратегия RECOMMENDATIONS_ONLY, план без исследования — честная пометка; идемпотентность generatorKey.
-2. **Умный дом:** план с утверждённым исследованием (confirmed), stale-предупреждение (120 дн. > 90), конфликт слотов.
-3. **Салон красоты («Новогодняя запись»):** 3 канала (MAX/Telegram/ВКонтакте); активна в середине периода (01.12—08.01); **каждый 3-й материал** (индексы 2, 5); **1 акционный в неделю**; **запрет гарантий результата** (2 формулировки); **после окончания вставки прекращаются, обычный план восстанавливается**; CampaignVariant создаётся, **исходный материал не мутирован**; повторный submit отклонён @@unique; исключение материала (manual override) с объяснимым решением.
-4. **Кампания до/в/после периода:** вставки только внутри `[startAt; endAt]`; PAUSED не применяется; канальный таргетинг.
-5. **Перенос слота:** конфликт времени отклоняется, перенос на свободное время работает, manual override сохранён.
-6. **Версии для площадок:** Telegram/MAX/VK правила детерминированы; дубликат отклонён; исходник не изменён.
-7. **Публикационный комплект:** черновик PENDING без отправки; повторный submit не создаёт дубликат; утверждение человеком без публикации.
-8. **Read-only smoke страниц:** /planning, /planning/plan, /planning/calendar, /planning/queue, /planning/campaigns — HTTP 200, маркеры заголовков.
+Изолированная test DB (E2E_DATABASE_URL; retained DB отклоняется на старте),
+prisma только fixture setup/cleanup, dev-сервер для read-only smoke.
 
-### Browser walkthrough (playwright)
-
-| Проверка | desktop 1440px | mobile 390×844 |
-|---|---|---|
-| /planning, /plan, /calendar, /queue, /campaigns | overflow 0, console errors 0 | overflow 0 |
-| /research/[id] (с длинными фразами и pre) | — | overflow **0** (было 121/91) |
-| Tab/focus | outline auto (браузерный focus ring) | — |
-| Empty states | ✅ («пока нет») | — |
-
-Hydration-предупреждения в dev-логе — от браузерных расширений (trancy-ru, caret-color:transparent), не от кода приложения; в playwright-браузере console errors = 0.
+1. Стратегия: version 1 → идемпотентность (без изменений версия не растёт) →
+   генерация плана → изменение стратегии: version=2, будущие слоты помечены
+   NEEDS_UPDATE, не удалены → optimistic check (expectedVersion=1 → code=stale) →
+   impact preview → PERSONAL_BLOG promotionalMaxShare без автокоммерции.
+2. Генерация: без исследования needsRiskAcceptance=true, честная пометка на каждый
+   слот → идемпотентность generatorKey (тот же planId, count=1) → ключ `auto-дата`
+   отклонён → короткий ключ отклонён → утверждение без причины (code=risk_required)
+   отклонено → с причиной — ACTIVE + provenance + audit.
+3. План с утверждённым исследованием: needsRiskAcceptance=false, per-slot basis
+   (разные painPointId, audienceId/gapId, confidence), утверждение без причины проходит.
+4. Кампании в генерации: MIXED каждый 3-й + 1 standalone/нед. только в выбранном
+   канале; канальный таргетинг (MAX/ВК чисты); campaignId+campaignReason в provenance
+   слота; standalone-слот с акционной пометкой в основании.
+5. STANDALONE_ONLY (0 применений, 2 standalone), MANUAL_PLACEMENT (0/0),
+   PAUSED/disabled/вне периода (0 применений).
+6. SELECTED_TOPICS — включение (с темой применяется, без темы — нет).
+7. Детерминизм: приоритет 1 побеждает, конфликт в warnings, причина победы в provenance.
+8. Границы периода в tz кампании: слот ровно в startAt применяется; вечер последнего
+   дня применяется; после полуночи и через день — нет.
+9. Слоты: перенос на конфликтное время отклонён; перенос — настенное время в tz
+   проекта + manualOverride; смена статуса; удаление (материал жив); cross-project
+   канал и слот отклонены.
+10. Применение кампании: MANUAL_PLACEMENT вручную — вариант с sourceVersionId и
+    provenance; исходник не мутирован (markdown и число версий неизменны); повтор —
+    существующий вариант; авто-MANUAL отклонён; вне периода отклонён; cross-project
+    отклонён; исключение слота (campaignExcluded=true) + повторное применение отклонено.
+11. Версия площадки: фактический текст, deterministic=true, modelCalls=0, исходник
+    не изменён, дубликат возвращает существующую; короткий исходник → body=null +
+    NEEDS_MANUAL_ADAPTATION; cross-project отклонён.
+12. Комплект: полный черновик PENDING/PENDING/1; channelId; articleVersionId; body из
+    версии площадки; images+alt; campaign metadata (промокод, срок); scheduledAt из
+    слота; provenance с пометкой про отдельный этап отправки; **фактическое отклонение
+    дубля по operationId (duplicate=true, существующий packageId, count=1)**;
+    update → version=2; approve (approvedBy/approvedAt, публикация НЕ выполнена,
+    publications=0); изменение утверждённого отклонено (code=stale); reject →
+    PENDING + version выросла → снова редактируется; cross-project отклонён; audit.
+13. Read-only smoke 6 страниц: HTTP 200 + маркеры.
 
 ---
 
-## 3. Инварианты этапа — подтверждены
-
-- **Кампания НЕ мутирует исходные Topic/Brief/ArticleVersion** — только CampaignVariant/ChannelVariant/PublicationPackage (E2E сценарий 3: articleBefore.title === articleAfter.title && status unchanged; modifierDiffJson.sourceUnchanged: true).
-- **Provenance/audit/version/manual override/timestamps** — все действия пишут recordAudit, provenanceJson, manual override, updatedAt (Prisma @updatedAt).
-- **Идемпотентность** — generatorKey (план), @@unique (варианты, комплекты), upsert (стратегия).
-- **После endAt новые вставки не создаются** — E2E сценарии 3, 4.
-- **Честная пометка без исследования** — E2E сценарий 1, unit-тесты research basis.
-- **Raw-термины только в «Экспертных подробностях»** — research basis в JSON слотов, в UI — человекочитаемые причины.
-- **Уровни автоматизации** — 3 уровня в стратегии; автопубликация NOT_IMPLEMENTED: «Будет добавлено на этапе публикационных интеграций».
-
-## 4. Границы этапа (не реализовано намеренно)
+## 3. Границы этапа (не реализовано намеренно)
 
 | Возможность | Статус |
 |---|---|
-| CONTENT STRATEGY / CONTENT PLAN / CALENDAR / QUEUE / CAMPAIGNS / CAMPAIGN VARIANTS / CHANNEL VARIANTS / PUBLICATION PACKAGE | **IMPLEMENTED** |
-| REAL PUBLICATION (отправка на MAX/TG/VK) | NOT_IMPLEMENTED (этап публикационных интеграций) |
-| AUTOPUBLICATION | NOT_IMPLEMENTED («Будет добавлено на этапе публикационных интеграций») |
+| CONTENT STRATEGY / PLAN / CALENDAR / QUEUE / CAMPAIGNS / VARIANTS / PACKAGES | **IMPLEMENTED (production path)** |
+| REAL PUBLICATION (отправка на MAX/TG/VK) | NOT_IMPLEMENTED — «Отправка на площадку будет подключена на отдельном этапе» |
+| AUTOPUBLICATION | NOT_IMPLEMENTED |
 | REAL ANALYTICS | NOT_IMPLEMENTED |
-| REAL IMAGE GENERATION | NOT_IMPLEMENTED (imagesJson/altTextsJson — заготовки) |
+| REAL IMAGE GENERATION | NOT_IMPLEMENTED |
 
-## 5. Запреты — соблюдены
+## 4. Запреты — соблюдены
 
-- ❌ push, merge, reset, clean, rebase main — не выполнялись.
-- ❌ real model calls в Safe E2E — 0 (CONTENT_FACTORY_MODEL_BACKED_ENABLED=false + детерминированные правила).
-- ❌ publication — 0.
-- ❌ real image generation — 0.
-- ❌ изменение budgets/credentials/.env — нет.
-- ❌ cleanup retained runs / retained DB (data/content-factory.db) — не тронута.
-- ✅ изолированные test DB: `%TEMP%\opencode\campaign-calendar-test\test.db`, `%TEMP%\opencode\campaign-calendar-fresh\test.db`.
+- push / merge / reset / clean / rebase — не выполнялись.
+- model calls: 0; публикации: 0; images: 0.
+- retained DB `data/content-factory.db` не тронута.
+- миграция 20261204120000 не переписывалась (файл восстановлен до оригинала).
 
-## 6. Коммиты
+## 5. Коммиты fix-pass (на вершине 24154b4)
 
-```
-d1bade9 test: cover campaign calendar flow
-d90b63e fix: remove research mobile overflow
-ecc1a6a feat: add publication package preparation
-51e4c01 feat: add content calendar and queue
-2beef03 feat: add campaigns and material variants
-39a9e2a feat: add content strategy and planning models
-```
-
-Base: `5b21d56` (main = origin/main, UX Phase B accepted).
+7 логических коммитов по темам: подключение кампаний к планированию (сервисный
+слой), коррекция семантики повторов/таймзон кампаний, полные действия очереди и
+календаря, версии площадок и публикационные комплекты, идемпотентность и
+изоляция проектов на уровне схемы, E2E через production path, актуализация
+статуса отчёта.
 
 ---
 
-**CAMPAIGN CALENDAR PHASE = READY_FOR_INDEPENDENT_REVIEW**
+**CAMPAIGN CALENDAR PHASE = READY_FOR_FINAL_VERIFICATION**
