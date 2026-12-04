@@ -18,6 +18,7 @@ export const JOB_TYPES = [
   "cms-draft",
   "cms-publish",
   "content-refresh",
+  "notification-event",
 ] as const;
 
 export type JobType = (typeof JOB_TYPES)[number];
@@ -42,6 +43,7 @@ export const JOB_TYPE_LABELS: Record<JobType, string> = {
   "cms-draft": "Черновик CMS",
   "cms-publish": "Публикация CMS",
   "content-refresh": "Обновление контента",
+  "notification-event": "Уведомление / решение (Notification & Decision Inbox)",
 };
 
 export const JOB_TYPE_HINTS: Record<JobType, string> = {
@@ -64,6 +66,7 @@ export const JOB_TYPE_HINTS: Record<JobType, string> = {
   "cms-draft": "Создать черновик в CMS по slug.",
   "cms-publish": "Опубликовать после подтверждения.",
   "content-refresh": "Обновить опубликованный материал.",
+  "notification-event": "Событие Notification & Decision Inbox: решение или уведомление контура планирования.",
 };
 
 export function isJobType(value: string): value is JobType {

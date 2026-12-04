@@ -25,6 +25,16 @@ import {
   type ExecutionContext,
 } from "@/lib/execution-context";
 import {
+  createDecisionRequestService,
+  emitNotificationEventService,
+  markDecisionResolved,
+  readDecisionRequest,
+  readEvent,
+  validateDecisionRequest,
+  NOTIFICATION_JOB_TYPE,
+  type DecisionAction,
+} from "@/lib/notification-inbox";
+import {
   parseCampaignBoundary,
   loadCampaignDomains,
   resolveCampaignForSlot,
@@ -540,6 +550,29 @@ export async function generateContentPlanService(
           execution: executionContextForAudit(input.ctx),
         },
       });
+
+      // Notification & Decision Inbox (ADR-007): блокер утверждения плана
+      // формирует ЕДИНОЕ событие BLOCKED — уведомления не дублируются здесь.
+      // Идемпотентно по dedupeKey (plan-risk:<project>:<plan>).
+      if (unconfirmed) {
+        await emitNotificationEventService(tx, {
+          projectId: project.id,
+          ctx: input.ctx,
+          eventType: "decision-required.content-plan.risk",
+          priority: "BLOCKED",
+          title: `Требуется решение: утверждение плана «${plan.name}»`,
+          summary:
+            "План опирается на неподтверждённое исследование: утверждение требует явной причины риска.",
+          entityType: "contentPlan",
+          entityId: plan.id,
+          entityVersion: 0,
+          actionRequired: true,
+          availableActions: ["APPROVE", "REQUEST_CHANGES", "REJECT", "OPEN_IN_APP"],
+          dedupeKey: `plan-risk:${project.id}:${plan.id}`,
+          operationId: generatorKey,
+          provenance: { needsRiskAcceptance: true, researchRunId },
+        });
+      }
 
       return {
         planId: plan.id,
@@ -1584,6 +1617,32 @@ export async function preparePublicationPackageService(input: {
           images: images.length,
         },
       });
+      // Notification & Decision Inbox (ADR-007): утверждение комплекта —
+      // структурированный DecisionRequest с expectedVersion. Публикация из
+      // внешнего канала допустима ТОЛЬКО как подтверждение этого запроса
+      // (проверку версии выполняет resolvePlanningDecisionService).
+      await createDecisionRequestService(tx, {
+        projectId: input.projectId,
+        ctx: input.ctx,
+        eventType: "decision-required.publication-package",
+        title: `Согласование комплекта «${pkg.title}» (${channel.name})`,
+        summary: `Черновик готов (версия ${pkg.version}). Утверждение ≠ отправка на площадку.`,
+        entityType: "publicationPackage",
+        entityId: pkg.id,
+        entityVersion: pkg.version,
+        question: `Утвердить публикационный комплект «${pkg.title}» для ${channel.name}?`,
+        preview: article.excerpt ?? null,
+        expectedVersion: pkg.version,
+        allowedDecisions: ["APPROVE", "APPROVE_WITH_NOTES", "REQUEST_CHANGES", "REJECT", "POSTPONE", "OPEN_IN_APP"],
+        requiresReason: ["REQUEST_CHANGES"],
+        assignedApprover: null,
+        dedupeKey: `package-decision:${input.projectId}:${pkg.id}`,
+        operationId,
+        provenance: {
+          delivery: "in-app",
+          note: "Решение из TG/MAX/email будет принято тем же resolver'ом с проверкой версии.",
+        },
+      });
       return { packageId: pkg.id, duplicate: false };
     });
     return ok(
@@ -1750,6 +1809,119 @@ export async function updatePublicationPackageService(input: {
 
   return ok("Комплект изменён. Новая версия зафиксирована в provenance/audit.");
 }
+// ---------------------------------------------------------------------------
+// DecisionService: применение решения по NotificationEvent (ADR-007 §13).
+// ЕДИНАЯ точка применения решений для planning-контура. Будущие коннекторы
+// (Telegram/MAX/email) парсят команду и вызывают ЭТОТ сервис — отдельной
+// бизнес-логики на канал не создаётся. Проверки §7: projectId, entityId,
+// expectedVersion, статус request, expiresAt, actor, допустимость действия.
+// ---------------------------------------------------------------------------
+export async function resolvePlanningDecisionService(input: {
+  projectId: string;
+  eventId: string;
+  decision: DecisionAction;
+  reason?: string | null;
+} & WithExecutionContext): Promise<ServiceResult> {
+  if (input.ctx.projectId !== input.projectId) {
+    return fail("Контекст операции принадлежит другому проекту.", { code: "cross_project" });
+  }
+  const job = await prisma.job.findFirst({
+    where: { id: input.eventId, projectId: input.projectId, type: NOTIFICATION_JOB_TYPE },
+  });
+  if (!job) return fail("Событие уведомления не найдено.", { code: "not_found" });
+  const event = readEvent(job);
+  if (!event) return fail("Payload события уведомления повреждён.", { code: "not_found" });
+  const request = readDecisionRequest(event);
+
+  const validation = validateDecisionRequest({
+    ctx: input.ctx,
+    event,
+    request,
+    decision: input.decision,
+    reason: input.reason,
+  });
+  if (!validation.ok) {
+    return fail(validation.message ?? "Решение отклонено.", { code: validation.code });
+  }
+
+  // OPEN_IN_APP: решение остаётся открытым — пользователь уходит в приложение.
+  if (input.decision === "OPEN_IN_APP") {
+    return ok("Откройте актуальную версию в приложении и примите решение там.");
+  }
+
+  if (event.entityType !== "publicationPackage") {
+    return fail("Resolver планирования не обрабатывает сущность «" + event.entityType + "». Нужен доменный resolver этой сущности.", { code: "unsupported_entity" });
+  }
+
+  const pkg = await prisma.publicationPackage.findFirst({
+    where: { id: event.entityId, projectId: input.projectId },
+  });
+  if (!pkg) return fail("Комплект не найден.", { code: "not_found" });
+
+  // §7: версия изменилась после отправки на согласование — старое решение
+  // НЕ применяется, ответ честный.
+  if (request && pkg.version !== request.expectedVersion) {
+    return fail(
+      "Комплект изменился после отправки на согласование. Откройте актуальную версию.",
+      { code: "stale" },
+    );
+  }
+
+  if (input.decision === "APPROVE" || input.decision === "APPROVE_WITH_NOTES") {
+    const applied = await approvePublicationPackageService({
+      projectId: input.projectId,
+      packageId: pkg.id,
+      ctx: input.ctx,
+    });
+    if (!applied.ok) return applied;
+    const closed = await markDecisionResolved(prisma, {
+      ctx: input.ctx,
+      eventId: job.id,
+      decision: input.decision,
+      reason: input.reason,
+      appliedMessage: "комплект утверждён",
+    });
+    if (!closed.ok) return fail(closed.message);
+    return ok("Решение применено: комплект утверждён. Отправка на площадку — отдельный этап.");
+  }
+
+  if (input.decision === "REQUEST_CHANGES" || input.decision === "REJECT") {
+    const reason = (input.reason ?? "").trim() || "Изменения запрошены решением по уведомлению.";
+    const applied = await rejectPublicationPackageService({
+      projectId: input.projectId,
+      packageId: pkg.id,
+      reason,
+      ctx: input.ctx,
+    });
+    if (!applied.ok) return applied;
+    const closed = await markDecisionResolved(prisma, {
+      ctx: input.ctx,
+      eventId: job.id,
+      decision: input.decision,
+      reason,
+      appliedMessage: "комплект возвращён на доработку",
+    });
+    if (!closed.ok) return fail(closed.message);
+    return ok("Решение применено: комплект возвращён на доработку.");
+  }
+
+  if (input.decision === "POSTPONE") {
+    const closed = await markDecisionResolved(prisma, {
+      ctx: input.ctx,
+      eventId: job.id,
+      decision: input.decision,
+      reason: input.reason,
+      appliedMessage: "решение отложено",
+    });
+    if (!closed.ok) return fail(closed.message);
+    return ok("Решение зафиксировано: вопрос отложен.");
+  }
+
+  return fail(`Решение «${input.decision}» не поддерживается этим запросом.`, {
+    code: "not_allowed",
+  });
+}
+
 export async function rejectPublicationPackageService(input: {
   projectId: string;
   packageId: string;

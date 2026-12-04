@@ -1333,6 +1333,220 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   check("подготовка комплекта в аудите", Boolean(audit), "audit row exists");
 }
 
+async function scenario29NotificationInbox(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 29: Notification & Decision Inbox — граница (ADR-007)");
+  const project = await mkProject(prisma, "inbox", "PERSONAL_BLOG");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 1 } }),
+    ctx: e2eCtx(project.id),
+  });
+
+  // 1. Блокер плана (needsRiskAcceptance) формирует единый NotificationEvent.
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-01",
+    operationKey: "inbox-риски-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planData = unwrap("план для inbox", plan);
+  const riskJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planData.planId },
+  });
+  check("блокер плана сформировал NotificationEvent (waiting-user)", Boolean(riskJob && riskJob.status === "waiting-user"), `status=${riskJob?.status ?? "none"}`);
+  const riskEvent = riskJob ? (JSON.parse(riskJob.payload ?? "{}") as Record<string, unknown>) : {};
+  check(
+    "событие: priority=BLOCKED, actionRequired, dedupeKey, correlationId, entityId",
+    riskEvent.priority === "BLOCKED" && riskEvent.actionRequired === true &&
+      typeof riskEvent.dedupeKey === "string" &&
+      typeof riskEvent.correlationId === "string" && riskEvent.correlationId.startsWith("CF-") &&
+      riskEvent.entityId === planData.planId,
+    JSON.stringify({ priority: riskEvent.priority, dedupeKey: riskEvent.dedupeKey, correlationId: riskEvent.correlationId }),
+  );
+  check("приватного payload в событии нет (только title/summary, без body)", !("body" in riskEvent) && typeof riskEvent.summary === "string", `keys=${Object.keys(riskEvent).slice(0, 8).join(",")}`);
+
+  // 2. Идемпотентность: повторная генерация с тем же ключом не дублирует событие.
+  const rerun = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-01",
+    operationKey: "inbox-риски-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const eventCount = await prisma.job.count({
+    where: { projectId: project.id, type: "notification-event", relatedId: planData.planId },
+  });
+  check("повторная генерация идемпотентна: событие одно", rerun.ok && eventCount === 1, `events=${eventCount}`);
+
+  // 3. Публикационный комплект → DecisionRequest с expectedVersion.
+  const article = await mkArticleWithVersion(
+    prisma,
+    project.id,
+    "Материал для inbox",
+    "Полный текст материала для проверки границы уведомлений и решений, достаточный по объёму для адаптации под Telegram без искажения смысла.",
+  );
+  await svc.createChannelVariantService({
+    projectId: project.id,
+    articleId: article.article.id,
+    channelId: channel.id,
+    ctx: e2eCtx(project.id),
+  });
+  const prepared = await svc.preparePublicationPackageService({
+    projectId: project.id,
+    articleId: article.article.id,
+    channelId: channel.id,
+    operationId: "inbox-комплект-1",
+    ctx: e2eCtx(project.id),
+  });
+  const preparedData = unwrap("комплект для inbox", prepared);
+  const decisionJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: preparedData.packageId },
+  });
+  check("DecisionRequest создан для комплекта (waiting-user)", Boolean(decisionJob && decisionJob.status === "waiting-user"), `status=${decisionJob?.status ?? "none"}`);
+  const decisionEvent = decisionJob
+    ? (JSON.parse(decisionJob.payload ?? "{}") as { provenance?: { decisionRequest?: Record<string, unknown> } })
+    : { provenance: undefined };
+  const request = decisionEvent.provenance?.decisionRequest ?? null;
+  check(
+    "DecisionRequest: expectedVersion=1, allowedDecisions, requiresReason, question",
+    Boolean(
+      request &&
+      request.expectedVersion === 1 &&
+      Array.isArray(request.allowedDecisions) &&
+      (request.allowedDecisions as string[]).includes("APPROVE") &&
+      Array.isArray(request.requiresReason) &&
+      typeof request.question === "string",
+    ),
+    JSON.stringify({ expectedVersion: request?.expectedVersion, allowed: request?.allowedDecisions }),
+  );
+
+  // 4. §7: версия изменилась — старое решение НЕ применяется (честный ответ).
+  await svc.updatePublicationPackageService({
+    projectId: project.id,
+    packageId: preparedData.packageId,
+    title: "Изменён после отправки на согласование",
+    ctx: e2eCtx(project.id),
+  });
+  const staleDecision = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("устаревшее решение отклонено (expectedVersion=1, текущая 2)", staleDecision, "version changed", "stale");
+
+  // 5. Свежий комплект: APPROVE применяется через resolver (единый DecisionService).
+  const prepared2 = await svc.preparePublicationPackageService({
+    projectId: project.id,
+    articleId: article.article.id,
+    channelId: channel.id,
+    operationId: "inbox-комплект-2",
+    ctx: e2eCtx(project.id),
+  });
+  const prepared2Data = unwrap("второй комплект", prepared2);
+  const decisionJob2 = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: prepared2Data.packageId },
+  });
+  const approve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob2!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(project.id),
+  });
+  check("решение APPROVE применено через resolver", approve.ok, approve.message);
+  const approvedPkg = await prisma.publicationPackage.findUnique({
+    where: { operationId: "inbox-комплект-2" },
+  });
+  check("комплект утверждён решением (не публикацией)", approvedPkg?.approvalStatus === "APPROVED", `approvalStatus=${approvedPkg?.approvalStatus}`);
+  const closedJob = await prisma.job.findUnique({ where: { id: decisionJob2!.id } });
+  const closedEvent = closedJob
+    ? (JSON.parse(closedJob.payload ?? "{}") as { resolvedAt?: string | null; resolution?: string | null })
+    : null;
+  check("событие закрыто: resolvedAt/resolution, Job completed", Boolean(closedEvent?.resolvedAt && closedEvent?.resolution === "APPROVE" && closedJob?.status === "completed"), `status=${closedJob?.status}, resolution=${closedEvent?.resolution}`);
+
+  // 6. Недопустимое для запроса решение отклонено.
+  const prepared3 = await svc.preparePublicationPackageService({
+    projectId: project.id,
+    articleId: article.article.id,
+    channelId: channel.id,
+    operationId: "inbox-комплект-3",
+    ctx: e2eCtx(project.id),
+  });
+  const prepared3Data = unwrap("третий комплект", prepared3);
+  const decisionJob3 = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: prepared3Data.packageId },
+  });
+  const cancel = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob3!.id,
+    decision: "CANCEL",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("решение CANCEL не предусмотрено запросом", cancel, "not in allowedDecisions", "not_allowed");
+
+  // 7. Cross-project: ctx чужого проекта отклоняется до применения решения (§7),
+  // а событие чужого проекта и вовсе невидимо из другого projectId (изоляция запроса).
+  const other = await mkProject(prisma, "inbox-other", "PERSONAL_BLOG");
+  const foreignCtx = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob3!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(other.id),
+  });
+  expectFail("ctx чужого проекта отклонён в resolver (до применения)", foreignCtx, "ctx.projectId mismatch", "cross_project");
+  const invisibleEvent = await svc.resolvePlanningDecisionService({
+    projectId: other.id,
+    eventId: decisionJob3!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(other.id),
+  });
+  expectFail("событие чужого проекта невидимо из другого проекта", invisibleEvent, "job scoped by projectId", "not_found");
+
+  // 8. REQUEST_CHANGES: без причины отклонён, с причиной — возврат на доработку.
+  const noReason = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob3!.id,
+    decision: "REQUEST_CHANGES",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("REQUEST_CHANGES без причины отклонён", noReason, "reason required", "reason_required");
+  const withReason = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob3!.id,
+    decision: "REQUEST_CHANGES",
+    reason: "Переписать заголовок и добавить сроки",
+    ctx: e2eCtx(project.id),
+  });
+  check("REQUEST_CHANGES с причиной возвращает комплект на доработку", withReason.ok, withReason.message);
+
+  // 9. Worker-точка dispatchDueNotifications: in-app, без внешних вызовов.
+  const notif = await import("../src/lib/notification-inbox");
+  const dispatch = await notif.dispatchDueNotifications(prisma, {
+    ctx: workerExecutionContext(project.id, "Europe/Moscow", "e2e-dispatch"),
+    projectId: project.id,
+  });
+  const dispatchData = dispatch.ok ? dispatch.data : undefined;
+  check(
+    "dispatchDueNotifications отработал: только in-app канал",
+    dispatch.ok && (dispatchData?.channels ?? []).every((c) => c === "in-app"),
+    `dispatched=${dispatchData?.dispatched ?? "?"}, channels=${(dispatchData?.channels ?? []).join(",")}`,
+  );
+
+  // 10. Audit: эмиссия и закрытие решения зафиксированы.
+  const emitAudit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "notification.emit" },
+  });
+  const resolvedAudit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "notification.decisionResolved" },
+  });
+  check("audit: notification.emit записан", Boolean(emitAudit), "audit row");
+  check("audit: notification.decisionResolved записан", Boolean(resolvedAudit), "audit row");
+}
+
 async function scenario28Pages() {
   console.log("\n— Сценарий 28: read-only smoke страниц планирования");
   const url = new URL(BASE);
@@ -1373,6 +1587,7 @@ async function main() {
   await scenario21ApplyCampaign(svc, prisma);
   await scenario24ChannelVariant(svc, prisma);
   await scenario25PublicationPackage(svc, prisma);
+  await scenario29NotificationInbox(svc, prisma);
 
   let pagesOk = true;
   try {
