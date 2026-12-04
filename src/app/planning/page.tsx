@@ -88,6 +88,8 @@ export default async function StrategyPage() {
         description="Личный блог может обходиться без коммерческой частоты — задайте только то, что реально нужно."
       >
         <ActionForm action={saveStrategyAction} submitLabel="Сохранить стратегию">
+          <input type="hidden" name="expectedVersion" value={strategy?.version ?? 0} />
+
           <div className="grid gap-3">
             <label className="block">
               <span className="mb-1 block text-xs text-fog">Главная цель</span>

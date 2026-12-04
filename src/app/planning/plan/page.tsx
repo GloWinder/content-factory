@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { getDefaultProjectOrNull } from "@/lib/project";
 import { PageHeader, Section, EmptyState, StatusBadge, LinkButton } from "@/components/ui";
 import { PLAN_HORIZON_LABELS, SLOT_STATUS_LABELS, type PlanHorizon, type SlotStatus } from "@/lib/content-plan";
-import { generateContentPlanAction } from "@/actions/content-plan";
+import { generateContentPlanAction, approveContentPlanAction } from "@/actions/content-plan";
 import { ActionForm } from "@/components/action-form";
 import { formatDateTime } from "@/lib/format";
 
@@ -79,12 +79,13 @@ export default async function PlanPage() {
               <input
                 name="operationKey"
                 required
-                defaultValue={`auto-${new Date().toISOString().slice(0, 10)}`}
+                minLength={3}
+                placeholder="например: декабрь-промо-блог"
                 className="input font-mono text-xs"
                 maxLength={120}
               />
               <span className="mt-1 block text-[10px] text-fog/70">
-                Одинаковый ключ не создаст дубликат: повторный запуск безопасен.
+                Осмысленный ключ — идентичность операции. Одинаковый ключ не создаст дубликат: повторный запуск безопасен.
               </span>
             </label>
           </div>
@@ -120,6 +121,30 @@ export default async function PlanPage() {
               </div>
             ))}
           </div>
+
+          {latestPlan && latestPlan.status === "DRAFT" && (
+            <Section
+              title="Утвердить план"
+              description="Если план опирается на неподтверждённое исследование, утверждение потребует явной причины принятия риска — она фиксируется в журнале аудита."
+            >
+              <ActionForm action={approveContentPlanAction} submitLabel="Утвердить план">
+                <input type="hidden" name="planId" value={latestPlan.id} />
+                <label className="block">
+                  <span className="mb-1 block text-xs text-fog">Причина принятия риска (если нет исследования)</span>
+                  <textarea
+                    name="riskReason"
+                    rows={2}
+                    className="input"
+                    placeholder="Например: план основан на прошлом утверждённом исследовании той же аудитории"
+                    maxLength={500}
+                  />
+                  <span className="mt-1 block text-[10px] text-fog/70">
+                    Обязательна, если хотя бы одно место плана не подтверждено исследованием.
+                  </span>
+                </label>
+              </ActionForm>
+            </Section>
+          )}
 
           {latestPlan && (
             <Section

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  adaptBodyForChannel,
+  channelProfile,
   PLAN_HORIZONS,
   PLAN_HORIZON_LABELS,
   SLOT_IMAGE_STATUSES,
@@ -195,5 +197,119 @@ describe("evaluateSlotReadiness", () => {
       publicationAllowed: true,
     });
     expect(checks.every((c) => c.status === "ready")).toBe(true);
+  });
+});
+
+describe("channelProfile: определение площадки по имени", () => {
+  it("telegram/тг/телеграм распознаются по вхождению", () => {
+    expect(channelProfile("Telegram-канал", "medium").key).toBe("telegram");
+    expect(channelProfile("тг проекта", "medium").key).toBe("telegram");
+  });
+
+  it("MAX и ВКонтакте распознаются отдельно", () => {
+    expect(channelProfile("MAX мессенджер", "medium").key).toBe("max");
+    expect(channelProfile("ВКонтакте сообщество", "medium").key).toBe("vk");
+  });
+
+  it("неизвестная площадка → generic с описанием по длине", () => {
+    expect(channelProfile("одноклассники", "short").key).toBe("generic");
+    expect(channelProfile("одноклассники", "short").description).toContain("Краткая версия");
+    expect(channelProfile("что-то", "long").description).toContain("Полная версия");
+  });
+});
+
+describe("adaptBodyForChannel: детерминированная адаптация без model calls", () => {
+  const longText = [
+    "Первый абзац: вводная часть материала про настольные лампы и вечерний свет, который не утомляет глаза. Мы собрали наблюдения за несколько недель и описываем их подробно, чтобы читатель получил полную картину.",
+    "Второй абзац: практические наблюдения и детали, которые важны читателю при выборе лампы для рабочего стола и для чтения вечером. Здесь больше текста, чтобы адаптация считалась безопасной.",
+    "Третий абзац: выводы и следующий шаг для того, кто дочитал материал до конца и хочет применить наблюдения на практике без лишних затрат.",
+    "Четвёртый абзац: подробности и дополнительные оговорки, которые в короткой версии не нужны, но в полной версии материала полезны читателю.",
+  ].join("\n\n");
+
+  it("пустой исходник → body=null, честная причина ручной адаптации", () => {
+    const result = adaptBodyForChannel({ channelName: "Telegram", title: "Т", markdown: "" });
+    expect(result.body).toBeNull();
+    expect(result.reason).toContain("ручная адаптация");
+    expect(result.applied).toEqual([]);
+  });
+
+  it("слишком короткий исходник → body=null, без выдуманного текста", () => {
+    const result = adaptBodyForChannel({
+      channelName: "Telegram",
+      title: "Т",
+      markdown: "Совсем короткий текст.",
+    });
+    expect(result.body).toBeNull();
+    expect(result.reason).toContain("слишком короткий");
+    expect(result.reason).toContain("ручная адаптация");
+  });
+
+  it("telegram: первые 2 абзаца, markdown убран, детерминированно", () => {
+    const first = adaptBodyForChannel({
+      channelName: "Telegram",
+      title: "Т",
+      markdown: longText,
+    });
+    const second = adaptBodyForChannel({
+      channelName: "Telegram",
+      title: "Т",
+      markdown: longText,
+    });
+    expect(first.body).toBeTruthy();
+    expect(first.body).toBe(second.body);
+    expect(first.applied).toContain("взяты первые 2 абзаца");
+    expect(first.applied).toContain("убрана markdown-разметка");
+    const paras = first.body!.split("\n\n");
+    expect(paras.length).toBeLessThanOrEqual(2);
+  });
+
+  it("telegram: явный CTA добавляется ровно один раз в конец", () => {
+    const result = adaptBodyForChannel({
+      channelName: "Telegram",
+      title: "Т",
+      markdown: longText,
+      ctaText: "Запишитесь заранее",
+    });
+    expect(result.body).toBeTruthy();
+    expect(result.body!.endsWith("Запишитесь заранее")).toBe(true);
+    expect(result.body!.split("Запишитесь заранее").length - 1).toBe(1);
+    expect(result.applied).toContain("добавлен единственный CTA");
+  });
+
+  it("MAX: первый абзац как анонс", () => {
+    const result = adaptBodyForChannel({ channelName: "MAX", title: "Т", markdown: longText });
+    expect(result.body).toBeTruthy();
+    expect(result.applied).toContain("взят первый абзац (анонс)");
+    expect(result.body!.split("\n\n").length).toBeLessThanOrEqual(2);
+  });
+
+  it("ВКонтакте: сохранённая структура + место для изображения", () => {
+    const result = adaptBodyForChannel({ channelName: "ВКонтакте", title: "Т", markdown: longText });
+    expect(result.body).toBeTruthy();
+    expect(result.applied).toContain("сохранена структура абзацев");
+    expect(result.body).toContain("Изображение и ссылка добавляются при публикации");
+  });
+
+  it("markdown-заголовки и эмфаз не попадают в адаптированный текст", () => {
+    const withMarkdown =
+      "# Заголовок\n\nАбзац с **жирным** и [ссылкой](https://example.com) в тексте.\n\n" +
+      "Ещё один абзац с текстом: чтобы адаптация под Telegram считалась безопасной, исходный материал " +
+      "должен содержать достаточный объём текста — правила требуют минимум триста символов источника, " +
+      "иначе площадочная версия потребует ручной работы редактора, а не автоматического сокращения.";
+    const result = adaptBodyForChannel({
+      channelName: "Telegram",
+      title: "Т",
+      markdown: withMarkdown,
+    });
+    expect(result.body).toBeTruthy();
+    expect(result.body).not.toContain("#");
+    expect(result.body).not.toContain("**");
+    expect(result.body).toContain("ссылкой (https://example.com)");
+  });
+
+  it("возвращаемые метрики длины согласованы с телом", () => {
+    const result = adaptBodyForChannel({ channelName: "MAX", title: "Т", markdown: longText });
+    expect(result.bodyChars).toBe(result.body!.length);
+    expect(result.sourceChars).toBe(longText.trim().length);
   });
 });

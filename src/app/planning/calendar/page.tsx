@@ -1,7 +1,16 @@
 import { prisma } from "@/lib/db";
 import { getDefaultProjectOrNull } from "@/lib/project";
 import { PageHeader, Section, EmptyState, StatusBadge, LinkButton } from "@/components/ui";
-import { SLOT_STATUS_LABELS, type SlotStatus } from "@/lib/content-plan";
+import {
+  SLOT_STATUSES,
+  SLOT_STATUS_LABELS,
+  findSlotConflict,
+  type SlotStatus,
+} from "@/lib/content-plan";
+import { formatDateTime } from "@/lib/format";
+import { moveSlotAction, transitionSlotAction, updateSlotAction } from "@/actions/content-plan";
+import { excludeFromCampaignAction } from "@/actions/campaigns";
+import { ActionForm, ActionButton } from "@/components/action-form";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Контент-календарь" };
@@ -39,16 +48,37 @@ export default async function CalendarPage({
   const fromDate = from ? new Date(from) : startOfWeek(new Date());
   if (Number.isNaN(fromDate.getTime())) fromDate.setTime(startOfWeek(new Date()).getTime());
 
-  const slots = await prisma.contentPlanSlot.findMany({
-    where: { projectId: project.id },
-    orderBy: { scheduledAt: "asc" },
-    include: {
-      channel: { select: { name: true } },
-      campaign: { select: { name: true } },
-      article: { select: { title: true } },
-    },
-    take: 500,
-  });
+  const [slots, channels, topics] = await Promise.all([
+    prisma.contentPlanSlot.findMany({
+      where: { projectId: project.id },
+      orderBy: { scheduledAt: "asc" },
+      include: {
+        channel: { select: { id: true, name: true } },
+        campaign: { select: { id: true, name: true } },
+        article: { select: { id: true, title: true } },
+      },
+      take: 500,
+    }),
+    prisma.channel.findMany({
+      where: { projectId: project.id },
+      select: { id: true, name: true },
+      orderBy: { priority: "asc" },
+    }),
+    prisma.topic.findMany({
+      where: { projectId: project.id },
+      select: { id: true, title: true },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+  ]);
+
+  const conflict = findSlotConflict(
+    slots.map((slot) => ({
+      id: slot.id,
+      channelId: slot.channelId,
+      scheduledAt: slot.scheduledAt,
+    })),
+  );
 
   if (slots.length === 0) {
     return (
@@ -91,6 +121,8 @@ export default async function CalendarPage({
     }
   }
 
+  const nearest = slots.slice(0, 30);
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
       <PageHeader
@@ -102,9 +134,18 @@ export default async function CalendarPage({
             <LinkButton href="/planning/calendar?view=week">Неделя</LinkButton>
             <LinkButton href="/planning/calendar?view=month">Месяц</LinkButton>
             <LinkButton href="/planning/plan">Контент-план</LinkButton>
+            <LinkButton href="/planning/queue">Очередь</LinkButton>
           </>
         }
       />
+
+      {conflict && (
+        <div className="mb-6 rounded-lg border border-rose/25 bg-rose/10 px-3 py-2 text-[11px] text-rose">
+          Конфликт расписания: два места канала «
+          {channels.find((c) => c.id === conflict.channelId)?.name ?? "—"}» на{" "}
+          {formatDateTime(conflict.at)}. Перенесите одно из них (см. действия ниже).
+        </div>
+      )}
 
       <Section title={view === "week" ? "Неделя" : "Месяц"}>
         <div className="grid grid-cols-7 gap-1 sm:gap-2">
@@ -178,23 +219,111 @@ export default async function CalendarPage({
               </tr>
             </thead>
             <tbody>
-              {slots.slice(0, 50).map((slot) => (
+              {nearest.map((slot) => (
                 <tr key={slot.id}>
-                  <td className="text-fog-2">{slot.scheduledAt.toLocaleString("ru-RU")}</td>
+                  <td className="text-fog-2">{formatDateTime(slot.scheduledAt)}</td>
                   <td className="text-[11px] text-fog">{slot.channel?.name ?? "—"}</td>
-                  <td className="text-[11px] text-fog">{slot.article?.title ?? "не создан"}</td>
+                  <td className="text-[11px] text-fog">
+                    {slot.article ? (
+                      <a href={`/articles/${slot.article.id}`} className="underline decoration-line hover:text-paper">
+                        {slot.article.title}
+                      </a>
+                    ) : (
+                      "не создан"
+                    )}
+                  </td>
                   <td className="text-[11px] text-fog">
                     {slot.campaign ? slot.campaign.name : slot.campaignExcluded ? "исключён" : "—"}
                   </td>
                   <td>
-                    <StatusBadge
-                      status={SLOT_STATUS_LABELS[slot.status as SlotStatus] ?? slot.status}
-                    />
+                    <StatusBadge status={SLOT_STATUS_LABELS[slot.status as SlotStatus] ?? slot.status} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      </Section>
+
+      <Section
+        title="Действия с местами"
+        description="Перенос даты, смена канала, темы, статуса и исключение из кампании. Текст и тема материала не затрагиваются."
+      >
+        <div className="grid gap-3">
+          {nearest.map((slot) => (
+            <div key={slot.id} className="panel p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12px] text-paper">
+                  {formatDateTime(slot.scheduledAt)} · {slot.channel?.name ?? "без канала"}
+                  {slot.campaign ? ` · кампания «${slot.campaign.name}»` : ""}
+                </div>
+                <StatusBadge status={SLOT_STATUS_LABELS[slot.status as SlotStatus] ?? slot.status} />
+              </div>
+              <div className="grid gap-2 lg:grid-cols-2">
+                <ActionForm action={moveSlotAction} submitLabel="Перенести" className="rounded border border-line-soft p-2.5">
+                  <input type="hidden" name="slotId" value={slot.id} />
+                  <label className="block">
+                    <span className="mb-1 block text-[10px] text-fog">Новая дата и время</span>
+                    <input name="scheduledAt" type="datetime-local" required className="input !py-1.5 text-xs" />
+                  </label>
+                </ActionForm>
+
+                <ActionForm action={transitionSlotAction} submitLabel="Сменить статус" className="rounded border border-line-soft p-2.5">
+                  <input type="hidden" name="slotId" value={slot.id} />
+                  <label className="block">
+                    <span className="mb-1 block text-[10px] text-fog">Статус</span>
+                    <select name="status" defaultValue={slot.status} className="input !py-1.5 text-xs">
+                      {SLOT_STATUSES.map((slotStatus) => (
+                        <option key={slotStatus} value={slotStatus}>
+                          {SLOT_STATUS_LABELS[slotStatus as SlotStatus] ?? slotStatus}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </ActionForm>
+
+                <ActionForm action={updateSlotAction} submitLabel="Сменить канал/тему" className="rounded border border-line-soft p-2.5">
+                  <input type="hidden" name="slotId" value={slot.id} />
+                  <div className="grid gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] text-fog">Канал</span>
+                      <select name="channelId" defaultValue={slot.channelId ?? ""} className="input !py-1.5 text-xs">
+                        <option value="">— без канала —</option>
+                        {channels.map((channel) => (
+                          <option key={channel.id} value={channel.id}>{channel.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] text-fog">Тема</span>
+                      <select name="topicId" defaultValue={slot.topicId ?? ""} className="input !py-1.5 text-xs">
+                        <option value="">— не выбрана —</option>
+                        {topics.map((topic) => (
+                          <option key={topic.id} value={topic.id}>{topic.title.slice(0, 60)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </ActionForm>
+
+                {slot.campaign ? (
+                  <div className="flex items-start">
+                    <ActionButton
+                      action={excludeFromCampaignAction}
+                      fields={{ slotId: slot.id }}
+                      label="Исключить из кампании"
+                      variant="ghost"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ))}
+          {slots.length > nearest.length && (
+            <p className="text-[11px] text-fog">
+              Показаны первые {nearest.length} мест из {slots.length}.
+            </p>
+          )}
         </div>
       </Section>
     </main>

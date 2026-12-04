@@ -61,7 +61,7 @@ export const SLOT_STATUS_TONES: Record<SlotStatus, string> = {
   BLOCKED: "border-rose/30 bg-rose/10 text-rose",
 };
 
-/** Research basis слота: честное происхождение предложения. */
+/** Research basis слота: честное происхождение предложения (у каждого слота свой). */
 export type SlotResearchBasis = {
   researchRunId: string | null;
   researchType: string | null;
@@ -71,6 +71,16 @@ export type SlotResearchBasis = {
   reason: string;
   /** true — предложение не подтверждено актуальным исследованием. */
   unconfirmed: boolean;
+  /** Per-slot уточнение: потребность аудитории, лежащая в основе слота. */
+  audienceId?: string | null;
+  /** Per-slot уточнение: боль, лежащая в основе слота. */
+  painPointId?: string | null;
+  /** Per-slot уточнение: контентный пробел, лежащий в основе слота. */
+  gapId?: string | null;
+  /** Уровень доказательности боли (EXPERT/DATA/UNKNOWN…). */
+  evidenceLevel?: string | null;
+  /** Уверенность в основании: high/medium/low. */
+  confidence?: "high" | "medium" | "low";
 };
 
 /** Дефолтный research basis, когда исследования нет: без выдумывания. */
@@ -281,5 +291,194 @@ export function channelProfileRules(
     cta: null,
     description:
       targetLength === "long" ? "Полная версия материала." : "Средняя версия материала.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Детерминированная адаптация текста под площадку (без model calls).
+// Исходный markdown материала не меняется: адаптация создаёт новый текст.
+// ---------------------------------------------------------------------------
+
+/** Профиль площадки для адаптации body. */
+export type ChannelProfile = {
+  key: "telegram" | "max" | "vk" | "generic";
+  label: string;
+  cta: string | null;
+  description: string;
+  /** Целевая длина адаптированного текста (символы). */
+  maxChars: number;
+  /** Минимальная длина исходного текста, ниже которой адаптация небезопасна. */
+  minSourceChars: number;
+};
+
+export function channelProfile(channelName: string, targetLength: string): ChannelProfile {
+  const name = `${channelName}`.toLowerCase();
+  if (name.includes("telegram") || name.includes("тг") || name.includes("телег")) {
+    return {
+      key: "telegram",
+      label: "Telegram",
+      cta: "Один главный призыв к действию в конце.",
+      description: "Компактнее и личнее: 2–3 абзаца, разговорный тон, один главный CTA.",
+      maxChars: 900,
+      minSourceChars: 300,
+    };
+  }
+  if (name.includes("max") || name.includes("макс")) {
+    return {
+      key: "max",
+      label: "MAX",
+      cta: "Короткий призыв: узнать подробности.",
+      description: "Короткий анонс или напоминание: один абзац и один ясный следующий шаг.",
+      maxChars: 450,
+      minSourceChars: 200,
+    };
+  }
+  if (name.includes("vk") || name.includes("вконт") || name.includes("вк ")) {
+    return {
+      key: "vk",
+      label: "ВКонтакте",
+      cta: "Поделитесь мнением в комментариях.",
+      description:
+        "Более полный текст: структурированные абзацы, CTA, место для изображения и ссылки.",
+      maxChars: 1600,
+      minSourceChars: 400,
+    };
+  }
+  return {
+    key: "generic",
+    label: "Площадка",
+    cta: null,
+    description:
+      targetLength === "long"
+        ? "Полная версия материала."
+        : targetLength === "short"
+          ? "Краткая версия материала."
+          : "Средняя версия материала.",
+    maxChars: targetLength === "short" ? 600 : 4000,
+    minSourceChars: 150,
+  };
+}
+
+/** Убираем markdown-разметку, которая не работает в соцсетях. */
+function stripMarkdown(markdown: string): string {
+  return markdown
+    .replace(/^#\s+.*/gm, "")
+    .replace(/^#{2,6}\s+(.*)$/gm, "$1")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
+    .replace(/[*_>`]+/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+export type AdaptedBody = {
+  /** Готовый текст площадки или null, если безопасная адаптация невозможна. */
+  body: string | null;
+  reason: string;
+  applied: string[];
+  sourceChars: number;
+  bodyChars: number;
+};
+
+/**
+ * Детерминированная адаптация body под площадку. Никаких model calls:
+ * только воспроизводимые текстовые преобразования. Если исходный текст
+ * слишком короткий или пустой — body = null и честная причина
+ * «Требуется ручная адаптация» (фиктивный текст не создаём).
+ */
+export function adaptBodyForChannel(input: {
+  channelName: string;
+  title: string;
+  markdown: string;
+  ctaText?: string | null;
+}): AdaptedBody {
+  const profile = channelProfile(input.channelName, "medium");
+  const applied: string[] = [];
+  const source = input.markdown ?? "";
+  const sourceChars = source.trim().length;
+
+  if (sourceChars === 0) {
+    return {
+      body: null,
+      reason: "Исходный материал не содержит текста. Требуется ручная адаптация.",
+      applied: [],
+      sourceChars: 0,
+      bodyChars: 0,
+    };
+  }
+
+  if (sourceChars < profile.minSourceChars) {
+    return {
+      body: null,
+      reason:
+        `Исходный текст слишком короткий (${sourceChars} симв. из ${profile.minSourceChars} ` +
+        `необходимых для безопасной адаптации под «${profile.label}»). Требуется ручная адаптация.`,
+      applied: [],
+      sourceChars,
+      bodyChars: 0,
+    };
+  }
+
+  const clean = stripMarkdown(source);
+  const paras = splitParagraphs(clean);
+  const cta = input.ctaText?.trim() || null;
+  let body: string;
+
+  if (profile.key === "telegram") {
+    body = paras.slice(0, 2).join("\n\n");
+    applied.push("взяты первые 2 абзаца", "убрана markdown-разметка", "ссылки развёрнуты в текст");
+    if (cta) {
+      body = `${body}\n\n${cta}`;
+      applied.push("добавлен единственный CTA");
+    }
+  } else if (profile.key === "max") {
+    body = paras[0] ?? clean.slice(0, profile.maxChars);
+    applied.push("взят первый абзац (анонс)", "убрана markdown-разметка");
+    if (cta) {
+      body = `${body}\n\n${cta}`;
+      applied.push("добавлен один ясный следующий шаг");
+    }
+  } else if (profile.key === "vk") {
+    const parts: string[] = [];
+    let length = 0;
+    for (const p of paras) {
+      if (length + p.length > profile.maxChars - 200) break;
+      parts.push(p);
+      length += p.length + 2;
+    }
+    body = parts.join("\n\n");
+    applied.push(
+      "сохранена структура абзацев",
+      "убрана markdown-разметка",
+      "ссылки развёрнуты в текст",
+    );
+    if (cta) {
+      body = `${body}\n\n${cta}`;
+      applied.push("добавлен CTA к дискуссии");
+    }
+    body = `${body}\n\n📷 Изображение и ссылка добавляются при публикации.`;
+    applied.push("оставлено место для изображения и ссылки");
+  } else {
+    body = clean;
+    applied.push("убрана markdown-разметка", "ссылки развёрнуты в текст");
+  }
+
+  if (body.length > profile.maxChars) {
+    body = `${body.slice(0, profile.maxChars - 1).trimEnd()}…`;
+    applied.push(`текст обрезан до ${profile.maxChars} симв.`);
+  }
+
+  return {
+    body,
+    reason: `Детерминированная адаптация под «${profile.label}» (${profile.description})`,
+    applied,
+    sourceChars,
+    bodyChars: body.length,
   };
 }
