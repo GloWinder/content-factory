@@ -2827,6 +2827,7 @@ model ContentPlan {
   periodEnd      DateTime
   horizon        String   @default("month")
   status         String   @default("DRAFT")
+  version        Int      @default(0)
   generatorKey   String?
   provenanceJson String   @default("{}")
   createdAt      DateTime @default(now())

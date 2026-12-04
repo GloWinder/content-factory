@@ -69,9 +69,34 @@ export const DECISION_ACTIONS = [
 export type DecisionAction = (typeof DECISION_ACTIONS)[number];
 
 /**
+ * Явный результат закрытия запроса согласования — неструктурированный summary
+ * НЕ является источником результата. Пишется в audit типизированно.
+ */
+export const DECISION_RESULTS = [
+  "APPLIED",
+  "CANCELED",
+  "POSTPONED",
+  "CHANGES_REQUESTED",
+  "REJECTED",
+] as const;
+
+export type DecisionResult = (typeof DECISION_RESULTS)[number];
+
+/** Сопоставление решения → явный результат закрытия запроса. */
+export function decisionResult(decision: DecisionAction): DecisionResult {
+  if (decision === "APPROVE" || decision === "APPROVE_WITH_NOTES") return "APPLIED";
+  if (decision === "REQUEST_CHANGES") return "CHANGES_REQUESTED";
+  if (decision === "REJECT") return "REJECTED";
+  if (decision === "CANCEL") return "CANCELED";
+  return "POSTPONED"; // POSTPONE / OPEN_IN_APP (не применяет решение к сущности).
+}
+
+/**
  * Действия, допустимые из внешних каналов (TG/MAX/email) — §8.
  * Публикация из сообщения разрешена ТОЛЬКО как подтверждение готового
  * неизменившегося Publication Package с expectedVersion (проверяет resolver).
+ * CANCEL отменяет ЗАПРОС согласования, но НЕ выполняет действие над сущностью
+ * (не утверждает, не отклоняет, не публикует, не меняет бюджет/credentials).
  */
 export const SAFE_EXTERNAL_DECISIONS: readonly DecisionAction[] = [
   "APPROVE",
@@ -80,6 +105,7 @@ export const SAFE_EXTERNAL_DECISIONS: readonly DecisionAction[] = [
   "REJECT",
   "POSTPONE",
   "OPEN_IN_APP",
+  "CANCEL",
 ];
 
 /**
@@ -270,6 +296,36 @@ export function correlationCode(): string {
   return `CF-${code}`;
 }
 
+/** Число попыток генерации уникального корреляционного кода при коллизии. */
+export const CORRELATION_COLLISION_MAX_ATTEMPTS = 8;
+
+export type CorrelationCodeResult =
+  | { ok: true; code: string }
+  | { ok: false; code: "correlation_collision"; message: string };
+
+/**
+ * Сгенерировать УНИКАЛЬНЫЙ в пределах проекта correlation code (D6).
+ * При коллизии — повторная генерация ограниченное число раз; при исчерпании
+ * попыток возвращает типизированную ошибку (не переиспользует чужой код молча).
+ * Уникальность проверяется по payload существующих notification-event Job
+ * (отдельного DB-unique нет — проверка безопасна и не требует миграции).
+ */
+export async function nextUniqueCorrelationCode(db: Db, projectId: string): Promise<CorrelationCodeResult> {
+  for (let attempt = 0; attempt < CORRELATION_COLLISION_MAX_ATTEMPTS; attempt += 1) {
+    const candidate = correlationCode();
+    const existing = await db.job.findFirst({
+      where: { projectId, type: NOTIFICATION_JOB_TYPE, payload: { contains: candidate } },
+      select: { id: true },
+    });
+    if (!existing) return { ok: true, code: candidate };
+  }
+  return {
+    ok: false,
+    code: "correlation_collision",
+    message: "Не удалось сгенерировать уникальный корреляционный код за допустимое число попыток.",
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Порт NotificationConnector (§12). Коннектор НЕ применяет решение —
 // только доставляет, аутентифицирует источник и нормализует ответ.
@@ -361,7 +417,8 @@ export type InboxServiceResult<T = undefined> =
 
 export const NOTIFICATION_JOB_TYPE = "notification-event";
 
-type Db = Prisma.TransactionClient | PrismaClient;
+/** Клиент БД: PrismaClient или транзакционный клиент (для атомарного разрешения). */
+export type Db = Prisma.TransactionClient | PrismaClient;
 
 type EmitEventInput = {
   projectId: string;
@@ -425,7 +482,11 @@ export async function emitNotificationEventService(
 
   const actionRequired = input.actionRequired ?? false;
   const priority = input.priority ?? policy.defaultPriority;
-  const correlationId = correlationCode();
+  const correlation = await nextUniqueCorrelationCode(db, input.projectId);
+  if (!correlation.ok) {
+    return { ok: false, message: correlation.message, code: correlation.code };
+  }
+  const correlationId = correlation.code;
   const event: NotificationEvent = {
     id: "pending",
     projectId: input.projectId,
@@ -499,12 +560,24 @@ export async function emitNotificationEventService(
   };
 }
 
-/** Прочитать NotificationEvent из Job-строки. */
+/** Прочитать NotificationEvent из Job-строки (восстанавливает даты из JSON). */
 export function readEvent(job: { id: string; payload: string | null }): NotificationEvent | null {
   if (!job.payload) return null;
   try {
-    const parsed = JSON.parse(job.payload) as NotificationEvent;
-    return { ...parsed, id: job.id };
+    const parsed = JSON.parse(job.payload) as Partial<NotificationEvent>;
+    const asDate = (v: unknown): Date | null => {
+      if (v instanceof Date) return v;
+      if (typeof v === "string" && v) return new Date(v);
+      return null;
+    };
+    return {
+      ...(parsed as NotificationEvent),
+      id: job.id,
+      createdAt: asDate(parsed.createdAt) ?? new Date(),
+      dueAt: asDate(parsed.dueAt),
+      expiresAt: asDate(parsed.expiresAt),
+      resolvedAt: asDate(parsed.resolvedAt),
+    };
   } catch {
     return null;
   }
@@ -514,7 +587,18 @@ export function readEvent(job: { id: string; payload: string | null }): Notifica
 export function readDecisionRequest(event: NotificationEvent): DecisionRequest | null {
   const request = (event.provenance as { decisionRequest?: unknown }).decisionRequest;
   if (!request || typeof request !== "object") return null;
-  return request as DecisionRequest;
+  const parsed = request as Partial<DecisionRequest>;
+  const asDate = (v: unknown): Date | null => {
+    if (v instanceof Date) return v;
+    if (typeof v === "string" && v) return new Date(v);
+    return null;
+  };
+  return {
+    ...(parsed as DecisionRequest),
+    dueAt: asDate(parsed.dueAt),
+    expiresAt: asDate(parsed.expiresAt),
+    resolvedAt: asDate(parsed.resolvedAt),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -638,7 +722,7 @@ export function validateDecisionRequest(input: {
       message: `Решение «${input.decision}» не предусмотрено для этого запроса.`,
     };
   }
-  if (!SAFE_EXTERNAL_DECISIONS.includes(input.decision) && input.decision !== "CANCEL") {
+  if (!SAFE_EXTERNAL_DECISIONS.includes(input.decision)) {
     return {
       ok: false,
       code: "unsafe_action",
@@ -656,9 +740,62 @@ export function validateDecisionRequest(input: {
 }
 
 /**
+ * Полный типизированный набор audit-полей для закрытия решения (D1).
+ * actorId/actorType — из ExecutionContext; expectedVersion/operationId — из
+ * DecisionRequest (НЕ из клиентского ввода); result — явный (не summary).
+ */
+export type DecisionResolvedAuditDetails = {
+  actorId: string;
+  actorType: string;
+  projectId: string;
+  requestId: string | null;
+  entityType: string;
+  entityId: string;
+  expectedVersion: number | null;
+  operationId: string | null;
+  decision: DecisionAction;
+  reason: string | null;
+  result: DecisionResult;
+  correlationId: string;
+  resolvedAt: string;
+  timestamp: string;
+};
+
+/** Единый builder audit-деталей закрытия решения — разные решения не формируют несовместимый audit. */
+export function buildDecisionResolvedAuditDetails(input: {
+  ctx: ExecutionContext;
+  event: NotificationEvent;
+  request: DecisionRequest | null;
+  decision: DecisionAction;
+  reason?: string | null;
+  result: DecisionResult;
+  resolvedAt: Date;
+}): DecisionResolvedAuditDetails {
+  const ts = input.resolvedAt.toISOString();
+  return {
+    actorId: input.ctx.actorId,
+    actorType: input.ctx.actorType,
+    projectId: input.ctx.projectId,
+    requestId: input.request?.id ?? null,
+    entityType: input.event.entityType,
+    entityId: input.event.entityId,
+    expectedVersion: input.request?.expectedVersion ?? input.event.entityVersion ?? null,
+    operationId: input.request?.operationId ?? null,
+    decision: input.decision,
+    reason: input.reason ?? null,
+    result: input.result,
+    correlationId: input.event.correlationId,
+    resolvedAt: ts,
+    timestamp: ts,
+  };
+}
+
+/**
  * Закрыть решение: событие получает resolvedAt/resolution, request — статус,
- * Job завершается, audit пишется. Вызывается ТОЛЬКО после успешного
- * применения решения доменным сервисом.
+ * Job завершается, audit пишется с полным набором полей (D1). Вызывается
+ * ТОЛЬКО после успешного применения решения доменным сервисом. Атомарность
+ * обеспечивает вызывающий контур: передавая tx, он выполняет apply+close в
+ * одной транзакции.
  */
 export async function markDecisionResolved(
   db: Db,
@@ -668,6 +805,9 @@ export async function markDecisionResolved(
     decision: DecisionAction;
     reason?: string | null;
     appliedMessage: string;
+    result?: DecisionResult;
+    /** Терминальный статус request: CANCEL → CANCELLED, иначе RESOLVED. */
+    requestStatus?: "RESOLVED" | "CANCELLED";
   },
 ): Promise<InboxServiceResult> {
   const job = await db.job.findFirst({
@@ -679,6 +819,9 @@ export async function markDecisionResolved(
 
   const now = new Date();
   const request = readDecisionRequest(event);
+  const result = input.result ?? decisionResult(input.decision);
+  const requestStatus =
+    input.requestStatus ?? (input.decision === "CANCEL" ? "CANCELLED" : "RESOLVED");
   const updatedEvent: NotificationEvent = {
     ...event,
     resolvedAt: now,
@@ -689,7 +832,7 @@ export async function markDecisionResolved(
   const updatedRequest: DecisionRequest | null = request
     ? {
         ...request,
-        status: "RESOLVED",
+        status: requestStatus,
         resolvedBy: input.ctx.actorId,
         resolvedAt: now,
         resolutionReason: input.reason ?? null,
@@ -719,16 +862,64 @@ export async function markDecisionResolved(
     entityType: "notificationEvent",
     entityId: job.id,
     summary: `Решение «${input.decision}» применено: ${input.appliedMessage}`,
-    details: {
+    details: buildDecisionResolvedAuditDetails({
+      ctx: input.ctx,
+      event,
+      request,
       decision: input.decision,
-      reason: input.reason ?? null,
-      correlationId: event.correlationId,
-      entityId: event.entityId,
-      requestId: input.ctx.requestId,
-    },
+      reason: input.reason,
+      result,
+      resolvedAt: now,
+    }),
   });
 
   return { ok: true, message: "Решение зафиксировано, событие закрыто." };
+}
+
+/**
+ * Идемпотентно закрыть ВСЕ открытые (waiting-user) события согласования для
+ * сущности — используется при прямом утверждении из приложения (например,
+ * approveContentPlanService) для подчистки связанных DecisionRequest/BLOCKED
+ * событий. Уже закрытые события не трогаются (новый audit не создаётся).
+ */
+export async function closeOpenDecisionsForEntity(
+  db: Db,
+  input: {
+    ctx: ExecutionContext;
+    projectId: string;
+    entityType: string;
+    entityId: string;
+    resolution: DecisionAction;
+    appliedMessage: string;
+    result?: DecisionResult;
+  },
+): Promise<InboxServiceResult<{ closed: number }>> {
+  const jobs = await db.job.findMany({
+    where: {
+      projectId: input.projectId,
+      type: NOTIFICATION_JOB_TYPE,
+      relatedType: input.entityType,
+      relatedId: input.entityId,
+      status: "waiting-user",
+    },
+  });
+
+  let closed = 0;
+  for (const job of jobs) {
+    const event = readEvent(job);
+    if (!event || event.resolvedAt) continue; // идемпотентно: уже закрытое — не трогаем.
+    const res = await markDecisionResolved(db, {
+      ctx: input.ctx,
+      eventId: job.id,
+      decision: input.resolution,
+      reason: null,
+      appliedMessage: input.appliedMessage,
+      result: input.result,
+    });
+    if (res.ok) closed += 1;
+  }
+
+  return { ok: true, message: `Закрыто открытых решений по сущности: ${closed}.`, data: { closed } };
 }
 
 // ---------------------------------------------------------------------------
@@ -736,11 +927,19 @@ export async function markDecisionResolved(
 // ---------------------------------------------------------------------------
 
 /**
- * dispatchDueNotifications — будущая worker-операция: находит события с
- * наступившим dueAt, ещё не решённые и не истёкшие, и доставляет их через
+ * Маркер в deliveryStatus события: «напоминание к сроку уже доставлено».
+ * Обеспечивает идемпотентность dispatchDueNotifications: повторный прогон
+ * не доставляет дубль (не создаёт новых Job/доставок).
+ */
+const DUE_DISPATCH_MARKER = "due-dispatch";
+
+/**
+ * dispatchDueNotifications — worker-операция: находит события с наступившим
+ * dueAt, ещё не решённые и не истёкшие, и доставляет их через
  * зарегистрированные коннекторы в порядке PREFERRED_CHANNEL_ORDER.
  * Сейчас зарегистрирован только in-app (реальная доставка уже выполнена
- * записью в Job); напоминания/эскалация — следующий этап. model calls: 0.
+ * записью в Job); напоминания/эскалация — следующий этап. Идемпотентно по
+ * deliveryStatus-маркеру. model calls: 0, публикации: 0.
  */
 export async function dispatchDueNotifications(
   db: Db,
@@ -750,6 +949,7 @@ export async function dispatchDueNotifications(
     dueCount: number;
     dispatched: number;
     skippedResolved: number;
+    skippedAlreadyDispatched: number;
     channels: string[];
   }>
 > {
@@ -771,6 +971,7 @@ export async function dispatchDueNotifications(
 
   let dispatched = 0;
   let skippedResolved = 0;
+  let skippedAlreadyDispatched = 0;
   const channels = new Set<string>();
 
   for (const job of jobs) {
@@ -778,6 +979,10 @@ export async function dispatchDueNotifications(
     if (!event) continue;
     if (event.resolvedAt) {
       skippedResolved += 1;
+      continue;
+    }
+    if (event.deliveryStatus[DUE_DISPATCH_MARKER]) {
+      skippedAlreadyDispatched += 1;
       continue;
     }
     if (event.expiresAt && event.expiresAt.getTime() < now.getTime()) continue;
@@ -794,6 +999,19 @@ export async function dispatchDueNotifications(
       if (result.delivered) {
         channels.add(channelName);
         dispatched += 1;
+        // Идемпотентность: помечаем доставку в payload события.
+        await db.job.update({
+          where: { id: job.id },
+          data: {
+            payload: JSON.stringify({
+              ...event,
+              deliveryStatus: {
+                ...event.deliveryStatus,
+                [DUE_DISPATCH_MARKER]: new Date(now.getTime()).toISOString(),
+              },
+            }),
+          },
+        });
         break; // один канал на событие, резервный — только при отсутствии реакции.
       }
     }
@@ -802,6 +1020,12 @@ export async function dispatchDueNotifications(
   return {
     ok: true,
     message: `Обработано событий к сроку: ${dispatched} (каналы: ${[...channels].join(", ") || "—"}).`,
-    data: { dueCount: jobs.length, dispatched, skippedResolved, channels: [...channels] },
+    data: {
+      dueCount: jobs.length,
+      dispatched,
+      skippedResolved,
+      skippedAlreadyDispatched,
+      channels: [...channels],
+    },
   };
 }

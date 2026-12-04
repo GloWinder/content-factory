@@ -25,14 +25,17 @@ import {
   type ExecutionContext,
 } from "@/lib/execution-context";
 import {
+  closeOpenDecisionsForEntity,
   createDecisionRequestService,
-  emitNotificationEventService,
   markDecisionResolved,
   readDecisionRequest,
   readEvent,
   validateDecisionRequest,
   NOTIFICATION_JOB_TYPE,
+  type Db,
   type DecisionAction,
+  type DecisionRequest,
+  type NotificationEvent,
 } from "@/lib/notification-inbox";
 import {
   parseCampaignBoundary,
@@ -552,10 +555,10 @@ export async function generateContentPlanService(
       });
 
       // Notification & Decision Inbox (ADR-007): блокер утверждения плана
-      // формирует ЕДИНОЕ событие BLOCKED — уведомления не дублируются здесь.
-      // Идемпотентно по dedupeKey (plan-risk:<project>:<plan>).
+      // формирует ЕДИНЫЙ DecisionRequest (actionRequired) — уведомления не
+      // дублируются здесь. Идемпотентно по dedupeKey (plan-risk:<project>:<plan>).
       if (unconfirmed) {
-        await emitNotificationEventService(tx, {
+        const emitted = await createDecisionRequestService(tx, {
           projectId: project.id,
           ctx: input.ctx,
           eventType: "decision-required.content-plan.risk",
@@ -565,13 +568,29 @@ export async function generateContentPlanService(
             "План опирается на неподтверждённое исследование: утверждение требует явной причины риска.",
           entityType: "contentPlan",
           entityId: plan.id,
-          entityVersion: 0,
-          actionRequired: true,
-          availableActions: ["APPROVE", "REQUEST_CHANGES", "REJECT", "OPEN_IN_APP"],
+          entityVersion: plan.version,
+          question: `Утвердить план «${plan.name}» с принятием риска неподтверждённого исследования?`,
+          preview: null,
+          expectedVersion: plan.version,
+          allowedDecisions: [
+            "APPROVE_WITH_NOTES",
+            "REQUEST_CHANGES",
+            "REJECT",
+            "POSTPONE",
+            "OPEN_IN_APP",
+            "CANCEL",
+          ],
+          requiresReason: ["APPROVE_WITH_NOTES", "REQUEST_CHANGES"],
+          assignedApprover: null,
           dedupeKey: `plan-risk:${project.id}:${plan.id}`,
           operationId: generatorKey,
           provenance: { needsRiskAcceptance: true, researchRunId },
         });
+        if (!emitted.ok) {
+          // Атомарность: при невозможности сформировать решение (например,
+          // исчерпание корреляционного кода) генерация плана отменяется целиком.
+          throw new Error(`notification decision request failed: ${emitted.code ?? emitted.message}`);
+        }
       }
 
       return {
@@ -633,6 +652,67 @@ function safeJsonParse<T>(value: string, fallback: T): T {
 // Утверждение плана: принятие риска при неподтверждённом исследовании.
 // ---------------------------------------------------------------------------
 
+type PlanApprovalShape = {
+  id: string;
+  name: string;
+  provenanceJson: string;
+};
+
+/** Tx-aware ядро утверждения плана (без отдельной транзакции). */
+async function applyApproveContentPlanTx(
+  tx: Db,
+  plan: PlanApprovalShape,
+  riskReason: string | null,
+  unconfirmed: boolean,
+  ctx: ExecutionContext,
+): Promise<void> {
+  await tx.contentPlan.update({
+    where: { id: plan.id },
+    data: {
+      status: "ACTIVE",
+      provenanceJson: JSON.stringify({ ...safeJsonParse(plan.provenanceJson, {}), riskReason: riskReason || null }),
+    },
+  });
+  await recordAudit(tx, {
+    projectId: ctx.projectId,
+    actor: ctx.actorId,
+    action: "contentPlan.approve",
+    entityType: "contentPlan",
+    entityId: plan.id,
+    summary: `План «${plan.name}» утверждён${unconfirmed ? " с принятым риском" : ""}`,
+    details: { riskReason: riskReason || null, unconfirmed },
+  });
+}
+
+/** Tx-aware фиксация «изменения запрошены» / «отклонено» без утверждения плана. */
+async function recordContentPlanDecisionTx(
+  tx: Db,
+  plan: PlanApprovalShape,
+  action: "contentPlan.requestChanges" | "contentPlan.reject",
+  reason: string,
+  ctx: ExecutionContext,
+): Promise<void> {
+  const isReject = action === "contentPlan.reject";
+  const field = isReject ? "rejectionReason" : "changesRequested";
+  await tx.contentPlan.update({
+    where: { id: plan.id },
+    data: {
+      provenanceJson: JSON.stringify({ ...safeJsonParse(plan.provenanceJson, {}), [field]: reason }),
+    },
+  });
+  await recordAudit(tx, {
+    projectId: ctx.projectId,
+    actor: ctx.actorId,
+    action,
+    entityType: "contentPlan",
+    entityId: plan.id,
+    summary: isReject
+      ? `План «${plan.name}» отклонён: ${reason}`
+      : `По плану «${plan.name}» запрошены изменения: ${reason}`,
+    details: { reason },
+  });
+}
+
 export async function approveContentPlanService(input: {
   projectId: string;
   planId: string;
@@ -658,18 +738,17 @@ export async function approveContentPlanService(input: {
   }
 
   await prisma.$transaction(async (tx) => {
-    await tx.contentPlan.update({
-      where: { id: plan.id },
-      data: { status: "ACTIVE", provenanceJson: JSON.stringify({ ...safeJsonParse(plan.provenanceJson, {}), riskReason: riskReason || null }) },
-    });
-    await recordAudit(tx, {
+    await applyApproveContentPlanTx(tx, plan, riskReason || null, unconfirmed, input.ctx);
+    // D2: прямое утверждение из приложения идемпотентно закрывает связанные
+    // DecisionRequest / BLOCKED NotificationEvent (повтор — без нового audit).
+    await closeOpenDecisionsForEntity(tx, {
+      ctx: input.ctx,
       projectId: input.projectId,
-      actor: input.ctx.actorId,
-      action: "contentPlan.approve",
       entityType: "contentPlan",
       entityId: plan.id,
-      summary: `План «${plan.name}» утверждён${unconfirmed ? " с принятым риском" : ""}`,
-      details: { riskReason: riskReason || null, unconfirmed },
+      resolution: "APPROVE_WITH_NOTES",
+      appliedMessage: "план утверждён напрямую из приложения",
+      result: "APPLIED",
     });
   });
 
@@ -869,6 +948,11 @@ export async function moveSlotService(input: {
       where: { id: slot.id },
       data: { scheduledAt: newDate, manualOverride: true },
     });
+    // Версия плана растёт при изменении состава — защита от устаревшего решения (§7).
+    await tx.contentPlan.update({
+      where: { id: slot.planId },
+      data: { version: { increment: 1 } },
+    });
     await recordAudit(tx, {
       projectId: input.projectId,
       actor: input.ctx.actorId,
@@ -897,6 +981,11 @@ export async function transitionSlotService(input: {
     await tx.contentPlanSlot.update({
       where: { id: slot.id },
       data: { status: input.status, manualOverride: true },
+    });
+    // Изменение статуса слота меняет состав плана — защита от устаревшего решения (§7).
+    await tx.contentPlan.update({
+      where: { id: slot.planId },
+      data: { version: { increment: 1 } },
     });
     await recordAudit(tx, {
       projectId: input.projectId,
@@ -928,6 +1017,10 @@ export async function deleteSlotService(input: {
 
   await prisma.$transaction(async (tx) => {
     await tx.contentPlanSlot.delete({ where: { id: slot.id } });
+    await tx.contentPlan.update({
+      where: { id: slot.planId },
+      data: { version: { increment: 1 } },
+    });
     await recordAudit(tx, {
       projectId: input.projectId,
       actor: input.ctx.actorId,
@@ -974,6 +1067,10 @@ export async function updateSlotService(input: {
 
   await prisma.$transaction(async (tx) => {
     await tx.contentPlanSlot.update({ where: { id: slot.id }, data });
+    await tx.contentPlan.update({
+      where: { id: slot.planId },
+      data: { version: { increment: 1 } },
+    });
     await recordAudit(tx, {
       projectId: input.projectId,
       actor: input.ctx.actorId,
@@ -1701,6 +1798,76 @@ export function setDeliveryAdapter(adapter: DeliveryAdapter): void {
   deliveryAdapter = adapter;
 }
 
+type PackageApprovalShape = {
+  id: string;
+  title: string;
+  channel: string;
+  channelId: string | null;
+  scheduledAt: Date | null;
+  operationId: string | null;
+  provenanceJson: string;
+};
+
+/** Tx-aware ядро утверждения комплекта (без вызова delivery-шва). */
+async function applyApprovePublicationPackageTx(
+  tx: Db,
+  pkg: PackageApprovalShape,
+  ctx: ExecutionContext,
+): Promise<void> {
+  await tx.publicationPackage.update({
+    where: { id: pkg.id },
+    data: {
+      approvalStatus: "APPROVED",
+      approvedBy: ctx.actorId,
+      approvedAt: new Date(),
+    },
+  });
+  await recordAudit(tx, {
+    projectId: ctx.projectId,
+    actor: ctx.actorId,
+    action: "publicationPackage.approve",
+    entityType: "publicationPackage",
+    entityId: pkg.id,
+    summary: `Комплект «${pkg.title}» (${pkg.channel}) утверждён пользователем`,
+    details: {
+      operationId: pkg.operationId,
+      published: false,
+      delivery: { adapter: deliveryAdapter.name, delivered: false },
+      execution: executionContextForAudit(ctx),
+    },
+  });
+}
+
+/** Tx-aware ядро возврата комплекта на доработку. */
+async function applyRejectPublicationPackageTx(
+  tx: Db,
+  pkg: PackageApprovalShape,
+  reason: string,
+  ctx: ExecutionContext,
+): Promise<void> {
+  await tx.publicationPackage.update({
+    where: { id: pkg.id },
+    data: {
+      approvalStatus: "PENDING",
+      approvedBy: null,
+      approvedAt: null,
+      version: { increment: 1 },
+      provenanceJson: JSON.stringify({
+        ...safeJsonParse(pkg.provenanceJson, {}),
+        rejectionReason: reason,
+      }),
+    },
+  });
+  await recordAudit(tx, {
+    projectId: ctx.projectId,
+    actor: ctx.actorId,
+    action: "publicationPackage.reject",
+    entityType: "publicationPackage",
+    entityId: pkg.id,
+    summary: `Комплект «${pkg.title}» возвращён на доработку: ${reason}`,
+  });
+}
+
 export async function approvePublicationPackageService(input: {
   projectId: string;
   packageId: string;
@@ -1713,30 +1880,7 @@ export async function approvePublicationPackageService(input: {
     return ok("Комплект уже утверждён. Публикация не выполняется на этом этапе.");
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.publicationPackage.update({
-      where: { id: pkg.id },
-      data: {
-        approvalStatus: "APPROVED",
-        approvedBy: input.ctx.actorId,
-        approvedAt: new Date(),
-      },
-    });
-    await recordAudit(tx, {
-      projectId: input.projectId,
-      actor: input.ctx.actorId,
-      action: "publicationPackage.approve",
-      entityType: "publicationPackage",
-      entityId: pkg.id,
-      summary: `Комплект «${pkg.title}» (${pkg.channel}) утверждён пользователем`,
-      details: {
-        operationId: pkg.operationId,
-        published: false,
-        delivery: { adapter: deliveryAdapter.name, delivered: false },
-        execution: executionContextForAudit(input.ctx),
-      },
-    });
-  });
+  await prisma.$transaction(async (tx) => applyApprovePublicationPackageTx(tx, pkg, input.ctx));
 
   // DeliveryAdapter: вызов шва доставки. Сейчас — заглушка без публикации.
   const delivery = await deliveryAdapter.deliver({
@@ -1815,7 +1959,178 @@ export async function updatePublicationPackageService(input: {
 // (Telegram/MAX/email) парсят команду и вызывают ЭТОТ сервис — отдельной
 // бизнес-логики на канал не создаётся. Проверки §7: projectId, entityId,
 // expectedVersion, статус request, expiresAt, actor, допустимость действия.
+// Применение решения + закрытие запроса + закрытие события + audit — ОДНА
+// транзакция (D4): не бывает «сущность применена, а запрос PENDING».
 // ---------------------------------------------------------------------------
+
+type ResolveDecisionInput = {
+  projectId: string;
+  decision: DecisionAction;
+  reason?: string | null;
+} & WithExecutionContext;
+
+async function resolvePublicationPackageDecision(
+  eventId: string,
+  event: NotificationEvent,
+  request: DecisionRequest | null,
+  input: ResolveDecisionInput,
+): Promise<ServiceResult> {
+  return prisma.$transaction(async (tx) => {
+    const pkg = await tx.publicationPackage.findFirst({
+      where: { id: event.entityId, projectId: input.projectId },
+    });
+    if (!pkg) return fail("Комплект не найден.", { code: "not_found" });
+
+    // §7: версия изменилась после отправки на согласование — старое решение НЕ применяется.
+    if (request && pkg.version !== request.expectedVersion) {
+      return fail(
+        "Комплект изменился после отправки на согласование. Откройте актуальную версию.",
+        { code: "stale" },
+      );
+    }
+
+    if (input.decision === "APPROVE" || input.decision === "APPROVE_WITH_NOTES") {
+      await applyApprovePublicationPackageTx(tx, pkg, input.ctx);
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason: input.reason,
+        appliedMessage: "комплект утверждён",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение применено: комплект утверждён. Отправка на площадку — отдельный этап.");
+    }
+
+    if (input.decision === "REQUEST_CHANGES" || input.decision === "REJECT") {
+      const reason = (input.reason ?? "").trim() || "Изменения запрошены решением по уведомлению.";
+      await applyRejectPublicationPackageTx(tx, pkg, reason, input.ctx);
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason,
+        appliedMessage: "комплект возвращён на доработку",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение применено: комплект возвращён на доработку.");
+    }
+
+    if (input.decision === "POSTPONE") {
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason: input.reason,
+        appliedMessage: "решение отложено",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение зафиксировано: вопрос отложен.");
+    }
+
+    return fail(`Решение «${input.decision}» не поддерживается этим запросом.`, {
+      code: "not_allowed",
+    });
+  });
+}
+
+async function resolveContentPlanDecision(
+  eventId: string,
+  event: NotificationEvent,
+  request: DecisionRequest | null,
+  input: ResolveDecisionInput,
+): Promise<ServiceResult> {
+  return prisma.$transaction(async (tx) => {
+    const plan = await tx.contentPlan.findFirst({
+      where: { id: event.entityId, projectId: input.projectId },
+      include: { slots: { select: { researchBasisJson: true } } },
+    });
+    if (!plan) return fail("План не найден.", { code: "not_found" });
+
+    // §7: план изменился после отправки на согласование — старое решение НЕ применяется.
+    if (request && plan.version !== request.expectedVersion) {
+      return fail(
+        "План изменился после отправки на согласование. Откройте актуальную версию.",
+        { code: "stale" },
+      );
+    }
+
+    const unconfirmed = plan.slots.some((slot) => {
+      const basis = safeJsonParse<SlotResearchBasis>(slot.researchBasisJson, noResearchBasis());
+      return basis.unconfirmed;
+    });
+
+    if (input.decision === "APPROVE_WITH_NOTES") {
+      const riskReason = (input.reason ?? "").trim();
+      if (riskReason.length < 10) {
+        return fail("APPROVE_WITH_NOTES требует причину принятия риска (минимум 10 символов).", {
+          code: "reason_required",
+          fieldErrors: { riskReason: ["Укажите причину принятия риска."] },
+        });
+      }
+      await applyApproveContentPlanTx(tx, plan, riskReason, unconfirmed, input.ctx);
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason: riskReason,
+        appliedMessage: "план утверждён с принятым риском",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение применено: план утверждён с зафиксированной причиной риска.");
+    }
+
+    if (input.decision === "REQUEST_CHANGES") {
+      const reason = (input.reason ?? "").trim();
+      if (reason.length < 5) {
+        return fail("REQUEST_CHANGES требует причину (минимум 5 символов).", {
+          code: "reason_required",
+        });
+      }
+      await recordContentPlanDecisionTx(tx, plan, "contentPlan.requestChanges", reason, input.ctx);
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason,
+        appliedMessage: "план возвращён на доработку (изменения запрошены)",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение применено: изменения запрошены, план доступен для новой версии.");
+    }
+
+    if (input.decision === "REJECT") {
+      const reason = (input.reason ?? "").trim() || "План отклонён решением по уведомлению.";
+      await recordContentPlanDecisionTx(tx, plan, "contentPlan.reject", reason, input.ctx);
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason,
+        appliedMessage: "план отклонён",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение применено: план отклонён.");
+    }
+
+    if (input.decision === "POSTPONE") {
+      const closed = await markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId,
+        decision: input.decision,
+        reason: input.reason,
+        appliedMessage: "решение по плану отложено",
+      });
+      if (!closed.ok) return fail(closed.message, { code: closed.code });
+      return ok("Решение зафиксировано: вопрос по плану отложен.");
+    }
+
+    return fail(`Решение «${input.decision}» не поддерживается этим запросом.`, {
+      code: "not_allowed",
+    });
+  });
+}
+
 export async function resolvePlanningDecisionService(input: {
   projectId: string;
   eventId: string;
@@ -1849,77 +2164,34 @@ export async function resolvePlanningDecisionService(input: {
     return ok("Откройте актуальную версию в приложении и примите решение там.");
   }
 
-  if (event.entityType !== "publicationPackage") {
-    return fail("Resolver планирования не обрабатывает сущность «" + event.entityType + "». Нужен доменный resolver этой сущности.", { code: "unsupported_entity" });
-  }
-
-  const pkg = await prisma.publicationPackage.findFirst({
-    where: { id: event.entityId, projectId: input.projectId },
-  });
-  if (!pkg) return fail("Комплект не найден.", { code: "not_found" });
-
-  // §7: версия изменилась после отправки на согласование — старое решение
-  // НЕ применяется, ответ честный.
-  if (request && pkg.version !== request.expectedVersion) {
-    return fail(
-      "Комплект изменился после отправки на согласование. Откройте актуальную версию.",
-      { code: "stale" },
+  // CANCEL (D3): отменяет запрос согласования, НЕ выполняет действие над
+  // целевой сущностью, закрывает связанное уведомление, result=CANCELED.
+  if (input.decision === "CANCEL") {
+    const closed = await prisma.$transaction((tx) =>
+      markDecisionResolved(tx, {
+        ctx: input.ctx,
+        eventId: job.id,
+        decision: input.decision,
+        reason: input.reason,
+        appliedMessage: "запрос согласования отменён (сущность не изменена)",
+        result: "CANCELED",
+        requestStatus: "CANCELLED",
+      }),
     );
+    if (!closed.ok) return fail(closed.message, { code: closed.code });
+    return ok("Решение зафиксировано: запрос отменён, сущность не изменена.");
   }
 
-  if (input.decision === "APPROVE" || input.decision === "APPROVE_WITH_NOTES") {
-    const applied = await approvePublicationPackageService({
-      projectId: input.projectId,
-      packageId: pkg.id,
-      ctx: input.ctx,
-    });
-    if (!applied.ok) return applied;
-    const closed = await markDecisionResolved(prisma, {
-      ctx: input.ctx,
-      eventId: job.id,
-      decision: input.decision,
-      reason: input.reason,
-      appliedMessage: "комплект утверждён",
-    });
-    if (!closed.ok) return fail(closed.message);
-    return ok("Решение применено: комплект утверждён. Отправка на площадку — отдельный этап.");
+  if (event.entityType === "publicationPackage") {
+    return resolvePublicationPackageDecision(job.id, event, request, input);
   }
-
-  if (input.decision === "REQUEST_CHANGES" || input.decision === "REJECT") {
-    const reason = (input.reason ?? "").trim() || "Изменения запрошены решением по уведомлению.";
-    const applied = await rejectPublicationPackageService({
-      projectId: input.projectId,
-      packageId: pkg.id,
-      reason,
-      ctx: input.ctx,
-    });
-    if (!applied.ok) return applied;
-    const closed = await markDecisionResolved(prisma, {
-      ctx: input.ctx,
-      eventId: job.id,
-      decision: input.decision,
-      reason,
-      appliedMessage: "комплект возвращён на доработку",
-    });
-    if (!closed.ok) return fail(closed.message);
-    return ok("Решение применено: комплект возвращён на доработку.");
+  if (event.entityType === "contentPlan") {
+    return resolveContentPlanDecision(job.id, event, request, input);
   }
-
-  if (input.decision === "POSTPONE") {
-    const closed = await markDecisionResolved(prisma, {
-      ctx: input.ctx,
-      eventId: job.id,
-      decision: input.decision,
-      reason: input.reason,
-      appliedMessage: "решение отложено",
-    });
-    if (!closed.ok) return fail(closed.message);
-    return ok("Решение зафиксировано: вопрос отложен.");
-  }
-
-  return fail(`Решение «${input.decision}» не поддерживается этим запросом.`, {
-    code: "not_allowed",
-  });
+  return fail(
+    "Resolver планирования не обрабатывает сущность «" + event.entityType + "». Нужен доменный resolver этой сущности.",
+    { code: "unsupported_entity" },
+  );
 }
 
 export async function rejectPublicationPackageService(input: {
@@ -1937,29 +2209,9 @@ export async function rejectPublicationPackageService(input: {
     });
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.publicationPackage.update({
-      where: { id: pkg.id },
-      data: {
-        approvalStatus: "PENDING",
-        approvedBy: null,
-        approvedAt: null,
-        version: { increment: 1 },
-        provenanceJson: JSON.stringify({
-          ...safeJsonParse(pkg.provenanceJson, {}),
-          rejectionReason: input.reason.trim(),
-        }),
-      },
-    });
-    await recordAudit(tx, {
-      projectId: input.projectId,
-      actor: input.ctx.actorId,
-      action: "publicationPackage.reject",
-      entityType: "publicationPackage",
-      entityId: pkg.id,
-      summary: `Комплект «${pkg.title}» возвращён на доработку: ${input.reason.trim()}`,
-    });
-  });
+  await prisma.$transaction(async (tx) =>
+    applyRejectPublicationPackageTx(tx, pkg, input.reason.trim(), input.ctx),
+  );
 
   return ok("Комплект возвращён на доработку.");
 }
