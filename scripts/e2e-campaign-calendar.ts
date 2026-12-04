@@ -1,533 +1,1273 @@
 #!/usr/bin/env node
 /**
- * Safe E2E для этапа CAMPAIGN CALENDAR (Content Campaigns, Content Plan,
- * Calendar, Material Queue, Publication Package).
+ * E2E для CAMPAIGN CALENDAR через ПРОИЗВОДСТВЕННЫЙ контур
+ * (src/lib/planning-service.ts — единственный путь изменения данных
+ * планирования; prisma напрямую — только fixture setup/cleanup).
  *
- * Сценарии:
- *  1. Личный блог (PERSONAL_BLOG): стратегия RECOMMENDATIONS_ONLY, генерация
- *     плана без исследования — честная пометка «не подтверждено исследованием».
- *  2. Канал умного дома: план на неделю с утверждённым исследованием —
- *     слоты подтверждены, конфликт времени обнаруживается.
- *  3. Салон красоты (CLIENT_MULTICHANNEL, MAX/TG/VK): «Новогодняя запись» —
- *     каждый 3-й материал с мягким упоминанием, 1 акционный в неделю,
- *     запрет гарантий результата, восстановление обычного плана после окончания.
- *  4. Кампания до/в/после периода: вставки только внутри [startAt; endAt];
- *     после endAt новые вставки не создаются.
- *  5. Исключение материала из кампании (manual override) и перенос слота
- *     с конфликтом времени.
- *  6. Версия для площадки (Telegram/MAX/VK) — детерминированные правила,
- *     исходный материал не мутируется.
- *  7. Публикационный комплект: подготовка черновика без отправки,
- *     повторный submit не создаёт дубликат.
- *  8. Read-only smoke локальных страниц (/planning, /planning/plan,
- *     /planning/calendar, /planning/queue, /planning/campaigns).
+ * Сценарии ТЗ: стратегия (транзакция/версии/идемпотентность/NEEDS_UPDATE/
+ * optimistic check/impact preview), генерация плана (кампании по статусу/
+ * датам/таймзоне/каналам/темам/exclusions/priority, campaignId в слотах,
+ * standalone-слоты, per-slot research basis), идемпотентность generatorKey,
+ * запрет auto-дата, утверждение плана с причиной риска, семантика кампаний
+ * (SELECTED_RUBRICS, SELECTED_TOPICS, MANUAL_PLACEMENT, STANDALONE_ONLY,
+ * EVERY_N, MIXED; границы периода в таймзоне кампании, детерминизм
+ * нескольких кампаний), слоты (перенос с конфликтом, статусы, удаление,
+ * изоляция), применение кампании к материалу (вариант без мутации исходника,
+ * идемпотентность), исключение, preview, версии площадок (детерминированные,
+ * без model calls), публикационные комплекты (полный черновик PENDING,
+ * фактическое отклонение дубля по operationId, утверждение ≠ публикация,
+ * version++, cross-project).
  *
- * Все записи — только в изолированную test DB (DATABASE_URL задаётся до
- * запуска). Реальные model calls: 0. Публикации: 0.
+ * Все записи — только в изолированную test DB (E2E_DATABASE_URL задаётся
+ * ДО запуска, до импорта lib-модулей). Retained DB data/content-factory.db
+ * запрещена и отклоняется на старте. Реальные model calls: 0. Публикации: 0.
  *
- * BASE фиксируется до динамических импортов lib-модулей (см. e2e-ux-phase-b.ts).
+ * BASE для read-only smoke страниц фиксируется до динамических импортов
+ * (см. e2e-ux-phase-b.ts).
  */
-import type { CampaignDomain } from "../src/lib/campaign";
 
+const DB_URL = (process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL ?? "").trim();
 const BASE = process.env.CONTENT_FACTORY_BASE_URL?.trim() || "http://127.0.0.1:3187";
 
-type CampaignModule = typeof import("../src/lib/campaign");
-type ContentPlanModule = typeof import("../src/lib/content-plan");
+// --- Безопасность БД: изолированная test DB обязательна. ------------------
+if (!DB_URL) {
+  console.error("E2E: задайте E2E_DATABASE_URL (file:...test.db с применёнными миграциями).");
+  process.exit(1);
+}
+const normalizedDb = DB_URL.toLowerCase().replace(/\\/g, "/");
+if (normalizedDb.includes("content-factory.db") && !normalizedDb.includes("opencode")) {
+  console.error("E2E: DATABASE_URL указывает на retained БД data/content-factory.db — запрещено.");
+  process.exit(1);
+}
+process.env.DATABASE_URL = DB_URL;
+process.env.CONTENT_FACTORY_MODEL_BACKED_ENABLED = "false";
+
+type PlanningServiceModule = typeof import("../src/lib/planning-service");
+type ServiceResult<T> = import("../src/lib/planning-service").ServiceResult<T>;
+type StrategyInput = import("../src/lib/planning-service").StrategyInput;
 type PrismaClient = import("@prisma/client").PrismaClient;
+
+const slugStamp = `${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
+const createdProjects: string[] = [];
 
 function check(name: string, ok: boolean, detail: string) {
   console.log(`${ok ? "✓" : "✗"} ${name}: ${detail}`);
   if (!ok) throw new Error(`${name}: ${detail}`);
 }
 
-/** Салон красоты: доменная кампания «Новогодняя запись». */
-function newYearCampaign(overrides: Partial<CampaignDomain> = {}): CampaignDomain {
+function unwrap<T>(name: string, result: ServiceResult<T>): NonNullable<T> {
+  if (!result.ok) throw new Error(`${name}: не прошёл — ${result.message}`);
+  if (result.data === undefined || result.data === null) {
+    throw new Error(`${name}: нет data`);
+  }
+  return result.data as NonNullable<T>;
+}
+
+function expectFail(
+  name: string,
+  result: ServiceResult<unknown>,
+  detail: string,
+  expectedCode?: string,
+) {
+  const failed = !result.ok;
+  const codeMatch = expectedCode === undefined || (result as { code?: string }).code === expectedCode;
+  check(
+    name,
+    failed && codeMatch,
+    `${failed ? "ожидаемо отклонено" : "неожиданный успех"} — ${detail} (${result.message}; code=${(result as { code?: string }).code ?? "—"})`,
+  );
+}
+
+type Svc = PlanningServiceModule;
+type Prisma = PrismaClient;
+
+// --- Fixture helpers (единственное место с прямой записью через prisma). --
+
+async function mkProject(prisma: Prisma, name: string, projectType: string) {
+  const project = await prisma.project.create({
+    data: { name, slug: `e2e-cc-${slugStamp}-${name}`, projectType, environment: "TEST" },
+  });
+  createdProjects.push(project.id);
+  return project;
+}
+
+function strategyInput(overrides: Partial<StrategyInput> = {}): StrategyInput {
   return {
-    id: "e2e-campaign-new-year",
-    name: "Новогодняя запись",
-    campaignType: "SEASONAL",
-    status: "ACTIVE",
-    startAt: new Date("2026-12-01T00:00:00Z"),
-    endAt: new Date("2027-01-08T23:59:59Z"),
-    enabled: true,
-    recurrenceMode: "MIXED",
-    everyNMaterials: 3,
-    standalonePerWeek: 1,
-    maxMentions: null,
-    channelIds: [],
-    rubricIds: [],
-    topicIds: [],
-    forbiddenClaims: ["гарантия результата", "гарантируем результат"],
-    requiredClaims: [],
-    offerText: "Запись на новогодние даты открыта",
-    callToAction: "Запишитесь заранее",
-    afterEndAction: "RETURN_TO_BASE_PLAN",
+    goal: "Регулярные публикации для аудитории",
+    planningHorizon: "week",
+    planningHorizonWeeks: 1,
+    rubrics: ["заметки"],
+    channelFrequency: {},
+    evergreenRatio: 60,
+    promotionalMaxShare: 20,
+    preferredDays: ["mon", "wed"],
+    automationLevel: "RECOMMENDATIONS_ONLY",
     ...overrides,
   };
 }
 
-async function createFixtureProject(prisma: PrismaClient, key: string, name: string) {
-  return prisma.project.create({
+async function mkCampaign(
+  prisma: Prisma,
+  projectId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return prisma.campaign.create({
     data: {
-      name,
-      slug: `e2e-cc-${key}-${Date.now()}`,
-      projectType: key === "salon" ? "CLIENT_MULTICHANNEL" : key === "smarthome" ? "PRODUCT_CHANNEL" : "PERSONAL_BLOG",
-      environment: "LOCAL",
+      projectId,
+      name: "Кампания E2E",
+      campaignType: "SEASONAL",
+      status: "ACTIVE",
+      startAt: new Date("2026-12-01T00:00:00.000Z"),
+      endAt: new Date("2027-01-08T23:59:59.000Z"),
+      timezone: "Europe/Moscow",
+      priority: 3,
+      enabled: true,
+      offerText: "Запись открыта",
+      callToAction: "Запишитесь заранее",
+      recurrenceMode: "MIXED",
+      everyNMaterials: 3,
+      standalonePerWeek: 1,
+      channelIdsJson: "[]",
+      topicIdsJson: "[]",
+      rubricIdsJson: "[]",
+      forbiddenClaimsJson: JSON.stringify(["гарантия результата"]),
+      afterEndAction: "RETURN_TO_BASE_PLAN",
+      ...overrides,
     },
   });
 }
 
-async function scenario1BlogStrategyAndPlan(plan: ContentPlanModule, prisma: PrismaClient) {
-  console.log("\n— Сценарий 1: личный блог — стратегия и план без исследования");
-  const project = await createFixtureProject(prisma, "blog", `E2E-CC блог ${Date.now()}`);
-  await prisma.contentStrategy.create({
-    data: {
-      projectId: project.id,
-      planningHorizon: "week",
-      planningHorizonWeeks: 1,
-      rubricsJson: JSON.stringify(["заметки"]),
-      channelFrequencyJson: JSON.stringify({}),
-      evergreenRatio: 50,
-      promotionalMaxShare: 20,
-      preferredDaysJson: JSON.stringify(["mon"]),
-      automationLevel: "RECOMMENDATIONS_ONLY",
-    },
+async function mkArticleWithVersion(
+  prisma: Prisma,
+  projectId: string,
+  title: string,
+  markdown: string,
+) {
+  const article = await prisma.article.create({
+    data: { projectId, title, slug: `e2e-cc-${slugStamp}-${title}`, status: "draft", markdown },
   });
-  const strategy = await prisma.contentStrategy.findUnique({ where: { projectId: project.id } });
-  check("стратегия создана (RECOMMENDATIONS_ONLY)", strategy?.automationLevel === "RECOMMENDATIONS_ONLY", "automationLevel ok");
-
-  // Без исследования: research basis честно помечен как неподтверждённый.
-  const basis = plan.noResearchBasis();
-  check(
-    "без исследования — честная пометка",
-    basis.unconfirmed && basis.reason.includes("не подтверждено актуальным исследованием"),
-    basis.reason,
-  );
-
-  // Идемпотентность генерации: generatorKey.
-  const generatorKey = `plan:${project.id}:e2e-cc-1`;
-  const created = await prisma.contentPlan.create({
-    data: {
-      projectId: project.id,
-      strategyId: strategy!.id,
-      name: `E2E план ${project.id}`,
-      periodStart: new Date("2026-12-07T00:00:00Z"),
-      periodEnd: new Date("2026-12-14T00:00:00Z"),
-      horizon: "week",
-      status: "DRAFT",
-      generatorKey,
-      provenanceJson: "{}",
-    },
+  const version = await prisma.articleVersion.create({
+    data: { articleId: article.id, version: 1, title, markdown, status: "draft" },
   });
-  const duplicate = await prisma.contentPlan.findFirst({ where: { projectId: project.id, generatorKey } });
-  check("повторная генерация с тем же key не создаёт дубликат", duplicate?.id === created.id, "idempotent by generatorKey");
+  return { article, version };
 }
 
-async function scenario2SmartHomePlan(plan: ContentPlanModule, prisma: PrismaClient) {
-  console.log("\n— Сценарий 2: канал умного дома — план на неделю с исследованием");
-  const project = await createFixtureProject(prisma, "smarthome", `E2E-CC умный дом ${Date.now()}`);
+async function mkResearchPool(prisma: Prisma, projectId: string, suffix: string) {
   const run = await prisma.researchRun.create({
     data: {
-      projectId: project.id,
-      name: "Умный дом с нуля",
+      projectId,
+      name: `Исследование ${suffix}`,
       status: "completed",
-      startedAt: new Date(),
+      startedAt: new Date(Date.now() - 5 * 86_400_000),
       completedAt: new Date(Date.now() - 3 * 86_400_000),
       approvedAt: new Date(Date.now() - 3 * 86_400_000),
       source: "manual",
-      region: "Россия",
     },
   });
-  const basis = plan.researchBasisFromRun({
-    id: run.id,
-    researchType: "researchRun",
-    approved: true,
-    completedAt: run.completedAt,
-    maxAgeDays: 90,
-    reason: "Тема предложена на основе исследования «Умный дом с нуля».",
-  });
-  check("исследование подтверждает план", !basis.unconfirmed && basis.researchRunId === run.id, basis.reason);
-
-  // Stale-предупреждение.
-  const stale = plan.researchBasisFromRun({
-    id: run.id,
-    researchType: "researchRun",
-    approved: true,
-    completedAt: new Date(Date.now() - 120 * 86_400_000),
-    maxAgeDays: 90,
-    reason: "Тема предложена на основе исследования.",
-  });
-  check("устаревшее исследование — предупреждение", stale.unconfirmed && stale.reason.includes("устарело"), stale.reason);
-
-  // Конфликт времени в канале.
-  const at = new Date("2026-12-15T10:00:00Z");
-  const conflict = plan.findSlotConflict([
-    { id: "s1", channelId: "tg", scheduledAt: at },
-    { id: "s2", channelId: "tg", scheduledAt: at },
-  ]);
-  check("конфликт слотов в одном канале обнаружен", conflict !== null && conflict.bId === "s2", "conflict found");
-}
-
-async function scenario3SalonNewYear(campaign: CampaignModule, plan: ContentPlanModule, prisma: PrismaClient) {
-  console.log("\n— Сценарий 3: салон красоты — «Новогодняя запись» (каждый 3-й + 1 акционный в неделю)");
-  const project = await createFixtureProject(prisma, "salon", `E2E-CC салон ${Date.now()}`);
-  const channels = await Promise.all(
-    ["MAX", "Telegram", "ВКонтакте"].map((name) =>
-      prisma.channel.create({ data: { projectId: project.id, name, type: "social", priority: 1 } }),
+  const pains = await Promise.all(
+    ["несовместимые устройства", "сложная настройка", "высокая цена ошибки"].map((title, i) =>
+      prisma.painPoint.create({
+        data: {
+          projectId,
+          researchRunId: run.id,
+          title: `${title} ${suffix}`,
+          evidenceLevel: "EXPERT",
+          priority: i + 1,
+        },
+      }),
     ),
   );
-  check("три канала салона", channels.length === 3, channels.map((c) => c.name).join(", "));
+  const needs = await Promise.all(
+    ["простая совместимая система", "понятный план внедрения", "поддержка после покупки"].map((title, i) =>
+      prisma.audienceNeed.create({
+        data: { projectId, researchRunId: run.id, title: `${title} ${suffix}`, priority: i + 1 },
+      }),
+    ),
+  );
+  const gaps = await Promise.all(
+    ["нет сравнения по совместимости", "нет чек-листа запуска"].map((title, i) =>
+      prisma.contentGap.create({
+        data: { projectId, researchRunId: run.id, title: `${title} ${suffix}`, priority: i + 1, opportunity: "материал" },
+      }),
+    ),
+  );
+  return { run, pains, needs, gaps };
+}
 
-  const ny = newYearCampaign();
-  const mid = new Date("2026-12-20T10:00:00Z");
-  check("кампания активна в середине периода", campaign.isCampaignActive(ny, mid), "active mid-period");
+// --- Сценарии. -------------------------------------------------------------
 
-  // Каждый 3-й материал: индексы 2, 5, 8.
-  const slot = () => ({
-    scheduledAt: mid,
-    channelId: channels[0].id,
-    rubric: null,
-    topicId: null,
-    campaignExcluded: false,
+async function scenario1Strategy(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 1–5: стратегия — транзакция, версии, идемпотентность, NEEDS_UPDATE, optimistic check");
+  const project = await mkProject(prisma, "strategy", "PERSONAL_BLOG");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
   });
-  const applied = (index: number) => campaign.effectiveCampaign([ny], slot(), { materialIndex: index })?.applied ?? false;
-  check(
-    "мягкое упоминание — каждый 3-й материал",
-    !applied(0) && !applied(1) && applied(2) && applied(5) && !applied(9),
-    "indexes 2, 5 applied",
-  );
 
-  // 1 акционный в неделю.
-  check(
-    "1 акционный материал в неделю",
-    campaign.standaloneSlotsPerWeek(ny, mid) === 1,
-    `standalonePerWeek = ${campaign.standaloneSlotsPerWeek(ny, mid)}`,
-  );
-
-  // Запрет гарантий результата.
-  check(
-    "запрещённые формулировки зафиксированы",
-    ny.forbiddenClaims.length === 2 && !ny.forbiddenClaims.includes(""),
-    ny.forbiddenClaims.join("; "),
-  );
-
-  // После окончания: обычный план восстанавливается, вставки прекращаются.
-  const after = new Date("2027-01-20T10:00:00Z");
-  const afterSlot = { scheduledAt: after, channelId: channels[0].id, rubric: null, topicId: null, campaignExcluded: false };
-  const afterDecision = campaign.effectiveCampaign([ny], afterSlot, { materialIndex: 2 });
-  const afterEnd = campaign.afterEndBehavior(ny, after);
-  check(
-    "после окончания вставки не создаются, план восстанавливается",
-    !campaign.isCampaignActive(ny, after) && afterDecision === null && afterEnd.ended,
-    afterEnd.description,
-  );
-
-  // Вариант кампании в БД: исходный материал не мутируется.
-  const article = await prisma.article.create({
-    data: { projectId: project.id, title: "Уход за волосами зимой", status: "approved-topic", slug: `e2e-cc-${Date.now()}` },
+  const created = await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
-  const articleBefore = await prisma.article.findUnique({ where: { id: article.id } });
-  const dbCampaign = await prisma.campaign.create({
-    data: {
-      projectId: project.id,
-      name: ny.name,
-      campaignType: ny.campaignType,
-      status: "ACTIVE",
-      startAt: ny.startAt,
-      endAt: ny.endAt,
-      recurrenceMode: ny.recurrenceMode,
-      everyNMaterials: 3,
-      standalonePerWeek: 1,
-      afterEndAction: ny.afterEndAction,
-      channelIdsJson: JSON.stringify([]),
-      rubricIdsJson: JSON.stringify([]),
-      topicIdsJson: JSON.stringify([]),
-      forbiddenClaimsJson: JSON.stringify(ny.forbiddenClaims),
-      requiredClaimsJson: JSON.stringify([]),
-      offerText: ny.offerText,
-      callToAction: ny.callToAction,
-      provenanceJson: JSON.stringify({ createdBy: "e2e" }),
-    },
+  const createdData = unwrap("создание стратегии", created);
+  check("стратегия создана (version 1)", createdData.version === 1, created.message);
+
+  const auditCreated = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "contentStrategy.save" },
   });
-  const variant = await prisma.campaignVariant.create({
-    data: {
-      projectId: project.id,
-      campaignId: dbCampaign.id,
-      sourceArticleId: article.id,
-      articleId: article.id,
-      appliedRulesJson: JSON.stringify({ recurrenceMode: "MIXED", everyNMaterials: 3 }),
-      modifierDiffJson: JSON.stringify({ note: "мягкое упоминание", sourceUnchanged: true }),
-      validUntil: ny.endAt,
-      status: "DRAFT",
-      provenanceJson: JSON.stringify({ createdBy: "e2e", campaign: ny.name }),
-    },
+  check("создание стратегии зафиксировано в аудите", Boolean(auditCreated), "audit row exists");
+
+  const again = await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
-  const articleAfter = await prisma.article.findUnique({ where: { id: article.id } });
+  const againData = unwrap("повторное сохранение", again);
   check(
-    "исходный материал не мутирован (создан CampaignVariant)",
-    articleBefore?.title === articleAfter?.title && articleBefore?.status === articleAfter?.status && Boolean(variant.id),
-    `variant ${variant.id.slice(0, 8)}; source unchanged`,
+    "повторное сохранение без изменений идемпотентно (version не растёт)",
+    againData.unchanged === true && againData.version === 1,
+    again.message,
   );
 
-  // Повторная вставка варианта — дубликат пресекается @@unique.
-  let duplicateRejected = false;
-  try {
-    await prisma.campaignVariant.create({
-      data: {
-        projectId: project.id,
-        campaignId: dbCampaign.id,
-        sourceArticleId: article.id,
-        articleId: article.id,
-        appliedRulesJson: "{}",
-        modifierDiffJson: "{}",
-        status: "DRAFT",
+  // Будущие слоты → NEEDS_UPDATE при изменении стратегии.
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-01",
+    operationKey: "стратегия-доказательство",
+  });
+  const planData = unwrap("план для NEEDS_UPDATE-теста", plan);
+  const slots = await prisma.contentPlanSlot.findMany({
+    where: { planId: planData.planId },
+    orderBy: { scheduledAt: "asc" },
+  });
+  check("слоты будущего периода созданы", slots.length > 0, `${slots.length} slots`);
+
+  const changed = await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({
+      channelFrequency: { [channel.id]: 2 },
+      evergreenRatio: 75,
+      rubrics: ["заметки", "разборы"],
+    }),
+  });
+  const changedData = unwrap("изменение стратегии", changed);
+  check(
+    "изменение стратегии → version++ и будущие слоты NEEDS_UPDATE",
+    changedData.version === 2 && changedData.markedNeedsUpdate === slots.length,
+    `${changed.message} (marked=${changedData.markedNeedsUpdate})`,
+  );
+  const after = await prisma.contentPlanSlot.findMany({ where: { planId: planData.planId } });
+  check(
+    "слоты не удалены, а помечены NEEDS_UPDATE",
+    after.length === slots.length && after.every((s) => s.status === "NEEDS_UPDATE"),
+    `count=${after.length}, status=${after[0]?.status}`,
+  );
+
+  const stale = await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 }, evergreenRatio: 80 }),
+    expectedVersion: 1,
+  });
+  expectFail("optimistic check: устаревшая версия отклонена", stale, "expectedVersion=1, current=2", "stale");
+
+  const preview = await svc.strategyImpactPreviewService(
+    project.id,
+    strategyInput({ channelFrequency: { [channel.id]: 2 }, evergreenRatio: 80 }),
+  );
+  check(
+    "impact preview считает слоты и показывает изменение",
+    preview.slotsTotal === slots.length && preview.unchanged === false,
+    `total=${preview.slotsTotal}, unchanged=${preview.unchanged}`,
+  );
+
+  const personal = await prisma.contentStrategy.findUnique({ where: { projectId: project.id } });
+  check(
+    "PERSONAL_BLOG: promotionalMaxShare сохраняется без автокоммерции",
+    personal?.promotionalMaxShare === 20,
+    `promotionalMaxShare=${personal?.promotionalMaxShare}`,
+  );
+}
+
+async function scenario6PlanGeneration(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 6–9: генерация плана — идемпотентность, auto-дата, research basis, утверждение");
+  const project = await mkProject(prisma, "genplan", "PERSONAL_BLOG");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Телеграм-канал", type: "social", priority: 1 },
+  });
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 3 } }),
+  });
+
+  // БЕЗ исследования: честная пометка + причина риска при утверждении.
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-01",
+    operationKey: "февраль-без-исследования",
+  });
+  const planData = unwrap("план без исследования", plan);
+  check("needsRiskAcceptance=true без исследования", planData.needsRiskAcceptance === true, String(planData.needsRiskAcceptance));
+
+  const slots = await prisma.contentPlanSlot.findMany({
+    where: { planId: planData.planId },
+    orderBy: { scheduledAt: "asc" },
+  });
+  check("3 слота на неделю по частоте стратегии", slots.length === 3, `${slots.length} slots`);
+
+  const bases = slots.map((s) => JSON.parse(s.researchBasisJson) as { reason: string; unconfirmed: boolean });
+  check(
+    "каждый слот честно помечен «не подтверждено»",
+    bases.every((b) => b.unconfirmed && b.reason.includes("исследования нет")),
+    bases[0]?.reason ?? "",
+  );
+
+  const audit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "contentPlan.generate" },
+  });
+  check("генерация плана в аудите", Boolean(audit), "audit row exists");
+
+  // Идемпотентность: тот же operationKey → тот же план, дубликата нет.
+  const rerun = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-01",
+    operationKey: "февраль-без-исследования",
+  });
+  const rerunData = unwrap("повторная генерация", rerun);
+  check(
+    "повторная генерация с тем же ключом возвращает существующий план",
+    rerunData.planId === planData.planId,
+    `${rerun.message} (same id: ${rerunData.planId === planData.planId})`,
+  );
+  const planCount = await prisma.contentPlan.count({ where: { projectId: project.id } });
+  check("дубликат плана не создан", planCount === 1, `count=${planCount}`);
+
+  // Запрет auto-дата как единственной идентичности.
+  const autoDate = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-01",
+    operationKey: "auto-2027-02-01",
+  });
+  expectFail("ключ auto-дата отклонён", autoDate, "auto-2027-02-01");
+
+  const shortKey = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-01",
+    operationKey: "ab",
+  });
+  expectFail("слишком короткий ключ отклонён", shortKey, "ab");
+
+  // Утверждение: risk_required без причины; с причиной — ACTIVE.
+  const noReason = await svc.approveContentPlanService({ projectId: project.id, planId: planData.planId });
+  expectFail("утверждение без причины риска отклонено", noReason, "unconfirmed plan", "risk_required");
+
+  const withReason = await svc.approveContentPlanService({
+    projectId: project.id,
+    planId: planData.planId,
+    riskReason: "Сезонный спрос подтверждён практикой прошлых лет",
+  });
+  check("утверждение с причиной риска прошло", withReason.ok, withReason.message);
+  const approvedPlan = await prisma.contentPlan.findUnique({ where: { id: planData.planId } });
+  check("план ACTIVE, причина в provenance", approvedPlan?.status === "ACTIVE" && approvedPlan.provenanceJson.includes("Сезонный"), "ACTIVE + provenance");
+  const approveAudit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "contentPlan.approve" },
+  });
+  check("утверждение плана в аудите", Boolean(approveAudit), "audit row exists");
+}
+
+async function scenario10ConfirmedResearch(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 10: план с утверждённым исследованием — per-slot research basis");
+  const project = await mkProject(prisma, "research", "PRODUCT_CHANNEL");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  await mkResearchPool(prisma, project.id, "genplan");
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 4 }, automationLevel: "MIXED_CONTROL" }),
+  });
+
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "неделя-с-исследованием",
+  });
+  const planData = unwrap("план с исследованием", plan);
+  check("needsRiskAcceptance=false при подтверждённом исследовании", planData.needsRiskAcceptance === false, String(planData.needsRiskAcceptance));
+
+  const slots = await prisma.contentPlanSlot.findMany({
+    where: { planId: planData.planId },
+    orderBy: { scheduledAt: "asc" },
+  });
+  const bases = slots.map(
+    (s) =>
+      JSON.parse(s.researchBasisJson) as {
+        unconfirmed: boolean;
+        reason: string;
+        painPointId: string | null;
+        audienceId: string | null;
+        gapId: string | null;
+        confidence: string;
       },
-    });
-  } catch {
-    duplicateRejected = true;
-  }
-  check("повторный submit варианта отклонён (@@unique)", duplicateRejected, "unique constraint held");
+  );
+  check(
+    "основание на каждый слот подтверждено исследованием",
+    bases.every((b) => !b.unconfirmed && b.reason.includes("привязана к исследованию")),
+    bases[0]?.reason ?? "",
+  );
+  check(
+    "per-slot basis: слоты привязаны к разным болям (не один общий JSON)",
+    new Set(bases.map((b) => b.painPointId)).size > 1 && bases.every((b) => b.painPointId),
+    `unique pains=${new Set(bases.map((b) => b.painPointId)).size}/${bases.length}`,
+  );
+  check(
+    "per-slot basis: заполнены audienceId/gapId и confidence",
+    bases.every((b) => b.audienceId && b.gapId && ["high", "medium", "low"].includes(b.confidence)),
+    `audience/gap заполнены, confidence=${bases[0]?.confidence}`,
+  );
+  const approve = await svc.approveContentPlanService({ projectId: project.id, planId: planData.planId });
+  check("утверждение без причины риска проходит при подтверждённом исследовании", approve.ok, approve.message);
+}
 
-  // Исключение материала из кампании (manual override).
-  const planRow = await prisma.contentPlan.create({
-    data: {
-      projectId: project.id,
-      name: "Салон: декабрь",
-      periodStart: new Date("2026-12-01T00:00:00Z"),
-      periodEnd: new Date("2027-01-08T00:00:00Z"),
-      horizon: "month",
-      status: "DRAFT",
-      generatorKey: `plan:${project.id}:e2e-salon`,
-      provenanceJson: "{}",
-    },
+async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 11–16: кампании в генерации плана — применимость и детерминизм");
+  const project = await mkProject(prisma, "salon", "CLIENT_MULTICHANNEL");
+  const [tg, max, vk] = await Promise.all(
+    ["Telegram", "MAX", "ВКонтакте"].map((name, i) =>
+      prisma.channel.create({ data: { projectId: project.id, name, type: "social", priority: i + 1 } }),
+    ),
+  );
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [tg.id]: 3, [max.id]: 2, [vk.id]: 1 } }),
   });
-  const slotRow = await prisma.contentPlanSlot.create({
+
+  // MIXED: каждый 3-й + 1 акционный в неделю, только в Telegram.
+  const ny = await mkCampaign(prisma, project.id, {
+    name: "Новогодняя запись",
+    recurrenceMode: "MIXED",
+    everyNMaterials: 3,
+    standalonePerWeek: 1,
+    channelIdsJson: JSON.stringify([tg.id]),
+    startAt: new Date("2027-02-01T00:00:00.000Z"),
+    endAt: new Date("2027-03-01T00:00:00.000Z"),
+  });
+
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "салон-новогодняя",
+  });
+  const planData = unwrap("план салона", plan);
+  const slots = await prisma.contentPlanSlot.findMany({
+    where: { planId: planData.planId },
+    orderBy: { scheduledAt: "asc" },
+  });
+  const tgSlots = slots.filter((s) => s.channelId === tg.id && s.source === "system");
+  const maxSlots = slots.filter((s) => s.channelId === max.id);
+  const standalone = slots.filter((s) => s.source === "campaign");
+
+  check("обычные слоты по частотам каналов", tgSlots.length === 3 && maxSlots.length === 2, `tg=${tgSlots.length}, max=${maxSlots.length}`);
+  check(
+    "каждый 3-й материал Telegram: индекс 2 из 3",
+    tgSlots.filter((s) => s.campaignId === ny.id).length === 1 && tgSlots[2].campaignId === ny.id,
+    `applied=${tgSlots.filter((s) => s.campaignId === ny.id).length}`,
+  );
+  check(
+    "канальный таргетинг: слоты MAX и ВК без кампании",
+    maxSlots.every((s) => s.campaignId === null) &&
+      slots.filter((s) => s.channelId === vk.id).every((s) => s.campaignId === null),
+    "other channels clean",
+  );
+  check(
+    "standalone-акционные слоты созданы (1/нед., source=campaign)",
+    standalone.length === 1 && standalone[0].campaignId === ny.id && standalone[0].channelId === tg.id,
+    `standalone=${standalone.length}`,
+  );
+  const standaloneBasis = JSON.parse(standalone[0].researchBasisJson) as { reason: string };
+  check("standalone слот: пометка акционного материала в основании", standaloneBasis.reason.includes("акционн"), standaloneBasis.reason.slice(0, 80));
+
+  const campaignSlot = slots.find((s) => s.campaignId === ny.id && s.source === "system")!;
+  const provenance = JSON.parse(campaignSlot.provenanceJson) as { campaignId: string | null; campaignReason: string };
+  check(
+    "campaignId и причина в provenance слота",
+    provenance.campaignId === ny.id && provenance.campaignReason.length > 0,
+    provenance.campaignReason.slice(0, 60),
+  );
+
+  // STANDALONE_ONLY: только отдельные материалы, мягких вставок нет.
+  const project2 = await mkProject(prisma, "standalone", "PRODUCT_CHANNEL");
+  const ch2 = await prisma.channel.create({ data: { projectId: project2.id, name: "Telegram", type: "social", priority: 1 } });
+  await svc.saveContentStrategyService({
+    projectId: project2.id,
+    data: strategyInput({ channelFrequency: { [ch2.id]: 3 } }),
+  });
+  await mkCampaign(prisma, project2.id, {
+    name: "Только анонсы",
+    recurrenceMode: "STANDALONE_ONLY",
+    standalonePerWeek: 2,
+    startAt: new Date("2027-01-01T00:00:00.000Z"),
+    endAt: new Date("2027-04-01T00:00:00.000Z"),
+  });
+  const plan2 = await svc.generateContentPlanService({
+    projectId: project2.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "standalone-only",
+  });
+  const plan2Data = unwrap("план STANDALONE_ONLY", plan2);
+  const slots2 = await prisma.contentPlanSlot.findMany({ where: { planId: plan2Data.planId } });
+  check(
+    "STANDALONE_ONLY: обычные слоты без кампании, 2 акционных в неделю",
+    plan2Data.campaignAppliedCount === 0 &&
+      slots2.filter((s) => s.source === "system").every((s) => s.campaignId === null) &&
+      slots2.filter((s) => s.source === "campaign").length === 2,
+    `applied=${plan2Data.campaignAppliedCount}, standalone=${slots2.filter((s) => s.source === "campaign").length}`,
+  );
+
+  // MANUAL_PLACEMENT: автоматическая генерация не применяет.
+  const project3 = await mkProject(prisma, "manual", "PRODUCT_CHANNEL");
+  const ch3 = await prisma.channel.create({ data: { projectId: project3.id, name: "Telegram", type: "social", priority: 1 } });
+  await svc.saveContentStrategyService({
+    projectId: project3.id,
+    data: strategyInput({ channelFrequency: { [ch3.id]: 3 } }),
+  });
+  await mkCampaign(prisma, project3.id, { name: "Ручная вставка", recurrenceMode: "MANUAL_PLACEMENT", standalonePerWeek: 0 });
+  const plan3 = await svc.generateContentPlanService({
+    projectId: project3.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "manual-placement",
+  });
+  const plan3Data = unwrap("план MANUAL_PLACEMENT", plan3);
+  const slots3 = await prisma.contentPlanSlot.findMany({ where: { planId: plan3Data.planId } });
+  check(
+    "MANUAL_PLACEMENT: ни одного применения и ни одного standalone в генерации",
+    plan3Data.campaignAppliedCount === 0 && plan3Data.standaloneSlotCount === 0 && slots3.every((s) => s.campaignId === null),
+    `applied=${plan3Data.campaignAppliedCount}, standalone=${plan3Data.standaloneSlotCount}`,
+  );
+
+  // PAUSED/отключённая/вне периода: не применяются.
+  const project4 = await mkProject(prisma, "paused", "PRODUCT_CHANNEL");
+  const ch4 = await prisma.channel.create({ data: { projectId: project4.id, name: "Telegram", type: "social", priority: 1 } });
+  await svc.saveContentStrategyService({
+    projectId: project4.id,
+    data: strategyInput({ channelFrequency: { [ch4.id]: 3 } }),
+  });
+  await mkCampaign(prisma, project4.id, { name: "Пауза", status: "PAUSED", recurrenceMode: "MIXED" });
+  await mkCampaign(prisma, project4.id, { name: "Отключена", enabled: false, recurrenceMode: "MIXED" });
+  await mkCampaign(prisma, project4.id, {
+    name: "Прошла",
+    recurrenceMode: "MIXED",
+    startAt: new Date("2026-11-01T00:00:00.000Z"),
+    endAt: new Date("2026-11-30T00:00:00.000Z"),
+  });
+  const plan4 = await svc.generateContentPlanService({
+    projectId: project4.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "paused-finished",
+  });
+  const plan4Data = unwrap("план PAUSED/вне периода", plan4);
+  const slots4 = await prisma.contentPlanSlot.findMany({ where: { planId: plan4Data.planId } });
+  check(
+    "PAUSED/disabled/вне периода: кампании не применяются",
+    plan4Data.campaignAppliedCount === 0 && plan4Data.standaloneSlotCount === 0 && slots4.every((s) => s.campaignId === null),
+    `applied=${plan4Data.campaignAppliedCount}`,
+  );
+
+  // SELECTED_TOPICS: список включения (через preview на реальных слотах).
+  const topic = await prisma.topic.create({
+    data: { projectId: project.id, title: "Тема кампании", slug: `e2e-topic-${slugStamp}` },
+  });
+  const selected = await mkCampaign(prisma, project.id, {
+    name: "Только тема",
+    recurrenceMode: "SELECTED_TOPICS",
+    topicIdsJson: JSON.stringify([topic.id]),
+    everyNMaterials: null,
+    standalonePerWeek: 0,
+    startAt: new Date("2027-01-01T00:00:00.000Z"),
+    endAt: new Date("2027-04-01T00:00:00.000Z"),
+  });
+  const topicSlot = await prisma.contentPlanSlot.create({
     data: {
       projectId: project.id,
-      planId: planRow.id,
-      scheduledAt: mid,
-      channelId: channels[1].id,
+      planId: planData.planId,
+      scheduledAt: new Date("2027-02-10T12:00:00.000Z"),
+      channelId: tg.id,
+      topicId: topic.id,
       status: "PROPOSED",
       source: "system",
-      researchBasisJson: JSON.stringify(plan.noResearchBasis()),
-      provenanceJson: "{}",
     },
   });
-  const excludedDecision = campaign.effectiveCampaign(
-    [ny],
-    { scheduledAt: mid, channelId: channels[1].id, rubric: null, topicId: null, campaignExcluded: true },
-  );
-  check(
-    "исключённый материал не получает вставку, решение объяснимо",
-    excludedDecision?.applied === false && excludedDecision.reason.includes("исключён"),
-    excludedDecision?.reason ?? "no decision",
-  );
-  await prisma.contentPlanSlot.update({
-    where: { id: slotRow.id },
-    data: { campaignExcluded: true, manualOverride: true },
+  const noTopicSlot = await prisma.contentPlanSlot.create({
+    data: {
+      projectId: project.id,
+      planId: planData.planId,
+      scheduledAt: new Date("2027-02-11T12:00:00.000Z"),
+      channelId: tg.id,
+      status: "PROPOSED",
+      source: "system",
+    },
   });
-  const reloaded = await prisma.contentPlanSlot.findUnique({ where: { id: slotRow.id } });
+  const preview = await svc.previewCampaignApplicationService({ projectId: project.id, campaignId: selected.id });
+  const pv = unwrap("preview SELECTED_TOPICS", preview);
+  const withTopic = pv.affectedSlots.find((s) => s.slotId === topicSlot.id);
+  const withoutTopic = pv.affectedSlots.find((s) => s.slotId === noTopicSlot.id);
   check(
-    "manual override сохранён в БД",
-    reloaded?.campaignExcluded === true && reloaded?.manualOverride === true,
-    "excluded + manualOverride",
+    "SELECTED_TOPICS — включение: слот с темой применяется, без темы — нет",
+    withTopic?.applied === true && withoutTopic?.applied === false,
+    `withTopic=${withTopic?.applied}, withoutTopic=${withoutTopic?.applied}`,
+  );
+
+  // Детерминизм нескольких кампаний: priority → специфичность → createdAt → id.
+  const project5 = await mkProject(prisma, "prio", "CLIENT_MULTICHANNEL");
+  const ch5 = await prisma.channel.create({ data: { projectId: project5.id, name: "Telegram", type: "social", priority: 1 } });
+  await svc.saveContentStrategyService({
+    projectId: project5.id,
+    data: strategyInput({ channelFrequency: { [ch5.id]: 3 } }),
+  });
+  await mkCampaign(prisma, project5.id, {
+    name: "Низкий приоритет",
+    priority: 5,
+    recurrenceMode: "MIXED",
+    everyNMaterials: 2,
+    standalonePerWeek: 0,
+    startAt: new Date("2026-12-01T00:00:00.000Z"),
+    endAt: new Date("2027-06-01T00:00:00.000Z"),
+  });
+  const high = await mkCampaign(prisma, project5.id, {
+    name: "Высокий приоритет",
+    priority: 1,
+    recurrenceMode: "MIXED",
+    everyNMaterials: 2,
+    standalonePerWeek: 0,
+    startAt: new Date("2026-12-01T00:00:00.000Z"),
+    endAt: new Date("2027-06-01T00:00:00.000Z"),
+  });
+  const plan5 = await svc.generateContentPlanService({
+    projectId: project5.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "приоритеты",
+  });
+  const plan5Data = unwrap("план приоритетов", plan5);
+  const slots5 = await prisma.contentPlanSlot.findMany({ where: { planId: plan5Data.planId } });
+  const applied5 = slots5.filter((s) => s.campaignId);
+  check(
+    "побеждает кампания с приоритетом 1; конфликт показан в warnings",
+    applied5.length > 0 &&
+      applied5.every((s) => s.campaignId === high.id) &&
+      plan5Data.warnings.some((w) => w.includes("Низкий приоритет")),
+    `applied=${applied5.length}, winner=${applied5[0]?.campaignId === high.id}, conflictShown=${plan5Data.warnings.some((w) => w.includes("Низкий приоритет"))}`,
+  );
+  const winnerProvenance = JSON.parse(applied5[0].provenanceJson) as { campaignReason: string };
+  check(
+    "provenance слота содержит причину победы",
+    winnerProvenance.campaignReason.includes("Высокий приоритет"),
+    winnerProvenance.campaignReason.slice(0, 80),
   );
 }
 
-async function scenario4CampaignPeriods(campaign: CampaignModule) {
-  console.log("\n— Сценарий 4: кампания до/в/после периода");
-  const ny = newYearCampaign();
-  const slot = (at: Date) => ({
-    scheduledAt: at,
-    channelId: null,
-    rubric: null,
-    topicId: null,
-    campaignExcluded: false,
-  });
-  const before = campaign.effectiveCampaign([ny], slot(new Date("2026-11-20T10:00:00Z")), { materialIndex: 2 });
-  const during = campaign.effectiveCampaign([ny], slot(new Date("2026-12-20T10:00:00Z")), { materialIndex: 2 });
-  const after = campaign.effectiveCampaign([ny], slot(new Date("2027-01-20T10:00:00Z")), { materialIndex: 2 });
-  check(
-    "вставки только внутри периода [startAt; endAt]",
-    before === null && during?.applied === true && after === null,
-    `before=${before === null ? "null" : "set"}, during=${during?.applied}, after=${after === null ? "null" : "set"}`,
-  );
-
-  // PAUSED-кампания не применяется.
-  const paused = newYearCampaign({ status: "PAUSED" });
-  const pausedDecision = campaign.effectiveCampaign([paused], slot(new Date("2026-12-20T10:00:00Z")), { materialIndex: 2 });
-  check("приостановленная кампания не применяется", pausedDecision === null, "paused → null");
-
-  // Каналы: кампания только для Telegram.
-  const tgOnly = newYearCampaign({ channelIds: ["tg-channel"] });
-  const tgSlot = campaign.effectiveCampaign(
-    [tgOnly],
-    { scheduledAt: new Date("2026-12-20T10:00:00Z"), channelId: "tg-channel", rubric: null, topicId: null, campaignExcluded: false },
-    { materialIndex: 2 },
-  );
-  const maxSlot = campaign.effectiveCampaign(
-    [tgOnly],
-    { scheduledAt: new Date("2026-12-20T10:00:00Z"), channelId: "max-channel", rubric: null, topicId: null, campaignExcluded: false },
-    { materialIndex: 2 },
-  );
-  check(
-    "канальный таргетинг: только выбранные каналы",
-    tgSlot?.applied === true && maxSlot === null,
-    "tg applied, max skipped",
-  );
-}
-
-async function scenario5SlotMoveConflict(prisma: PrismaClient) {
-  console.log("\n— Сценарий 5: перенос слота и конфликт времени");
-  const project = await createFixtureProject(prisma, "move", `E2E-CC перенос ${Date.now()}`);
+async function scenario17Boundaries(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 17: границы периода в таймзоне кампании");
+  const project = await mkProject(prisma, "bounds", "PRODUCT_CHANNEL");
   const channel = await prisma.channel.create({
     data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
   });
-  const planRow = await prisma.contentPlan.create({
-    data: {
-      projectId: project.id,
-      name: "Перенос: тест",
-      periodStart: new Date("2026-12-01T00:00:00Z"),
-      periodEnd: new Date("2027-01-01T00:00:00Z"),
-      horizon: "month",
-      status: "DRAFT",
-      generatorKey: `plan:${project.id}:e2e-move`,
-      provenanceJson: "{}",
-    },
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 1 } }),
   });
-  const at = new Date("2026-12-15T10:00:00Z");
-  await prisma.contentPlanSlot.create({
-    data: {
-      projectId: project.id, planId: planRow.id, scheduledAt: at, channelId: channel.id,
-      status: "PROPOSED", source: "system", researchBasisJson: "{}", provenanceJson: "{}",
-    },
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "границы-периода",
   });
-  const b = await prisma.contentPlanSlot.create({
-    data: {
-      projectId: project.id, planId: planRow.id, scheduledAt: new Date("2026-12-16T10:00:00Z"), channelId: channel.id,
-      status: "PROPOSED", source: "system", researchBasisJson: "{}", provenanceJson: "{}",
-    },
-  });
-  // Перенос b на время a: конфликт (тот же канал, то же время).
-  const conflictCount = await prisma.contentPlanSlot.count({
-    where: { projectId: project.id, channelId: channel.id, scheduledAt: at, id: { not: b.id } },
-  });
-  check("перенос на занятое время отклоняется конфликтом", conflictCount === 1, "conflict detected before move");
-  // Перенос на свободное время — ок.
-  const free = new Date("2026-12-20T10:00:00Z");
-  const freeConflict = await prisma.contentPlanSlot.count({
-    where: { projectId: project.id, channelId: channel.id, scheduledAt: free, id: { not: b.id } },
-  });
-  await prisma.contentPlanSlot.update({ where: { id: b.id }, data: { scheduledAt: free, manualOverride: true } });
-  const moved = await prisma.contentPlanSlot.findUnique({ where: { id: b.id } });
-  check(
-    "перенос на свободное время выполняется",
-    freeConflict === 0 && moved?.scheduledAt.getTime() === free.getTime() && moved?.manualOverride === true,
-    `moved to ${moved?.scheduledAt.toISOString()}`,
-  );
-}
+  const planData = unwrap("план границ", plan);
 
-async function scenario6ChannelVariants(prisma: PrismaClient) {
-  console.log("\n— Сценарий 6: версии для площадок (детерминированные правила)");
-  const { channelProfileRules } = await import("../src/lib/content-plan");
-  const tg = channelProfileRules("Telegram", "short");
-  const max = channelProfileRules("MAX", "short");
-  const vk = channelProfileRules("ВКонтакте", "medium");
-  check("Telegram: разговорный тон и один CTA", tg.cta !== null && tg.description.includes("личнее"), tg.description);
-  check("MAX: короткий анонс", max.description.includes("короткий анонс") || max.description.includes("Короткий анонс"), max.description);
-  check("ВКонтакте: обсуждение", vk.description.includes("обсуждение"), vk.description);
+  // Кампании: startAt = 2027-02-10 00:00 Москвы; endAt = конец дня 2027-02-20.
+  // Режим SELECTED_RUBRICS применяется к подходящим слотам без modulo everyN,
+  // чтобы проверка изолировала именно границы периода, а не «каждый N-й».
+  const { zonedDateTime } = await import("../src/lib/campaign");
+  const start = zonedDateTime("2027-02-10T00:00", "Europe/Moscow")!;
+  const end = zonedDateTime("2027-02-20T23:59:59", "Europe/Moscow")!;
+  const campaign = await mkCampaign(prisma, project.id, {
+    name: "Границы",
+    recurrenceMode: "SELECTED_RUBRICS",
+    rubricIdsJson: JSON.stringify(["уход"]),
+    everyNMaterials: null,
+    standalonePerWeek: 0,
+    startAt: start,
+    endAt: end,
+    channelIdsJson: JSON.stringify([channel.id]),
+  });
 
-  const project = await createFixtureProject(prisma, "variants", `E2E-CC версии ${Date.now()}`);
-  const article = await prisma.article.create({
-    data: { projectId: project.id, title: "Как выбрать уход зимой", status: "approved-topic", slug: `e2e-var-${Date.now()}` },
-  });
-  const channel = await prisma.channel.create({
-    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
-  });
-  const variant = await prisma.channelVariant.create({
-    data: {
-      projectId: project.id,
-      sourceArticleId: article.id,
-      channelId: channel.id,
-      targetLength: "short",
-      ctaText: tg.cta,
-      appliedRulesJson: JSON.stringify(tg),
-      contentJson: JSON.stringify({ title: article.title, transformation: tg.description, sourceUnchanged: true }),
-      provenanceJson: JSON.stringify({ sourceArticleId: article.id, transformationOrigin: "deterministic-channel-rules" }),
-    },
-  });
-  let duplicateRejected = false;
-  try {
-    await prisma.channelVariant.create({
+  const at = (iso: string) => zonedDateTime(iso, "Europe/Moscow")!;
+  const mk = (iso: string) =>
+    prisma.contentPlanSlot.create({
       data: {
         projectId: project.id,
-        sourceArticleId: article.id,
+        planId: planData.planId,
+        scheduledAt: at(iso),
         channelId: channel.id,
-        targetLength: "medium",
+        rubric: "уход",
+        status: "PROPOSED",
+        source: "system",
       },
     });
-  } catch {
-    duplicateRejected = true;
-  }
-  const source = await prisma.article.findUnique({ where: { id: article.id } });
+  const exactStart = await mk("2027-02-10T00:00");
+  const lastDayEvening = await mk("2027-02-20T22:00");
+  const afterMidnight = await mk("2027-02-21T00:30");
+  const dayAfter = await mk("2027-02-22T10:00");
+
+  const preview = await svc.previewCampaignApplicationService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    slotLimit: 200,
+  });
+  const pv = unwrap("preview границ", preview);
+  const get = (id: string) => pv.affectedSlots.find((s) => s.slotId === id);
   check(
-    "версия для площадки создана, дубликат отклонён, исходник не изменён",
-    Boolean(variant.id) && duplicateRejected && source?.title === "Как выбрать уход зимой",
-    "channel variant ok, source unchanged",
+    "startAt включительно: слот ровно в момент начала применяется",
+    get(exactStart.id)?.applied === true,
+    `applied=${get(exactStart.id)?.applied}, reason=${get(exactStart.id)?.reason}`,
+  );
+  check(
+    "endAt — конец локального дня таймзоны кампании: вечер последнего дня применяется",
+    get(lastDayEvening.id)?.applied === true,
+    `applied=${get(lastDayEvening.id)?.applied}`,
+  );
+  // Вне периода preview не применяет кампанию: слот либо отсутствует в области
+  // применения, либо помечен как неприменённый.
+  check(
+    "после полуночи следующего дня не применяется",
+    get(afterMidnight.id)?.applied !== true,
+    `applied=${get(afterMidnight.id)?.applied}`,
+  );
+  check(
+    "слот через день после периода не применяется",
+    get(dayAfter.id)?.applied !== true,
+    `applied=${get(dayAfter.id)?.applied}`,
   );
 }
 
-async function scenario7PublicationPackage(prisma: PrismaClient) {
-  console.log("\n— Сценарий 7: публикационный комплект (черновик без отправки)");
-  const project = await createFixtureProject(prisma, "package", `E2E-CC комплект ${Date.now()}`);
-  const article = await prisma.article.create({
-    data: { projectId: project.id, title: "Новогодние укладки", status: "approved-topic", slug: `e2e-pkg-${Date.now()}` },
+
+function wallInTz(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+
+async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 18–20: слоты — перенос с конфликтом, статусы, удаление, изоляция");
+  const project = await mkProject(prisma, "slots", "PRODUCT_CHANNEL");
+  const other = await mkProject(prisma, "slots-other", "PRODUCT_CHANNEL");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
   });
-  const pkg = await prisma.publicationPackage.create({
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
+  });
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "слоты-действия",
+  });
+  const planData = unwrap("план слотов", plan);
+  const slots = await prisma.contentPlanSlot.findMany({
+    where: { planId: planData.planId, channelId: channel.id },
+    orderBy: { scheduledAt: "asc" },
+  });
+  const [a, b] = slots;
+
+  // Конфликт: перенос на занятое время отклонён (время слота A — настенное в Москве).
+  const aWall = wallInTz(a.scheduledAt, "Europe/Moscow");
+  const conflict = await svc.moveSlotService({
+    projectId: project.id,
+    slotId: b.id,
+    scheduledAt: aWall,
+    timezone: "Europe/Moscow",
+  });
+  expectFail("перенос на конфликтное время отклонён", conflict, `target = время слота A (${aWall})`);
+
+  const moved = await svc.moveSlotService({
+    projectId: project.id,
+    slotId: b.id,
+    scheduledAt: "2027-02-09T18:30",
+    timezone: "Europe/Moscow",
+  });
+  check("перенос на свободное время проходит", moved.ok, moved.message);
+  const movedRow = await prisma.contentPlanSlot.findUnique({ where: { id: b.id } });
+  check("после переноса manualOverride=true", movedRow?.manualOverride === true, String(movedRow?.manualOverride));
+
+  const { zonedDateTime } = await import("../src/lib/campaign");
+  const movedTo = zonedDateTime("2027-02-09T18:30", "Europe/Moscow")!;
+  check(
+    "время переноса — настенное в таймзоне проекта",
+    movedRow?.scheduledAt.getTime() === movedTo.getTime(),
+    `${movedRow?.scheduledAt.toISOString()} vs ${movedTo.toISOString()}`,
+  );
+
+  const transitioned = await svc.transitionSlotService({ projectId: project.id, slotId: a.id, status: "IN_PRODUCTION" });
+  check(
+    "смена статуса слота",
+    transitioned.ok && (await prisma.contentPlanSlot.findUnique({ where: { id: a.id } }))?.status === "IN_PRODUCTION",
+    transitioned.message,
+  );
+
+  // Удаление: материал не удаляется.
+  const { article } = await mkArticleWithVersion(prisma, project.id, "Материал слота", "Текст материала для проверки удаления слота.");
+  await prisma.contentPlanSlot.update({ where: { id: a.id }, data: { articleId: article.id } });
+  const deleted = await svc.deleteSlotService({ projectId: project.id, slotId: a.id });
+  check("удаление слота", deleted.ok, deleted.message);
+  const articleAfter = await prisma.article.findUnique({ where: { id: article.id } });
+  check("материал не удалён вместе со слотом", articleAfter?.title === "Материал слота", articleAfter?.title ?? "missing");
+
+  // Изоляция: чужой канал отклонён.
+  const otherChannel = await prisma.channel.create({
+    data: { projectId: other.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  const isolated = await svc.updateSlotService({ projectId: project.id, slotId: b.id, channelId: otherChannel.id });
+  expectFail("смена канала на чужой проект отклонена", isolated, "cross-project channel");
+  const foreignSlot = await svc.moveSlotService({ projectId: other.id, slotId: b.id, scheduledAt: "2027-03-01T10:00" });
+  expectFail("действие со слотом чужого проекта отклонено", foreignSlot, "cross-project slot");
+}
+
+async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 21–23: применение кампании к материалу — вариант без мутации исходника, исключение");
+  const project = await mkProject(prisma, "apply", "CLIENT_MULTICHANNEL");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
+  });
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: new Date().toISOString().slice(0, 10),
+    operationKey: "применение-кампании",
+  });
+  const planData = unwrap("план применения кампании", plan);
+  const slot = await prisma.contentPlanSlot.findFirst({ where: { planId: planData.planId, channelId: channel.id } });
+
+  const markdown = "Полный текст материала про уход зимой. ".repeat(12);
+  const { article, version } = await mkArticleWithVersion(prisma, project.id, "Уход зимой", markdown);
+  await prisma.contentPlanSlot.update({ where: { id: slot!.id }, data: { articleId: article.id } });
+
+  const campaign = await mkCampaign(prisma, project.id, {
+    name: "Сезонная",
+    recurrenceMode: "MANUAL_PLACEMENT",
+    startAt: new Date(Date.now() - 86_400_000),
+    endAt: new Date(Date.now() + 30 * 86_400_000),
+  });
+
+  const before = await prisma.articleVersion.findFirst({ where: { articleId: article.id } });
+
+  const applied = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    slotId: slot!.id,
+    operationId: "ручная-вставка-зима",
+    manual: true,
+  });
+  check("MANUAL_PLACEMENT применяется вручную", applied.ok, applied.message);
+
+  const variant = await prisma.campaignVariant.findUnique({
+    where: { campaignId_articleId: { campaignId: campaign.id, articleId: article.id } },
+  });
+  check("вариант кампании создан с source version", Boolean(variant && variant.sourceVersionId === version.id), "variant + sourceVersion");
+  const prov = JSON.parse(variant!.provenanceJson) as { operationId: string; campaignVersion: number; manual: boolean };
+  check(
+    "provenance варианта: operationId, campaignVersion, manual",
+    prov.operationId === "ручная-вставка-зима" && prov.campaignVersion === 1 && prov.manual,
+    JSON.stringify(prov),
+  );
+
+  const after = await prisma.articleVersion.findFirst({ where: { articleId: article.id } });
+  const count = await prisma.articleVersion.count({ where: { articleId: article.id } });
+  check(
+    "исходный материал не мутирован (markdown и число версий не изменились)",
+    after?.markdown === before?.markdown && count === 1,
+    `versions=${count}`,
+  );
+
+  // Идемпотентность: повторная операция возвращает существующий вариант.
+  const repeat = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    slotId: slot!.id,
+    operationId: "ручная-вставка-зима-повтор",
+    manual: true,
+  });
+  const repeatData = unwrap("повторное применение", repeat);
+  check("повторное применение возвращает существующий вариант (без дубля)", repeatData.variantId === variant!.id, repeat.message);
+
+  // MANUAL_PLACEMENT автоматом — отклонён.
+  const autoManual = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    operationId: "авто-вставка-зима",
+    manual: false,
+  });
+  expectFail("MANUAL_PLACEMENT без manual отклонён", autoManual, "manual=false");
+
+  // Вне периода — отклонён.
+  const finished = await mkCampaign(prisma, project.id, {
+    name: "Завершённая",
+    status: "FINISHED",
+    startAt: new Date("2026-11-01T00:00:00.000Z"),
+    endAt: new Date("2026-11-30T00:00:00.000Z"),
+  });
+  const outside = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: finished.id,
+    articleId: article.id,
+    operationId: "вне-периода",
+    manual: true,
+  });
+  expectFail("применение вне периода отклонено", outside, "finished campaign");
+
+  // Cross-project.
+  const otherProject = await mkProject(prisma, "apply-other", "CLIENT_MULTICHANNEL");
+  const cross = await svc.applyCampaignToArticleService({
+    projectId: otherProject.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    operationId: "чужой-проект",
+    manual: true,
+  });
+  expectFail("cross-project применение отклонено", cross, "campaign from another project");
+
+  // Исключение слота.
+  const excluded = await svc.excludeSlotFromCampaignService({
+    projectId: project.id,
+    slotId: slot!.id,
+    reason: "Материал не должен содержать акцентов",
+  });
+  check("исключение слота из кампании", excluded.ok, excluded.message);
+  const excludedRow = await prisma.contentPlanSlot.findUnique({ where: { id: slot!.id } });
+  check(
+    "слот исключён: campaignExcluded=true, campaignId=null",
+    excludedRow?.campaignExcluded === true && excludedRow?.campaignId === null,
+    "excluded",
+  );
+  const reapply = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    slotId: slot!.id,
+    operationId: "после-исключения",
+    manual: true,
+  });
+  expectFail("применение к исключённому слоту отклонено", reapply, "excluded slot");
+
+  const audit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "campaign.applyToArticle" },
+  });
+  check("применение кампании в аудите", Boolean(audit), "audit row exists");
+}
+
+async function scenario24ChannelVariant(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 24: версия для площадки — детерминированная адаптация без model calls");
+  const project = await mkProject(prisma, "variants", "CLIENT_MULTICHANNEL");
+  const [tg, max] = await Promise.all([
+    prisma.channel.create({ data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 } }),
+    prisma.channel.create({ data: { projectId: project.id, name: "MAX", type: "social", priority: 2 } }),
+  ]);
+
+  const markdown = [
+    "Первый абзац: полный текст материала про уход за кожей зимой, достаточно длинный для безопасной адаптации под площадку.",
+    "Второй абзац: практические наблюдения и детали режима ухода, которые важны читателю в холодный период.",
+    "Третий абзац: выводы и следующий шаг для читателя, дочитавшего материал до конца.",
+  ].join("\n\n");
+  const { article, version } = await mkArticleWithVersion(prisma, project.id, "Уход за кожей зимой", markdown);
+
+  const created = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: tg.id });
+  const createdData = unwrap("версия Telegram", created);
+  check("версия для Telegram создана", createdData.needsManualAdaptation === false, created.message);
+
+  const variant = await prisma.channelVariant.findUnique({
+    where: { sourceArticleId_channelId: { sourceArticleId: article.id, channelId: tg.id } },
+  });
+  const content = JSON.parse(variant!.contentJson) as { body: string | null; sourceChars: number };
+  check(
+    "тело версии — фактический текст материала (не выдумка)",
+    typeof content.body === "string" && content.body.length > 0 && content.sourceChars === markdown.trim().length,
+    `body=${content.body?.length ?? 0} chars, source=${content.sourceChars}`,
+  );
+  const prov = JSON.parse(variant!.provenanceJson) as { modelCalls: number; deterministic: boolean };
+  check("provenance: deterministic=true, modelCalls=0", prov.deterministic === true && prov.modelCalls === 0, JSON.stringify(prov));
+
+  const sourceAfter = await prisma.articleVersion.findUnique({ where: { id: version.id } });
+  check("исходная версия не изменена", sourceAfter?.markdown === markdown, "source unchanged");
+  check("sourceVersionId зафиксирован", variant?.sourceVersionId === version.id, "sourceVersionId ok");
+
+  const duplicate = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: tg.id, targetLength: "short" });
+  const duplicateData = unwrap("дубликат версии", duplicate);
+  check("дубликат версии для площадки отклонён (возвращена существующая)", duplicateData.variantId === variant!.id, duplicate.message);
+
+  // Короткий исходник → NEEDS_MANUAL_ADAPTATION, без выдуманного текста.
+  const { article: short } = await mkArticleWithVersion(prisma, project.id, "Короткая заметка", "Совсем коротко.");
+  const shortVariant = await svc.createChannelVariantService({
+    projectId: project.id,
+    articleId: short.id,
+    channelId: max.id,
+  });
+  const shortData = unwrap("короткая версия", shortVariant);
+  check("короткий исходник → NEEDS_MANUAL_ADAPTATION", shortData.needsManualAdaptation === true, shortVariant.message);
+  const shortRow = await prisma.channelVariant.findUnique({
+    where: { sourceArticleId_channelId: { sourceArticleId: short.id, channelId: max.id } },
+  });
+  const shortContent = JSON.parse(shortRow!.contentJson) as { body: string | null };
+  check("выдуманный текст не создаётся (body=null)", shortContent.body === null, String(shortContent.body));
+  check("статус версии — NEEDS_MANUAL_ADAPTATION", shortRow?.status === "NEEDS_MANUAL_ADAPTATION", String(shortRow?.status));
+
+  // Cross-project.
+  const other = await mkProject(prisma, "variants-other", "CLIENT_MULTICHANNEL");
+  const otherChannel = await prisma.channel.create({
+    data: { projectId: other.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  const cross = await svc.createChannelVariantService({
+    projectId: other.id,
+    articleId: article.id,
+    channelId: otherChannel.id,
+  });
+  expectFail("cross-project создание версии отклонено", cross, "article from another project");
+}
+
+async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
+  console.log("\n— Сценарий 25–27: публикационный комплект — полный черновик, идемпотентность, утверждение");
+  const project = await mkProject(prisma, "packages", "CLIENT_MULTICHANNEL");
+  const channel = await prisma.channel.create({
+    data: { projectId: project.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  await svc.saveContentStrategyService({
+    projectId: project.id,
+    data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
+  });
+  const plan = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "комплекты",
+  });
+  const planData = unwrap("план комплектов", plan);
+  const slot = await prisma.contentPlanSlot.findFirst({ where: { planId: planData.planId, channelId: channel.id } });
+
+  const markdown = [
+    "Полный текст материала про новогодние укладки, достаточный по объёму для безопасной адаптации под площадку Telegram и сохранения смысла.",
+    "Второй абзац с практическими деталями и выводами для читателя, который планирует запись заранее и хочет попасть в расписание до праздников.",
+    "Третий абзац: что важно уточнить у мастера заранее, чтобы результат совпал с ожиданиями и укладка продержалась все праздники.",
+    "Четвёртый абзац: как подготовить волосы к укладке и что сделать после, чтобы сохранить форму и блеск.",
+  ].join("\n\n");
+  const { article, version } = await mkArticleWithVersion(prisma, project.id, "Новогодние укладки", markdown);
+  await prisma.imageAsset.create({
     data: {
       projectId: project.id,
       articleId: article.id,
-      channel: "Telegram",
-      title: article.title,
-      imagesJson: "[]",
-      altTextsJson: "[]",
-      campaignMetadataJson: "{}",
-      status: "DRAFT",
-      approvalStatus: "PENDING",
-      provenanceJson: JSON.stringify({ preparedBy: "e2e", note: "черновик, отправка не выполняется" }),
+      title: "Обложка",
+      alt: "Новогодняя укладка крупным планом",
+      imageType: "cover",
+      placement: "header",
+      status: "approved",
     },
   });
-  check("комплект — черновик PENDING (без отправки)", pkg.status === "DRAFT" && pkg.approvalStatus === "PENDING", "draft pending");
+  await prisma.contentPlanSlot.update({ where: { id: slot!.id }, data: { articleId: article.id } });
 
-  // Повторный submit: в action идемпотентность через findFirst (slotId: null
-  // не участвует в SQL UNIQUE в SQLite), поэтому проверяем паттерн: повторная
-  // подготовка находит существующий комплект и не создаёт второй.
-  const existingCount = await prisma.publicationPackage.count({
-    where: { articleId: article.id, channel: "Telegram", slotId: null, projectId: project.id },
+  // Версия для площадки + кампания → комплект берёт их метаданные.
+  const tgVariant = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: channel.id });
+  check("версия площадки для комплекта создана", tgVariant.ok, tgVariant.message);
+  const campaign = await mkCampaign(prisma, project.id, {
+    name: "Новогодняя",
+    promoCode: "НОВЫЙГОД",
+    startAt: new Date(Date.now() - 86_400_000),
+    endAt: new Date("2027-04-01T00:00:00.000Z"),
   });
-  check("повторный submit комплекта не создаёт дубликат", existingCount === 1, `count = ${existingCount}`);
+  const applied = await svc.applyCampaignToArticleService({
+    projectId: project.id,
+    campaignId: campaign.id,
+    articleId: article.id,
+    slotId: slot!.id,
+    operationId: "комплект-кампания",
+    manual: true,
+  });
+  check("кампания применена для комплекта", applied.ok, applied.message);
 
-  const approved = await prisma.publicationPackage.update({
-    where: { id: pkg.id },
-    data: { approvalStatus: "APPROVED", approvedBy: "local-user", approvedAt: new Date() },
+  const prepared = await svc.preparePublicationPackageService({
+    projectId: project.id,
+    articleId: article.id,
+    channelId: channel.id,
+    slotId: slot!.id,
+    operationId: "комплект-новогодние-укладки-тг",
   });
+  const preparedData = unwrap("подготовка комплекта", prepared);
+  check("комплект подготовлен (не дубликат)", preparedData.duplicate === false, prepared.message);
+
+  const pkg = await prisma.publicationPackage.findUnique({ where: { operationId: "комплект-новогодние-укладки-тг" } });
+  check("operationId зафиксирован", pkg?.operationId === "комплект-новогодние-укладки-тг", String(pkg?.operationId));
   check(
-    "утверждение человеком фиксируется без публикации",
-    approved.approvalStatus === "APPROVED" && approved.approvedBy === "local-user",
-    "approved, not published",
+    "status=PENDING, approvalStatus=PENDING, version=1",
+    pkg?.status === "PENDING" && pkg?.approvalStatus === "PENDING" && pkg?.version === 1,
+    `${pkg?.status}/${pkg?.approvalStatus}/${pkg?.version}`,
   );
+  check("channelId записан (изоляция: id+projectId)", pkg?.channelId === channel.id, String(pkg?.channelId));
+  check("articleVersionId связан с комплектом", pkg?.articleVersionId === version.id, String(pkg?.articleVersionId));
+  check(
+    "тело комплекта — из версии площадки (адаптированное, не исходник целиком)",
+    (pkg?.body?.length ?? 0) > 0 && pkg?.body !== markdown,
+    `body=${pkg?.body?.length ?? 0} chars`,
+  );
+  const images = JSON.parse(pkg!.imagesJson) as { title: string; alt: string }[];
+  const alt = JSON.parse(pkg!.altTextsJson) as { alt: string }[];
+  check(
+    "изображения и alt-тексты в комплекте",
+    images.length === 1 && images[0].alt === "Новогодняя укладка крупным планом" && alt.length === 1,
+    `images=${images.length}, alt=${alt.length}`,
+  );
+  const campaignMeta = JSON.parse(pkg!.campaignMetadataJson) as { campaignId: string; promoCode: string | null; validUntil: string };
+  check(
+    "метаданные кампании в комплекте (id/версия/промокод/срок)",
+    campaignMeta.campaignId === campaign.id && campaignMeta.promoCode === "НОВЫЙГОД" && Boolean(campaignMeta.validUntil),
+    campaignMeta.promoCode ?? "",
+  );
+  check(
+    "scheduledAt комплекта — из слота",
+    pkg?.scheduledAt?.getTime() === slot?.scheduledAt.getTime(),
+    `${pkg?.scheduledAt?.toISOString() ?? "—"}`,
+  );
+  const pkgProv = JSON.parse(pkg!.provenanceJson) as { note: string };
+  check(
+    "provenance: честная пометка про отдельный этап отправки",
+    pkgProv.note.includes("Отправка на площадку будет подключена на отдельном этапе"),
+    pkgProv.note.slice(0, 60),
+  );
+
+  // Фактическое отклонение дубля: тот же operationId → существующий комплект, count=1.
+  const duplicate = await svc.preparePublicationPackageService({
+    projectId: project.id,
+    articleId: article.id,
+    channelId: channel.id,
+    slotId: slot!.id,
+    operationId: "комплект-новогодние-укладки-тг",
+  });
+  const duplicateData = unwrap("дубль комплекта", duplicate);
+  check(
+    "дубль комплекта отклонён: возвращен существующий packageId",
+    duplicateData.duplicate === true && duplicateData.packageId === pkg!.id,
+    duplicate.message,
+  );
+  const count = await prisma.publicationPackage.count({ where: { projectId: project.id } });
+  check("в БД ровно один комплект с этим operationId", count === 1, `count=${count}`);
+
+  // Изменение: version++, до APPROVED можно менять.
+  const updated = await svc.updatePublicationPackageService({
+    projectId: project.id,
+    packageId: pkg!.id,
+    title: "Новогодние укладки (изменено)",
+    ctaText: "Записывайтесь заранее",
+  });
+  check("комплект изменён", updated.ok, updated.message);
+  const pkgV2 = await prisma.publicationPackage.findUnique({ where: { operationId: "комплект-новогодние-укладки-тг" } });
+  check(
+    "version инкрементирован при изменении",
+    pkgV2?.version === 2 && pkgV2?.title === "Новогодние укладки (изменено)",
+    `version=${pkgV2?.version}`,
+  );
+
+  // Утверждение ≠ публикация.
+  const approvedAction = await svc.approvePublicationPackageService({ projectId: project.id, packageId: pkg!.id });
+  check("комплект утверждён", approvedAction.ok, approvedAction.message);
+  const approved = await prisma.publicationPackage.findUnique({ where: { operationId: "комплект-новогодние-укладки-тг" } });
+  check(
+    "approvedBy/approvedAt зафиксированы, публикация НЕ выполнена",
+    approved?.approvalStatus === "APPROVED" && Boolean(approved?.approvedBy) && approved?.status === "PENDING",
+    `${approved?.approvalStatus}/${approved?.status}`,
+  );
+
+  // Изменение утверждённого комплекта отклонено.
+  const editApproved = await svc.updatePublicationPackageService({
+    projectId: project.id,
+    packageId: pkg!.id,
+    title: "Попытка изменить утверждённое",
+  });
+  expectFail("изменение утверждённого комплекта отклонено (stale)", editApproved, "APPROVED package", "stale");
+
+  // Возврат на доработку → можно менять снова.
+  const rejected = await svc.rejectPublicationPackageService({
+    projectId: project.id,
+    packageId: pkg!.id,
+    reason: "Нужно уточнить CTA",
+  });
+  check("возврат на доработку", rejected.ok, rejected.message);
+  const afterReject = await prisma.publicationPackage.findUnique({ where: { operationId: "комплект-новогодние-укладки-тг" } });
+  check(
+    "после возврата approvalStatus=PENDING, version выросла",
+    afterReject?.approvalStatus === "PENDING" && (afterReject?.version ?? 0) > 2,
+    `version=${afterReject?.version}`,
+  );
+  const reupdate = await svc.updatePublicationPackageService({
+    projectId: project.id,
+    packageId: pkg!.id,
+    ctaText: "Записывайтесь заранее — мест мало",
+  });
+  check("после возврата комплект снова редактируется", reupdate.ok, reupdate.message);
+
+  // Публикация не выполнялась: записей Publication для проекта нет.
+  const publications = await prisma.publication.count({ where: { projectId: project.id } });
+  check("publication=0: коннекторы не вызывались", publications === 0, `publications=${publications}`);
+
+  // Cross-project: чужой канал отклонён.
+  const other = await mkProject(prisma, "packages-other", "CLIENT_MULTICHANNEL");
+  const crossChannel = await prisma.channel.create({
+    data: { projectId: other.id, name: "Telegram", type: "social", priority: 1 },
+  });
+  const cross = await svc.preparePublicationPackageService({
+    projectId: other.id,
+    articleId: article.id,
+    channelId: crossChannel.id,
+    operationId: "чужой-канал-комплект",
+  });
+  expectFail("cross-project комплект отклонён", cross, "article/channel from different projects");
+  const foreign = await svc.approvePublicationPackageService({ projectId: other.id, packageId: pkg!.id });
+  expectFail("утверждение чужого комплекта отклонено", foreign, "cross-project package");
+
+  const audit = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "publicationPackage.prepare" },
+  });
+  check("подготовка комплекта в аудите", Boolean(audit), "audit row exists");
 }
 
-async function scenario8Pages() {
-  console.log("\n— Сценарий 8: read-only smoke страниц планирования");
+async function scenario28Pages() {
+  console.log("\n— Сценарий 28: read-only smoke страниц планирования");
   const url = new URL(BASE);
   check("локальный сервер", ["localhost", "127.0.0.1", "::1"].includes(url.hostname), url.hostname);
   const pages: Array<[string, string, string[]]> = [
     ["/planning", "стратегия", ["Контент-стратегия"]],
     ["/planning/plan", "контент-план", ["Контент-план"]],
     ["/planning/calendar", "календарь", ["Календарь"]],
-    ["/planning/queue", "очередь материалов", ["Очередь"]],
+    ["/planning/queue", "очередь", ["Очередь"]],
     ["/planning/campaigns", "кампании", ["Кампании"]],
+    ["/planning/packages", "комплекты", ["Публикационные комплекты"]],
   ];
   for (const [path, label, markers] of pages) {
     const response = await fetch(new URL(path, url));
@@ -540,35 +1280,47 @@ async function scenario8Pages() {
 }
 
 async function main() {
-  // Динамические импорты после снимка BASE (см. e2e-ux-phase-b.ts).
-  const campaign = await import("../src/lib/campaign");
-  const plan = await import("../src/lib/content-plan");
-  const db = await import("../src/lib/db");
-  const prisma = db.prisma;
+  const startedAt = Date.now();
+  console.log("E2E CAMPAIGN CALENDAR (production path: planning-service)");
+  console.log(`DB: ${DB_URL}`);
+  console.log(`BASE: ${BASE}`);
 
-  // Очистка предыдущих E2E-фикстур этого скрипта (только test DB).
-  const fixturePrefix = "E2E-CC ";
-  const stale = await prisma.project.findMany({ where: { name: { startsWith: fixturePrefix } }, select: { id: true } });
-  for (const project of stale) {
-    await prisma.project.delete({ where: { id: project.id } }).catch(() => undefined);
+  const svc = (await import("../src/lib/planning-service")) as Svc;
+  const { prisma } = await import("../src/lib/db");
+
+  await scenario1Strategy(svc, prisma);
+  await scenario6PlanGeneration(svc, prisma);
+  await scenario10ConfirmedResearch(svc, prisma);
+  await scenario11CampaignsInGeneration(svc, prisma);
+  await scenario17Boundaries(svc, prisma);
+  await scenario18SlotActions(svc, prisma);
+  await scenario21ApplyCampaign(svc, prisma);
+  await scenario24ChannelVariant(svc, prisma);
+  await scenario25PublicationPackage(svc, prisma);
+
+  let pagesOk = true;
+  try {
+    await scenario28Pages();
+  } catch (error) {
+    pagesOk = false;
+    console.log(`⚠ smoke страниц не пройден: ${(error as Error).message}`);
   }
-  check("очищены предыдущие E2E-фикстуры", true, `${stale.length} stale`);
 
-  await scenario1BlogStrategyAndPlan(plan, prisma);
-  await scenario2SmartHomePlan(plan, prisma);
-  await scenario3SalonNewYear(campaign, plan, prisma);
-  await scenario4CampaignPeriods(campaign);
-  await scenario5SlotMoveConflict(prisma);
-  await scenario6ChannelVariants(prisma);
-  await scenario7PublicationPackage(prisma);
-  await scenario8Pages();
+  // Cleanup: удаляем только собственные fixture-проекты (каскадно).
+  for (const id of createdProjects) {
+    await prisma.project.delete({ where: { id } }).catch(() => null);
+  }
+  await prisma.$disconnect?.();
 
-  console.log(
-    "\nCAMPAIGN CALENDAR E2E OK (8 сценариев; model calls: 0, публикации: 0, network: localhost only).",
-  );
+  console.log(`\nE2E CAMPAIGN CALENDAR: OK (${Math.round((Date.now() - startedAt) / 1000)}s)`);
+  console.log("model calls: 0; публикации: 0; запись только в изолированную test DB.");
+  if (!pagesOk) {
+    console.log("NOTE: page smoke не пройден — запустите с поднятым dev-сервером (CONTENT_FACTORY_BASE_URL).");
+    process.exit(1);
+  }
 }
 
 main().catch((error) => {
-  console.error(`CAMPAIGN CALENDAR E2E FAILED: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`\nE2E CAMPAIGN CALENDAR FAILED: ${(error as Error).message}`);
   process.exit(1);
 });
