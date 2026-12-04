@@ -27,7 +27,7 @@ export function PageHeader({
           <span className="h-px w-6 bg-lime/60" />
           {eyebrow}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-paper sm:text-[30px]">
+        <h1 className="text-2xl font-semibold tracking-tight text-paper sm:text-[30px] break-words">
           {title}
         </h1>
         {description && (
