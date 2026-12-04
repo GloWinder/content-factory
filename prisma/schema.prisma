@@ -59,6 +59,13 @@ model Project {
   styleReferences                  StyleReference[]
   promptVersions                   PromptVersion[]
   channels                         Channel[]
+  contentStrategies                ContentStrategy[]
+  contentPlans                     ContentPlan[]
+  contentPlanSlots                 ContentPlanSlot[]
+  campaigns                        Campaign[]
+  campaignVariants                 CampaignVariant[]
+  channelVariants                  ChannelVariant[]
+  publicationPackages              PublicationPackage[]
   wordstatRuns                     WordstatRun[]
   comprehensiveResearches          ComprehensiveResearch[]
   articleComments                  ArticleComment[]
@@ -551,6 +558,7 @@ model Topic {
   calibrationTopics CalibrationTopic[]
   titleVariants     TitleVariant[]
   factoryVariants   FactoryVariant[]
+  planSlots         ContentPlanSlot[] @relation("SlotTopic")
 
   @@unique([projectId, slug])
   @@index([projectId, status])
@@ -708,6 +716,11 @@ model Article {
   criticReports       ContentCriticReport[]
   calibrationArticles CalibrationArticle[]
   factoryVariant    FactoryVariant?       @relation(fields: [factoryVariantId], references: [id], onDelete: SetNull)
+  slotArticles            ContentPlanSlot[]   @relation("SlotArticle")
+  campaignSourceVariants CampaignVariant[]   @relation("CampaignVariantSourceArticle")
+  campaignResultVariants CampaignVariant[]   @relation("CampaignVariantArticle")
+  channelSourceVariants  ChannelVariant[]    @relation("ChannelVariantSource")
+  publicationPackages    PublicationPackage[] @relation("PublicationPackageArticle")
 
   @@unique([projectId, slug])
   @@index([projectId, status])
@@ -2443,6 +2456,8 @@ model Channel {
   project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   topics   Topic[]
   articles Article[]
+  planSlots          ContentPlanSlot[]     @relation("SlotChannel")
+  channelVariants    ChannelVariant[]      @relation("ChannelVariantChannel")
 
   @@unique([projectId, name])
   @@index([projectId, status])
@@ -2761,6 +2776,249 @@ model StyleObservation {
   promptModifier PromptModifier? @relation(fields: [promptModifierId], references: [id], onDelete: SetNull)
 
   @@index([referenceId, selected])
+}
+
+
+// =========================================================================
+// CONTENT CAMPAIGNS, CONTENT PLAN, CALENDAR AND MATERIAL QUEUE.
+// Additive-модели этапа: расширение существующего контура без изменения
+// существующих сущностей (Topic/Brief/ArticleVersion не мутируются кампаниями).
+// =========================================================================
+
+/** Контент-стратегия проекта: цели, частоты, рубрики, горизонт планирования. */
+model ContentStrategy {
+  id                   String   @id @default(cuid())
+  projectId            String   @unique
+  goal                 String?
+  planningHorizon      String   @default("month")
+  planningHorizonWeeks Int      @default(4)
+  rubricsJson          String   @default("[]")
+  formatsJson          String   @default("[]")
+  channelFrequencyJson String   @default("{}")
+  audienceIdsJson      String   @default("[]")
+  rubricSharesJson     String   @default("{}")
+  evergreenRatio       Int      @default(50)
+  promotionalMaxShare  Int      @default(20)
+  preferredDaysJson    String   @default("[]")
+  preferredTimesJson   String   @default("[]")
+  minReviewLevel       String   @default("human")
+  automationLevel      String   @default("RECOMMENDATIONS_ONLY")
+  researchMaxAgeDays   Int      @default(90)
+  successMetricsJson   String   @default("[]")
+  version              Int      @default(1)
+  provenanceJson       String   @default("{}")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  plans     ContentPlan[]
+  campaigns Campaign[]
+
+  @@index([projectId])
+}
+
+/** Контент-план на период. */
+model ContentPlan {
+  id             String   @id @default(cuid())
+  projectId      String
+  strategyId     String?
+  name           String
+  periodStart    DateTime
+  periodEnd      DateTime
+  horizon        String   @default("month")
+  status         String   @default("DRAFT")
+  version        Int      @default(0)
+  generatorKey   String?
+  provenanceJson String   @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  strategy ContentStrategy? @relation(fields: [strategyId], references: [id], onDelete: SetNull)
+  slots    ContentPlanSlot[]
+
+  @@unique([generatorKey])
+  @@index([projectId, periodStart])
+  @@index([projectId, status])
+}
+
+/** Место в контент-плане. */
+model ContentPlanSlot {
+  id                String   @id @default(cuid())
+  projectId         String
+  planId            String
+  scheduledAt       DateTime
+  channelId         String?
+  audienceId        String?
+  rubric            String?
+  topicId           String?
+  format            String?
+  goal              String?
+  campaignId        String?
+  articleId         String?
+  status            String   @default("IDEA")
+  priority          Int      @default(3)
+  source            String   @default("system")
+  manualOverride    Boolean  @default(false)
+  researchBasisJson String   @default("{}")
+  readinessJson     String   @default("{}")
+  provenanceJson    String   @default("{}")
+  campaignExcluded  Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  project  Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  plan     ContentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  channel  Channel?    @relation("SlotChannel", fields: [channelId], references: [id], onDelete: SetNull)
+  topic    Topic?      @relation("SlotTopic", fields: [topicId], references: [id], onDelete: SetNull)
+  article  Article?    @relation("SlotArticle", fields: [articleId], references: [id], onDelete: SetNull)
+  campaign Campaign?   @relation("SlotCampaign", fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignVariants   CampaignVariant[]   @relation("SlotCampaignVariant")
+  publicationPackages PublicationPackage[] @relation("SlotPublicationPackage")
+
+  @@index([projectId, scheduledAt])
+  @@index([planId, scheduledAt])
+  @@index([projectId, status])
+}
+
+/** Кампания: временное promo-влияние на план без мутации исходных материалов. */
+model Campaign {
+  id                  String    @id @default(cuid())
+  projectId           String
+  strategyId          String?
+  name                String
+  description         String?
+  campaignType        String    @default("PROMOTION")
+  status              String    @default("DRAFT")
+  startAt             DateTime
+  endAt               DateTime
+  timezone           String    @default("Europe/Moscow")
+  priority            Int       @default(3)
+  enabled             Boolean   @default(true)
+  offerText           String?
+  mandatoryMessage    String?
+  callToAction        String?
+  promoCode           String?
+  termsJson           String    @default("{}")
+  channelIdsJson      String    @default("[]")
+  audienceIdsJson     String    @default("[]")
+  topicIdsJson        String    @default("[]")
+  rubricIdsJson       String    @default("[]")
+  recurrenceMode      String    @default("STANDALONE_ONLY")
+  everyNMaterials     Int?
+  standalonePerWeek   Int?
+  maxMentions         Int?
+  contentModifierJson String    @default("{}")
+  forbiddenClaimsJson String    @default("[]")
+  requiredClaimsJson  String    @default("[]")
+  afterEndAction      String    @default("STOP_INSERTIONS")
+  provenanceJson      String    @default("{}")
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  strategy ContentStrategy? @relation(fields: [strategyId], references: [id], onDelete: SetNull)
+  slots    ContentPlanSlot[] @relation("SlotCampaign")
+  variants CampaignVariant[]
+
+  @@index([projectId, status])
+  @@index([projectId, startAt, endAt])
+}
+
+/** Версия материала под кампанию: исходник не меняется, создаётся вариация. */
+model CampaignVariant {
+  id                String    @id @default(cuid())
+  projectId         String
+  campaignId        String
+  slotId            String?
+  sourceArticleId   String?
+  sourceVersionId   String?
+  channelVariantId  String?
+  articleId         String
+  appliedRulesJson  String    @default("{}")
+  modifierDiffJson  String    @default("{}")
+  validUntil        DateTime?
+  status            String    @default("DRAFT")
+  provenanceJson    String    @default("{}")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  campaign       Campaign         @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  slot           ContentPlanSlot? @relation("SlotCampaignVariant", fields: [slotId], references: [id], onDelete: SetNull)
+  sourceArticle  Article?         @relation("CampaignVariantSourceArticle", fields: [sourceArticleId], references: [id], onDelete: SetNull)
+  article        Article          @relation("CampaignVariantArticle", fields: [articleId], references: [id], onDelete: Cascade)
+  channelVariant ChannelVariant?  @relation("CampaignVariantChannelVariant", fields: [channelVariantId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, campaignId])
+  @@unique([campaignId, articleId])
+}
+
+/** Версия материала под площадку (канал). */
+model ChannelVariant {
+  id               String   @id @default(cuid())
+  projectId        String
+  sourceArticleId  String
+  sourceVersionId  String?
+  channelId        String
+  targetLength     String?
+  ctaText          String?
+  appliedRulesJson String   @default("{}")
+  contentJson      String   @default("{}")
+  approvalStatus   String   @default("DRAFT")
+  status           String   @default("DRAFT")
+  provenanceJson   String   @default("{}")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceArticle    Article           @relation("ChannelVariantSource", fields: [sourceArticleId], references: [id], onDelete: Cascade)
+  channel          Channel           @relation("ChannelVariantChannel", fields: [channelId], references: [id], onDelete: Cascade)
+  campaignVariants CampaignVariant[] @relation("CampaignVariantChannelVariant")
+
+  publicationPackages PublicationPackage[] @relation("PublicationPackageChannelVariant")
+  @@unique([sourceArticleId, channelId])
+  @@index([projectId, channelId])
+}
+
+/** Публикационный комплект: подготовка к публикации без отправки. */
+model PublicationPackage {
+  id                   String    @id @default(cuid())
+  projectId            String
+  slotId               String?
+  articleId            String
+  articleVersionId     String?
+  channelVariantId     String?
+  channelId            String?
+  channel              String
+  title                String
+  body                 String    @default("")
+  excerpt              String?
+  ctaText              String?
+  imagesJson           String    @default("[]")
+  altTextsJson         String    @default("[]")
+  campaignMetadataJson String    @default("{}")
+  scheduledAt          DateTime?
+  approvalStatus       String    @default("PENDING")
+  approvedBy           String?
+  approvedAt           DateTime?
+  provenanceJson       String    @default("{}")
+  status               String    @default("DRAFT")
+  operationId          String?
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  slot           ContentPlanSlot? @relation("SlotPublicationPackage", fields: [slotId], references: [id], onDelete: SetNull)
+  article        Article          @relation("PublicationPackageArticle", fields: [articleId], references: [id], onDelete: Cascade)
+  channelVariant ChannelVariant?  @relation("PublicationPackageChannelVariant", fields: [channelVariantId], references: [id], onDelete: SetNull)
+
+  @@unique([slotId, channel])
+  @@unique([operationId])
+  @@index([projectId, status])
+  @@index([projectId, channel])
 }
 
 

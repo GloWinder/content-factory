@@ -88,7 +88,7 @@ export default async function ResearchDetailPage({
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">
-        <div className="space-y-5 xl:col-span-2">
+        <div className="min-w-0 space-y-5 xl:col-span-2">
           <Section title="Seed-запросы" description="Что OpenCode вводит в Wordstat">
             <div className="mb-3 grid gap-2 sm:grid-cols-2">
               {run.seedQueries.map((seed) => (
@@ -155,7 +155,7 @@ export default async function ResearchDetailPage({
                   <tbody>
                     {run.keywords.map((keyword) => (
                       <tr key={keyword.id}>
-                        <td className="text-fog-2">{keyword.phrase}</td>
+                        <td className="max-w-[280px] break-words text-fog-2">{keyword.phrase}</td>
                         <td className="font-mono text-[11px]">{formatNumber(keyword.frequency)}</td>
                         <td className="text-[11px] text-fog">{keyword.cluster?.name ?? "—"}</td>
                         <td className="text-[11px] text-fog">{keyword.intent ?? "—"}</td>
@@ -234,7 +234,7 @@ export default async function ResearchDetailPage({
           </Section>
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Section title="Статус и переходы" description="История хранится в журнале">
             <div className="mb-3 flex flex-wrap gap-2">
               {transitions.map((toStatus) => (
@@ -263,7 +263,7 @@ export default async function ResearchDetailPage({
                     Утверждено {formatDateTime(run.approvedAt)} · {run.approvedBy ?? "local-user"}
                   </div>
                   {run.approvalFingerprint && (
-                    <div className="mt-1 font-mono text-[9px] text-fog/50">
+                    <div className="mt-1 break-all font-mono text-[9px] text-fog/50">
                       fingerprint: {run.approvalFingerprint}
                     </div>
                   )}

@@ -140,7 +140,15 @@ export default async function InboxPage() {
           ? `/critic/calibration/${job.relatedId}`
           : job.relatedType === "benchmarkRun" && job.relatedId
             ? `/critic/benchmark/${job.relatedId}`
-            : "/jobs?status=waiting-user",
+            : job.relatedType === "publicationPackage"
+              ? "/planning/packages"
+              : job.relatedType === "contentPlan"
+                ? "/planning/plan"
+                : job.relatedType === "contentPlanSlot"
+                  ? "/planning/queue"
+                  : job.relatedType === "campaign"
+                    ? "/planning/campaigns"
+                    : "/jobs?status=waiting-user",
       action:
         job.relatedType === "calibrationRun"
           ? "Открыть калибровку"

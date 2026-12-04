@@ -11,6 +11,11 @@ const NAV = [
   { href: "/inbox", label: "Operator Inbox", icon: "inbox" },
   { href: "/projects", label: "Проекты", icon: "folder" },
   { href: "/project", label: "Проект", icon: "building" },
+  { href: "/planning", label: "Планирование", icon: "calendar" },
+  { href: "/planning/plan", label: "Контент-план", icon: "list" },
+  { href: "/planning/calendar", label: "Календарь", icon: "calendar" },
+  { href: "/planning/queue", label: "Очередь материалов", icon: "layers" },
+  { href: "/planning/campaigns", label: "Кампании", icon: "send" },
   { href: "/brand", label: "Основа контента", icon: "book" },
   { href: "/market", label: "Рынок", icon: "chart" },
   { href: "/opportunities", label: "Матрица", icon: "matrix" },
@@ -38,6 +43,11 @@ const SIMPLE_HREFS = new Set([
   "/",
   "/content/workspace",
   "/projects",
+  "/planning",
+  "/planning/plan",
+  "/planning/calendar",
+  "/planning/queue",
+  "/planning/campaigns",
   "/research",
   "/research?view=results",
   "/topics",
@@ -115,6 +125,13 @@ function Icon({ name, className = "h-4 w-4" }: { name: string; className?: strin
       return (
         <svg viewBox="0 0 24 24" className={className} {...common}>
           <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+        </svg>
+      );
+    case "calendar":
+      return (
+        <svg viewBox="0 0 24 24" className={className} {...common}>
+          <rect x="3" y="4" width="18" height="17" rx="2" />
+          <path d="M8 2v4M16 2v4M3 10h18" />
         </svg>
       );
     case "compass":
