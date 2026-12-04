@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { workerExecutionContext } from "../src/lib/execution-context";
 /**
  * E2E для CAMPAIGN CALENDAR через ПРОИЗВОДСТВЕННЫЙ контур
  * (src/lib/planning-service.ts — единственный путь изменения данных
@@ -80,6 +81,15 @@ function expectFail(
 
 type Svc = PlanningServiceModule;
 type Prisma = PrismaClient;
+
+/**
+ * E2E работает с доменными сервисами как WORKER (не как server action):
+ * тот же производственный путь, другой actorType. Контекст собирается
+ * извне (transport), как это будет делать будущий SaaS-воркер.
+ */
+function e2eCtx(projectId: string, timezone = "Europe/Moscow") {
+  return workerExecutionContext(projectId, timezone, `e2e-cc-${slugStamp}`);
+}
 
 // --- Fixture helpers (единственное место с прямой записью через prisma). --
 
@@ -205,6 +215,7 @@ async function scenario1Strategy(svc: Svc, prisma: Prisma) {
 
   const created = await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
   const createdData = unwrap("создание стратегии", created);
@@ -217,6 +228,7 @@ async function scenario1Strategy(svc: Svc, prisma: Prisma) {
 
   const again = await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
   const againData = unwrap("повторное сохранение", again);
@@ -229,6 +241,7 @@ async function scenario1Strategy(svc: Svc, prisma: Prisma) {
   // Будущие слоты → NEEDS_UPDATE при изменении стратегии.
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-03-01",
     operationKey: "стратегия-доказательство",
@@ -242,6 +255,7 @@ async function scenario1Strategy(svc: Svc, prisma: Prisma) {
 
   const changed = await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({
       channelFrequency: { [channel.id]: 2 },
       evergreenRatio: 75,
@@ -263,6 +277,7 @@ async function scenario1Strategy(svc: Svc, prisma: Prisma) {
 
   const stale = await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 }, evergreenRatio: 80 }),
     expectedVersion: 1,
   });
@@ -294,12 +309,14 @@ async function scenario6PlanGeneration(svc: Svc, prisma: Prisma) {
   });
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 3 } }),
   });
 
   // БЕЗ исследования: честная пометка + причина риска при утверждении.
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-01",
     operationKey: "февраль-без-исследования",
@@ -328,6 +345,7 @@ async function scenario6PlanGeneration(svc: Svc, prisma: Prisma) {
   // Идемпотентность: тот же operationKey → тот же план, дубликата нет.
   const rerun = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-01",
     operationKey: "февраль-без-исследования",
@@ -344,14 +362,31 @@ async function scenario6PlanGeneration(svc: Svc, prisma: Prisma) {
   // Запрет auto-дата как единственной идентичности.
   const autoDate = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-01",
     operationKey: "auto-2027-02-01",
   });
   expectFail("ключ auto-дата отклонён", autoDate, "auto-2027-02-01");
 
+  // ExecutionContext: контекст чужого проекта отклоняется на входе в сервис.
+  const foreignCtx = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-02-08",
+    operationKey: "контекст-чужого-проекта",
+    ctx: workerExecutionContext("other-project", "Europe/Moscow", `e2e-cc-${slugStamp}-foreign`),
+  });
+  expectFail(
+    "контекст другого проекта отклонён (ctx.projectId ≠ projectId)",
+    foreignCtx,
+    "ctx.projectId mismatch",
+    "cross_project",
+  );
+
   const shortKey = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-01",
     operationKey: "ab",
@@ -359,11 +394,12 @@ async function scenario6PlanGeneration(svc: Svc, prisma: Prisma) {
   expectFail("слишком короткий ключ отклонён", shortKey, "ab");
 
   // Утверждение: risk_required без причины; с причиной — ACTIVE.
-  const noReason = await svc.approveContentPlanService({ projectId: project.id, planId: planData.planId });
+  const noReason = await svc.approveContentPlanService({ projectId: project.id, ctx: e2eCtx(project.id), planId: planData.planId });
   expectFail("утверждение без причины риска отклонено", noReason, "unconfirmed plan", "risk_required");
 
   const withReason = await svc.approveContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     planId: planData.planId,
     riskReason: "Сезонный спрос подтверждён практикой прошлых лет",
   });
@@ -385,11 +421,13 @@ async function scenario10ConfirmedResearch(svc: Svc, prisma: Prisma) {
   await mkResearchPool(prisma, project.id, "genplan");
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 4 }, automationLevel: "MIXED_CONTROL" }),
   });
 
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "неделя-с-исследованием",
@@ -427,7 +465,7 @@ async function scenario10ConfirmedResearch(svc: Svc, prisma: Prisma) {
     bases.every((b) => b.audienceId && b.gapId && ["high", "medium", "low"].includes(b.confidence)),
     `audience/gap заполнены, confidence=${bases[0]?.confidence}`,
   );
-  const approve = await svc.approveContentPlanService({ projectId: project.id, planId: planData.planId });
+  const approve = await svc.approveContentPlanService({ projectId: project.id, ctx: e2eCtx(project.id), planId: planData.planId });
   check("утверждение без причины риска проходит при подтверждённом исследовании", approve.ok, approve.message);
 }
 
@@ -441,6 +479,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   );
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [tg.id]: 3, [max.id]: 2, [vk.id]: 1 } }),
   });
 
@@ -457,6 +496,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
 
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "салон-новогодняя",
@@ -503,6 +543,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   const ch2 = await prisma.channel.create({ data: { projectId: project2.id, name: "Telegram", type: "social", priority: 1 } });
   await svc.saveContentStrategyService({
     projectId: project2.id,
+    ctx: e2eCtx(project2.id),
     data: strategyInput({ channelFrequency: { [ch2.id]: 3 } }),
   });
   await mkCampaign(prisma, project2.id, {
@@ -514,6 +555,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   });
   const plan2 = await svc.generateContentPlanService({
     projectId: project2.id,
+    ctx: e2eCtx(project2.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "standalone-only",
@@ -533,11 +575,13 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   const ch3 = await prisma.channel.create({ data: { projectId: project3.id, name: "Telegram", type: "social", priority: 1 } });
   await svc.saveContentStrategyService({
     projectId: project3.id,
+    ctx: e2eCtx(project3.id),
     data: strategyInput({ channelFrequency: { [ch3.id]: 3 } }),
   });
   await mkCampaign(prisma, project3.id, { name: "Ручная вставка", recurrenceMode: "MANUAL_PLACEMENT", standalonePerWeek: 0 });
   const plan3 = await svc.generateContentPlanService({
     projectId: project3.id,
+    ctx: e2eCtx(project3.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "manual-placement",
@@ -555,6 +599,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   const ch4 = await prisma.channel.create({ data: { projectId: project4.id, name: "Telegram", type: "social", priority: 1 } });
   await svc.saveContentStrategyService({
     projectId: project4.id,
+    ctx: e2eCtx(project4.id),
     data: strategyInput({ channelFrequency: { [ch4.id]: 3 } }),
   });
   await mkCampaign(prisma, project4.id, { name: "Пауза", status: "PAUSED", recurrenceMode: "MIXED" });
@@ -567,6 +612,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   });
   const plan4 = await svc.generateContentPlanService({
     projectId: project4.id,
+    ctx: e2eCtx(project4.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "paused-finished",
@@ -613,7 +659,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
       source: "system",
     },
   });
-  const preview = await svc.previewCampaignApplicationService({ projectId: project.id, campaignId: selected.id });
+  const preview = await svc.previewCampaignApplicationService({ projectId: project.id, ctx: e2eCtx(project.id), campaignId: selected.id });
   const pv = unwrap("preview SELECTED_TOPICS", preview);
   const withTopic = pv.affectedSlots.find((s) => s.slotId === topicSlot.id);
   const withoutTopic = pv.affectedSlots.find((s) => s.slotId === noTopicSlot.id);
@@ -628,6 +674,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   const ch5 = await prisma.channel.create({ data: { projectId: project5.id, name: "Telegram", type: "social", priority: 1 } });
   await svc.saveContentStrategyService({
     projectId: project5.id,
+    ctx: e2eCtx(project5.id),
     data: strategyInput({ channelFrequency: { [ch5.id]: 3 } }),
   });
   await mkCampaign(prisma, project5.id, {
@@ -650,6 +697,7 @@ async function scenario11CampaignsInGeneration(svc: Svc, prisma: Prisma) {
   });
   const plan5 = await svc.generateContentPlanService({
     projectId: project5.id,
+    ctx: e2eCtx(project5.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "приоритеты",
@@ -680,10 +728,12 @@ async function scenario17Boundaries(svc: Svc, prisma: Prisma) {
   });
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 1 } }),
   });
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "границы-периода",
@@ -727,6 +777,7 @@ async function scenario17Boundaries(svc: Svc, prisma: Prisma) {
 
   const preview = await svc.previewCampaignApplicationService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     slotLimit: 200,
   });
@@ -780,10 +831,12 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
   });
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "слоты-действия",
@@ -799,6 +852,7 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
   const aWall = wallInTz(a.scheduledAt, "Europe/Moscow");
   const conflict = await svc.moveSlotService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     slotId: b.id,
     scheduledAt: aWall,
     timezone: "Europe/Moscow",
@@ -807,6 +861,7 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
 
   const moved = await svc.moveSlotService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     slotId: b.id,
     scheduledAt: "2027-02-09T18:30",
     timezone: "Europe/Moscow",
@@ -823,7 +878,7 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
     `${movedRow?.scheduledAt.toISOString()} vs ${movedTo.toISOString()}`,
   );
 
-  const transitioned = await svc.transitionSlotService({ projectId: project.id, slotId: a.id, status: "IN_PRODUCTION" });
+  const transitioned = await svc.transitionSlotService({ projectId: project.id, ctx: e2eCtx(project.id), slotId: a.id, status: "IN_PRODUCTION" });
   check(
     "смена статуса слота",
     transitioned.ok && (await prisma.contentPlanSlot.findUnique({ where: { id: a.id } }))?.status === "IN_PRODUCTION",
@@ -833,7 +888,7 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
   // Удаление: материал не удаляется.
   const { article } = await mkArticleWithVersion(prisma, project.id, "Материал слота", "Текст материала для проверки удаления слота.");
   await prisma.contentPlanSlot.update({ where: { id: a.id }, data: { articleId: article.id } });
-  const deleted = await svc.deleteSlotService({ projectId: project.id, slotId: a.id });
+  const deleted = await svc.deleteSlotService({ projectId: project.id, ctx: e2eCtx(project.id), slotId: a.id });
   check("удаление слота", deleted.ok, deleted.message);
   const articleAfter = await prisma.article.findUnique({ where: { id: article.id } });
   check("материал не удалён вместе со слотом", articleAfter?.title === "Материал слота", articleAfter?.title ?? "missing");
@@ -842,9 +897,9 @@ async function scenario18SlotActions(svc: Svc, prisma: Prisma) {
   const otherChannel = await prisma.channel.create({
     data: { projectId: other.id, name: "Telegram", type: "social", priority: 1 },
   });
-  const isolated = await svc.updateSlotService({ projectId: project.id, slotId: b.id, channelId: otherChannel.id });
+  const isolated = await svc.updateSlotService({ projectId: project.id, ctx: e2eCtx(project.id), slotId: b.id, channelId: otherChannel.id });
   expectFail("смена канала на чужой проект отклонена", isolated, "cross-project channel");
-  const foreignSlot = await svc.moveSlotService({ projectId: other.id, slotId: b.id, scheduledAt: "2027-03-01T10:00" });
+  const foreignSlot = await svc.moveSlotService({ projectId: other.id, ctx: e2eCtx(other.id), slotId: b.id, scheduledAt: "2027-03-01T10:00" });
   expectFail("действие со слотом чужого проекта отклонено", foreignSlot, "cross-project slot");
 }
 
@@ -856,10 +911,12 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   });
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: new Date().toISOString().slice(0, 10),
     operationKey: "применение-кампании",
@@ -882,6 +939,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
 
   const applied = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     articleId: article.id,
     slotId: slot!.id,
@@ -912,6 +970,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   // Идемпотентность: повторная операция возвращает существующий вариант.
   const repeat = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     articleId: article.id,
     slotId: slot!.id,
@@ -924,6 +983,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   // MANUAL_PLACEMENT автоматом — отклонён.
   const autoManual = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     articleId: article.id,
     operationId: "авто-вставка-зима",
@@ -940,6 +1000,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   });
   const outside = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: finished.id,
     articleId: article.id,
     operationId: "вне-периода",
@@ -951,6 +1012,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   const otherProject = await mkProject(prisma, "apply-other", "CLIENT_MULTICHANNEL");
   const cross = await svc.applyCampaignToArticleService({
     projectId: otherProject.id,
+    ctx: e2eCtx(otherProject.id),
     campaignId: campaign.id,
     articleId: article.id,
     operationId: "чужой-проект",
@@ -961,6 +1023,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   // Исключение слота.
   const excluded = await svc.excludeSlotFromCampaignService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     slotId: slot!.id,
     reason: "Материал не должен содержать акцентов",
   });
@@ -973,6 +1036,7 @@ async function scenario21ApplyCampaign(svc: Svc, prisma: Prisma) {
   );
   const reapply = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     articleId: article.id,
     slotId: slot!.id,
@@ -1002,7 +1066,7 @@ async function scenario24ChannelVariant(svc: Svc, prisma: Prisma) {
   ].join("\n\n");
   const { article, version } = await mkArticleWithVersion(prisma, project.id, "Уход за кожей зимой", markdown);
 
-  const created = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: tg.id });
+  const created = await svc.createChannelVariantService({ projectId: project.id, ctx: e2eCtx(project.id), articleId: article.id, channelId: tg.id });
   const createdData = unwrap("версия Telegram", created);
   check("версия для Telegram создана", createdData.needsManualAdaptation === false, created.message);
 
@@ -1022,7 +1086,7 @@ async function scenario24ChannelVariant(svc: Svc, prisma: Prisma) {
   check("исходная версия не изменена", sourceAfter?.markdown === markdown, "source unchanged");
   check("sourceVersionId зафиксирован", variant?.sourceVersionId === version.id, "sourceVersionId ok");
 
-  const duplicate = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: tg.id, targetLength: "short" });
+  const duplicate = await svc.createChannelVariantService({ projectId: project.id, ctx: e2eCtx(project.id), articleId: article.id, channelId: tg.id, targetLength: "short" });
   const duplicateData = unwrap("дубликат версии", duplicate);
   check("дубликат версии для площадки отклонён (возвращена существующая)", duplicateData.variantId === variant!.id, duplicate.message);
 
@@ -1030,6 +1094,7 @@ async function scenario24ChannelVariant(svc: Svc, prisma: Prisma) {
   const { article: short } = await mkArticleWithVersion(prisma, project.id, "Короткая заметка", "Совсем коротко.");
   const shortVariant = await svc.createChannelVariantService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     articleId: short.id,
     channelId: max.id,
   });
@@ -1049,6 +1114,7 @@ async function scenario24ChannelVariant(svc: Svc, prisma: Prisma) {
   });
   const cross = await svc.createChannelVariantService({
     projectId: other.id,
+    ctx: e2eCtx(other.id),
     articleId: article.id,
     channelId: otherChannel.id,
   });
@@ -1063,10 +1129,12 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   });
   await svc.saveContentStrategyService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     data: strategyInput({ channelFrequency: { [channel.id]: 2 } }),
   });
   const plan = await svc.generateContentPlanService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     horizon: "week",
     periodStart: "2027-02-08",
     operationKey: "комплекты",
@@ -1095,7 +1163,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   await prisma.contentPlanSlot.update({ where: { id: slot!.id }, data: { articleId: article.id } });
 
   // Версия для площадки + кампания → комплект берёт их метаданные.
-  const tgVariant = await svc.createChannelVariantService({ projectId: project.id, articleId: article.id, channelId: channel.id });
+  const tgVariant = await svc.createChannelVariantService({ projectId: project.id, ctx: e2eCtx(project.id), articleId: article.id, channelId: channel.id });
   check("версия площадки для комплекта создана", tgVariant.ok, tgVariant.message);
   const campaign = await mkCampaign(prisma, project.id, {
     name: "Новогодняя",
@@ -1105,6 +1173,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   });
   const applied = await svc.applyCampaignToArticleService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     campaignId: campaign.id,
     articleId: article.id,
     slotId: slot!.id,
@@ -1115,6 +1184,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
 
   const prepared = await svc.preparePublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     articleId: article.id,
     channelId: channel.id,
     slotId: slot!.id,
@@ -1165,6 +1235,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   // Фактическое отклонение дубля: тот же operationId → существующий комплект, count=1.
   const duplicate = await svc.preparePublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     articleId: article.id,
     channelId: channel.id,
     slotId: slot!.id,
@@ -1182,6 +1253,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   // Изменение: version++, до APPROVED можно менять.
   const updated = await svc.updatePublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     packageId: pkg!.id,
     title: "Новогодние укладки (изменено)",
     ctaText: "Записывайтесь заранее",
@@ -1195,7 +1267,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   );
 
   // Утверждение ≠ публикация.
-  const approvedAction = await svc.approvePublicationPackageService({ projectId: project.id, packageId: pkg!.id });
+  const approvedAction = await svc.approvePublicationPackageService({ projectId: project.id, ctx: e2eCtx(project.id), packageId: pkg!.id });
   check("комплект утверждён", approvedAction.ok, approvedAction.message);
   const approved = await prisma.publicationPackage.findUnique({ where: { operationId: "комплект-новогодние-укладки-тг" } });
   check(
@@ -1207,6 +1279,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   // Изменение утверждённого комплекта отклонено.
   const editApproved = await svc.updatePublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     packageId: pkg!.id,
     title: "Попытка изменить утверждённое",
   });
@@ -1215,6 +1288,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   // Возврат на доработку → можно менять снова.
   const rejected = await svc.rejectPublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     packageId: pkg!.id,
     reason: "Нужно уточнить CTA",
   });
@@ -1227,6 +1301,7 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   );
   const reupdate = await svc.updatePublicationPackageService({
     projectId: project.id,
+    ctx: e2eCtx(project.id),
     packageId: pkg!.id,
     ctaText: "Записывайтесь заранее — мест мало",
   });
@@ -1243,12 +1318,13 @@ async function scenario25PublicationPackage(svc: Svc, prisma: Prisma) {
   });
   const cross = await svc.preparePublicationPackageService({
     projectId: other.id,
+    ctx: e2eCtx(other.id),
     articleId: article.id,
     channelId: crossChannel.id,
     operationId: "чужой-канал-комплект",
   });
   expectFail("cross-project комплект отклонён", cross, "article/channel from different projects");
-  const foreign = await svc.approvePublicationPackageService({ projectId: other.id, packageId: pkg!.id });
+  const foreign = await svc.approvePublicationPackageService({ projectId: other.id, ctx: e2eCtx(other.id), packageId: pkg!.id });
   expectFail("утверждение чужого комплекта отклонено", foreign, "cross-project package");
 
   const audit = await prisma.auditLog.findFirst({

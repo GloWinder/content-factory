@@ -21,6 +21,11 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
 import {
+  executionContextForAudit,
+  type ExecutionContext,
+} from "@/lib/execution-context";
+import {
+  parseCampaignBoundary,
   loadCampaignDomains,
   resolveCampaignForSlot,
   standaloneSlotsPerWeek,
@@ -54,6 +59,20 @@ export const PLAN_LIMITS = {
 } as const;
 
 export const DEFAULT_PLANNING_TIMEZONE = "Europe/Moscow";
+
+/**
+ * Контекст выполнения обязателен для всех мутаций планирования.
+ * Доменный слой не читает process.env и не знает о транспорте (HTTP/cookies):
+ * Server Action передаёт контекст пользователя, worker — контекст операции.
+ */
+export type WithExecutionContext = {
+  ctx: ExecutionContext;
+};
+
+/** Явная таймзона операции: из контекста, а не из окружения процесса. */
+function ctxTimezone(input: { ctx: ExecutionContext; timezone?: string }): string {
+  return input.timezone ?? input.ctx.timezone ?? DEFAULT_PLANNING_TIMEZONE;
+}
 
 export type ServiceResult<T = undefined> =
   | { ok: true; message: string; data?: T }
@@ -195,7 +214,7 @@ export type GeneratePlanInput = {
   /** Ключ операции: осмысленная идентичность, не auto-<date>. */
   operationKey: string;
   timezone?: string;
-};
+} & WithExecutionContext;
 
 export type GeneratePlanData = {
   planId: string;
@@ -210,7 +229,11 @@ export type GeneratePlanData = {
 export async function generateContentPlanService(
   input: GeneratePlanInput,
 ): Promise<ServiceResult<GeneratePlanData>> {
-  const timezone = input.timezone ?? DEFAULT_PLANNING_TIMEZONE;
+  // projectId в ctx должен совпадать с projectId операции (изоляция).
+  if (input.ctx.projectId !== input.projectId) {
+    return fail("Контекст операции принадлежит другому проекту.", { code: "cross_project" });
+  }
+  const timezone = ctxTimezone(input);
 
   if (!input.operationKey || input.operationKey.trim().length < 3) {
     return fail("Укажите ключ операции (минимум 3 символа).", {
@@ -327,6 +350,7 @@ export async function generateContentPlanService(
             researchFreshAt: runBasis.completedAt?.toISOString() ?? null,
             campaignsConsidered: campaignDomains.map((c) => c.id),
             personalBlogAutoPromo: !isPersonalBlog,
+            execution: executionContextForAudit(input.ctx),
           }),
         },
       });
@@ -501,6 +525,7 @@ export async function generateContentPlanService(
 
       await recordAudit(tx, {
         projectId: project.id,
+        actor: input.ctx.actorId,
         action: "contentPlan.generate",
         entityType: "contentPlan",
         entityId: plan.id,
@@ -512,6 +537,7 @@ export async function generateContentPlanService(
           researchRunId,
           campaignAppliedCount: slotRows.filter((s) => s.campaignApplied).length,
           standaloneSlotCount: standaloneRows.length,
+          execution: executionContextForAudit(input.ctx),
         },
       });
 
@@ -578,7 +604,7 @@ export async function approveContentPlanService(input: {
   projectId: string;
   planId: string;
   riskReason?: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const plan = await prisma.contentPlan.findFirst({
     where: { id: input.planId, projectId: input.projectId },
     include: { slots: { select: { researchBasisJson: true } } },
@@ -605,6 +631,7 @@ export async function approveContentPlanService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "contentPlan.approve",
       entityType: "contentPlan",
       entityId: plan.id,
@@ -695,7 +722,7 @@ export async function saveContentStrategyService(input: {
   data: StrategyInput;
   /** Optimistic concurrency: версия, которую видел пользователь. */
   expectedVersion?: number;
-}): Promise<ServiceResult<{ version: number; markedNeedsUpdate: number; unchanged: boolean }>> {
+} & WithExecutionContext): Promise<ServiceResult<{ version: number; markedNeedsUpdate: number; unchanged: boolean }>> {
   const project = await prisma.project.findUnique({ where: { id: input.projectId } });
   if (!project) return fail("Проект не найден.");
 
@@ -735,6 +762,7 @@ export async function saveContentStrategyService(input: {
 
     await recordAudit(tx, {
       projectId: project.id,
+      actor: input.ctx.actorId,
       action: "contentStrategy.save",
       entityType: "contentStrategy",
       entityId: saved.id,
@@ -774,8 +802,8 @@ export async function moveSlotService(input: {
   /** «YYYY-MM-DDTHH:mm» — настенное время в таймзоне. */
   scheduledAt: string;
   timezone?: string;
-}): Promise<ServiceResult> {
-  const timezone = input.timezone ?? DEFAULT_PLANNING_TIMEZONE;
+} & WithExecutionContext): Promise<ServiceResult> {
+  const timezone = ctxTimezone(input);
   const slot = await prisma.contentPlanSlot.findFirst({
     where: { id: input.slotId, projectId: input.projectId },
   });
@@ -810,6 +838,7 @@ export async function moveSlotService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "contentPlanSlot.move",
       entityType: "contentPlanSlot",
       entityId: slot.id,
@@ -825,7 +854,7 @@ export async function transitionSlotService(input: {
   projectId: string;
   slotId: string;
   status: SlotStatus;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const slot = await prisma.contentPlanSlot.findFirst({
     where: { id: input.slotId, projectId: input.projectId },
   });
@@ -838,6 +867,7 @@ export async function transitionSlotService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "contentPlanSlot.transition",
       entityType: "contentPlanSlot",
       entityId: slot.id,
@@ -852,7 +882,7 @@ export async function transitionSlotService(input: {
 export async function deleteSlotService(input: {
   projectId: string;
   slotId: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const slot = await prisma.contentPlanSlot.findFirst({
     where: { id: input.slotId, projectId: input.projectId },
     include: { article: true },
@@ -867,6 +897,7 @@ export async function deleteSlotService(input: {
     await tx.contentPlanSlot.delete({ where: { id: slot.id } });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "contentPlanSlot.delete",
       entityType: "contentPlanSlot",
       entityId: slot.id,
@@ -883,7 +914,7 @@ export async function updateSlotService(input: {
   channelId?: string | null;
   topicId?: string | null;
   rubric?: string | null;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const slot = await prisma.contentPlanSlot.findFirst({
     where: { id: input.slotId, projectId: input.projectId },
   });
@@ -912,6 +943,7 @@ export async function updateSlotService(input: {
     await tx.contentPlanSlot.update({ where: { id: slot.id }, data });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "contentPlanSlot.update",
       entityType: "contentPlanSlot",
       entityId: slot.id,
@@ -935,7 +967,7 @@ export async function applyCampaignToArticleService(input: {
   operationId: string;
   /** true — явное ручное действие (единственный путь для MANUAL_PLACEMENT). */
   manual: boolean;
-}): Promise<ServiceResult<{ variantId: string }>> {
+} & WithExecutionContext): Promise<ServiceResult<{ variantId: string }>> {
   if (!input.operationId || input.operationId.trim().length < 3) {
     return fail("Укажите идентификатор операции (минимум 3 символа).", {
       fieldErrors: { operationId: ["Идентификатор операции обязателен."] },
@@ -1020,6 +1052,7 @@ export async function applyCampaignToArticleService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "campaign.applyToArticle",
       entityType: "campaignVariant",
       entityId: variant.id,
@@ -1046,7 +1079,7 @@ export async function excludeSlotFromCampaignService(input: {
   projectId: string;
   slotId: string;
   reason?: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const slot = await prisma.contentPlanSlot.findFirst({
     where: { id: input.slotId, projectId: input.projectId },
   });
@@ -1059,6 +1092,7 @@ export async function excludeSlotFromCampaignService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "campaign.excludeSlot",
       entityType: "contentPlanSlot",
       entityId: slot.id,
@@ -1088,7 +1122,7 @@ export async function previewCampaignApplicationService(input: {
   projectId: string;
   campaignId: string;
   slotLimit?: number;
-}): Promise<ServiceResult<CampaignPreview>> {
+} & WithExecutionContext): Promise<ServiceResult<CampaignPreview>> {
   const campaign = await prisma.campaign.findFirst({
     where: { id: input.campaignId, projectId: input.projectId },
   });
@@ -1146,6 +1180,170 @@ export async function previewCampaignApplicationService(input: {
 }
 
 // ---------------------------------------------------------------------------
+// Создание и переходы кампании (доменная операция, не transport).
+// ---------------------------------------------------------------------------
+
+export type CreateCampaignData = {
+  name: string;
+  description: string | null;
+  campaignType: string;
+  startAt: string;
+  endAt: string;
+  timezone: string;
+  priority: number;
+  offerText: string | null;
+  callToAction: string | null;
+  promoCode: string | null;
+  recurrenceMode: string;
+  everyNMaterials: number | null;
+  standalonePerWeek: number | null;
+  maxMentions: number | null;
+  afterEndAction: string;
+  forbiddenClaims: string[];
+  channelIds: string[];
+  rubricIds: string[];
+  topicIds: string[];
+};
+
+/**
+ * Создание кампании: границы периода считаются в таймзоне САМОЙ кампании
+ * (date-only — локальный день), изоляция каналов/тем по projectId,
+ * запись + аудит в одной транзакции. Доступно и из Server Action, и из worker.
+ */
+export async function createCampaignService(input: {
+  projectId: string;
+  data: CreateCampaignData;
+} & WithExecutionContext): Promise<ServiceResult<{ campaignId: string }>> {
+  const data = input.data;
+  const startAt = parseCampaignBoundary(data.startAt, data.timezone, "start");
+  const endAt = parseCampaignBoundary(data.endAt, data.timezone, "end");
+  if (!startAt) {
+    return fail("Некорректная дата начала.", { fieldErrors: { startAt: ["Некорректная дата."] } });
+  }
+  if (!endAt) {
+    return fail("Некорректная дата окончания.", { fieldErrors: { endAt: ["Некорректная дата."] } });
+  }
+  if (endAt <= startAt) {
+    return fail("Дата окончания должна быть позже даты начала.", {
+      fieldErrors: { endAt: ["Окончание должно быть позже начала."] },
+    });
+  }
+
+  // Изоляция: каналы и темы должны принадлежать проекту.
+  if (data.channelIds.length > 0) {
+    const own = await prisma.channel.count({
+      where: { id: { in: data.channelIds }, projectId: input.projectId },
+    });
+    if (own !== data.channelIds.length) return fail("Часть каналов не найдена в этом проекте.");
+  }
+  if (data.topicIds.length > 0) {
+    const own = await prisma.topic.count({
+      where: { id: { in: data.topicIds }, projectId: input.projectId },
+    });
+    if (own !== data.topicIds.length) return fail("Часть тем не найдены в этом проекте.");
+  }
+
+  const campaign = await prisma.$transaction(async (tx) => {
+    const created = await tx.campaign.create({
+      data: {
+        projectId: input.projectId,
+        name: data.name,
+        description: data.description,
+        campaignType: data.campaignType,
+        status: "DRAFT",
+        startAt,
+        endAt,
+        timezone: data.timezone,
+        priority: data.priority,
+        offerText: data.offerText,
+        callToAction: data.callToAction,
+        promoCode: data.promoCode,
+        recurrenceMode: data.recurrenceMode,
+        everyNMaterials: data.everyNMaterials,
+        standalonePerWeek: data.standalonePerWeek,
+        maxMentions: data.maxMentions,
+        afterEndAction: data.afterEndAction,
+        channelIdsJson: JSON.stringify(data.channelIds),
+        rubricIdsJson: JSON.stringify(data.rubricIds),
+        topicIdsJson: JSON.stringify(data.topicIds),
+        forbiddenClaimsJson: JSON.stringify(
+          data.forbiddenClaims.length > 0
+            ? data.forbiddenClaims
+            : ["гарантия результата", "гарантируем результат"],
+        ),
+        provenanceJson: JSON.stringify({
+          createdBy: input.ctx.actorId,
+          source: input.ctx.actorType === "worker" ? "worker" : "manual",
+          boundarySemantics: "date-only — локальный день таймзоны кампании; startAt/endAt включительно",
+          execution: executionContextForAudit(input.ctx),
+        }),
+      },
+    });
+    await recordAudit(tx, {
+      projectId: input.projectId,
+      actor: input.ctx.actorId,
+      action: "campaign.create",
+      entityType: "campaign",
+      entityId: created.id,
+      summary: `Создана кампания «${created.name}» (${data.campaignType})`,
+      details: {
+        startAt: startAt.toISOString(),
+        endAt: endAt.toISOString(),
+        timezone: data.timezone,
+        priority: created.priority,
+        recurrenceMode: data.recurrenceMode,
+        execution: executionContextForAudit(input.ctx),
+      },
+    });
+    return created;
+  });
+
+  return ok(`Кампания «${campaign.name}» создана (статус: черновик).`, {
+    campaignId: campaign.id,
+  });
+}
+
+/** Смена статуса кампании: версия инкрементируется (optimistic concurrency). */
+export async function transitionCampaignService(input: {
+  projectId: string;
+  campaignId: string;
+  status: string;
+} & WithExecutionContext): Promise<ServiceResult> {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: input.campaignId, projectId: input.projectId },
+  });
+  if (!campaign) return fail("Кампания не найдена.");
+
+  if (input.status === "ACTIVE" && campaign.status === "FINISHED") {
+    return fail("Завершённая кампания не может быть активирована снова. Создайте новую.");
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.campaign.update({
+      where: { id: campaign.id },
+      data: { status: input.status, version: { increment: 1 } },
+    });
+    await recordAudit(tx, {
+      projectId: input.projectId,
+      actor: input.ctx.actorId,
+      action: "campaign.transition",
+      entityType: "campaign",
+      entityId: campaign.id,
+      summary: `Статус кампании «${campaign.name}»: ${campaign.status} → ${input.status}`,
+      details: {
+        from: campaign.status,
+        to: input.status,
+        version: u.version,
+        execution: executionContextForAudit(input.ctx),
+      },
+    });
+    return u;
+  });
+
+  return ok(`Статус кампании «${updated.name}» обновлён (${updated.version}-я версия).`);
+}
+
+// ---------------------------------------------------------------------------
 // Версия для площадки: фактический body, детерминированная адаптация.
 // ---------------------------------------------------------------------------
 
@@ -1154,7 +1352,7 @@ export async function createChannelVariantService(input: {
   articleId: string;
   channelId: string;
   targetLength?: string;
-}): Promise<ServiceResult<{ variantId: string; needsManualAdaptation: boolean }>> {
+} & WithExecutionContext): Promise<ServiceResult<{ variantId: string; needsManualAdaptation: boolean }>> {
   const [article, channel] = await Promise.all([
     prisma.article.findFirst({ where: { id: input.articleId, projectId: input.projectId } }),
     prisma.channel.findFirst({ where: { id: input.channelId, projectId: input.projectId } }),
@@ -1222,6 +1420,7 @@ export async function createChannelVariantService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "channelVariant.create",
       entityType: "channelVariant",
       entityId: variant.id,
@@ -1255,7 +1454,7 @@ export async function preparePublicationPackageService(input: {
   channelId: string;
   slotId?: string | null;
   operationId: string;
-}): Promise<ServiceResult<{ packageId: string; duplicate: boolean }>> {
+} & WithExecutionContext): Promise<ServiceResult<{ packageId: string; duplicate: boolean }>> {
   if (!input.operationId || input.operationId.trim().length < 3) {
     return fail("Укажите идентификатор операции (минимум 3 символа).", {
       fieldErrors: { operationId: ["Идентификатор операции обязателен."] },
@@ -1371,6 +1570,7 @@ export async function preparePublicationPackageService(input: {
       });
       await recordAudit(tx, {
         projectId: input.projectId,
+        actor: input.ctx.actorId,
         action: "publicationPackage.prepare",
         entityType: "publicationPackage",
         entityId: pkg.id,
@@ -1407,10 +1607,45 @@ export async function preparePublicationPackageService(input: {
   }
 }
 
+/**
+ * DeliveryAdapter — шов (seam) для будущего этапа отправки на площадки.
+ * Контур публикации ВЫЗЫВАЕТ адаптер, но реальная доставка сейчас не
+ * реализована: единственная реализация — заглушка, которая честно
+ * возвращает delivered=false. Когда появится этап Delivery, сюда
+ * подключатся коннекторы площадок (MAX/Telegram/VK) без правки домена.
+ */
+export type DeliveryAdapter = {
+  readonly name: string;
+  deliver(input: {
+    projectId: string;
+    packageId: string;
+    channelId: string | null;
+    scheduledAt: Date | null;
+    requestId: string;
+  }): Promise<{ delivered: boolean; reason: string }>;
+};
+
+const NOOP_DELIVERY_ADAPTER: DeliveryAdapter = {
+  name: "noop-delivery",
+  async deliver() {
+    return {
+      delivered: false,
+      reason: "Отправка на площадку будет подключена на отдельном этапе.",
+    };
+  },
+};
+
+let deliveryAdapter: DeliveryAdapter = NOOP_DELIVERY_ADAPTER;
+
+/** Подключение реального адаптера доставки (будущий этап Delivery). */
+export function setDeliveryAdapter(adapter: DeliveryAdapter): void {
+  deliveryAdapter = adapter;
+}
+
 export async function approvePublicationPackageService(input: {
   projectId: string;
   packageId: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const pkg = await prisma.publicationPackage.findFirst({
     where: { id: input.packageId, projectId: input.projectId },
   });
@@ -1422,19 +1657,42 @@ export async function approvePublicationPackageService(input: {
   await prisma.$transaction(async (tx) => {
     await tx.publicationPackage.update({
       where: { id: pkg.id },
-      data: { approvalStatus: "APPROVED", approvedBy: "local-user", approvedAt: new Date() },
+      data: {
+        approvalStatus: "APPROVED",
+        approvedBy: input.ctx.actorId,
+        approvedAt: new Date(),
+      },
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "publicationPackage.approve",
       entityType: "publicationPackage",
       entityId: pkg.id,
       summary: `Комплект «${pkg.title}» (${pkg.channel}) утверждён пользователем`,
-      details: { operationId: pkg.operationId, published: false },
+      details: {
+        operationId: pkg.operationId,
+        published: false,
+        delivery: { adapter: deliveryAdapter.name, delivered: false },
+        execution: executionContextForAudit(input.ctx),
+      },
     });
   });
 
-  return ok("Комплект утверждён. Отправка на площадку будет подключена на отдельном этапе.");
+  // DeliveryAdapter: вызов шва доставки. Сейчас — заглушка без публикации.
+  const delivery = await deliveryAdapter.deliver({
+    projectId: input.projectId,
+    packageId: pkg.id,
+    channelId: pkg.channelId,
+    scheduledAt: pkg.scheduledAt,
+    requestId: input.ctx.requestId,
+  });
+
+  return ok(
+    delivery.delivered
+      ? `Комплект утверждён и передан в доставку (${deliveryAdapter.name}).`
+      : `Комплект утверждён. ${delivery.reason}`,
+  );
 }
 
 export async function updatePublicationPackageService(input: {
@@ -1446,7 +1704,7 @@ export async function updatePublicationPackageService(input: {
   /** «YYYY-MM-DDTHH:mm» — настенное время в таймзоне проекта. */
   scheduledAt?: string;
   timezone?: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const pkg = await prisma.publicationPackage.findFirst({
     where: { id: input.packageId, projectId: input.projectId },
   });
@@ -1462,7 +1720,7 @@ export async function updatePublicationPackageService(input: {
   if (input.body !== undefined && input.body.trim().length > 0) data.body = input.body;
   if (input.ctaText !== undefined) data.ctaText = input.ctaText;
   if (input.scheduledAt) {
-    const timezone = input.timezone ?? DEFAULT_PLANNING_TIMEZONE;
+    const timezone = ctxTimezone(input);
     const at = zonedDateTime(input.scheduledAt, timezone);
     if (!at) {
       return fail("Некорректная дата.", { fieldErrors: { scheduledAt: ["Некорректная дата."] } });
@@ -1481,6 +1739,7 @@ export async function updatePublicationPackageService(input: {
     await tx.publicationPackage.update({ where: { id: pkg.id }, data });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "publicationPackage.update",
       entityType: "publicationPackage",
       entityId: pkg.id,
@@ -1495,7 +1754,7 @@ export async function rejectPublicationPackageService(input: {
   projectId: string;
   packageId: string;
   reason: string;
-}): Promise<ServiceResult> {
+} & WithExecutionContext): Promise<ServiceResult> {
   const pkg = await prisma.publicationPackage.findFirst({
     where: { id: input.packageId, projectId: input.projectId },
   });
@@ -1522,6 +1781,7 @@ export async function rejectPublicationPackageService(input: {
     });
     await recordAudit(tx, {
       projectId: input.projectId,
+      actor: input.ctx.actorId,
       action: "publicationPackage.reject",
       entityType: "publicationPackage",
       entityId: pkg.id,

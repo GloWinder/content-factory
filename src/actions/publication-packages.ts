@@ -8,6 +8,8 @@ import {
   rejectPublicationPackageService,
   updatePublicationPackageService,
 } from "@/lib/planning-service";
+import { DEFAULT_PLANNING_TIMEZONE } from "@/lib/planning-service";
+import { localExecutionContext } from "@/lib/execution-context";
 import { z } from "zod";
 
 const prepareSchema = z.object({
@@ -38,6 +40,7 @@ export async function preparePublicationPackageAction(
       channelId: parsed.data.channelId,
       slotId: parsed.data.slotId || null,
       operationId: parsed.data.operationId,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -64,6 +67,7 @@ export async function approvePublicationPackageAction(
     const result = await approvePublicationPackageService({
       projectId: project.id,
       packageId: parsed.data.packageId,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -89,6 +93,7 @@ export async function rejectPublicationPackageAction(
       projectId: project.id,
       packageId: parsed.data.packageId,
       reason: parsed.data.reason,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -118,6 +123,7 @@ export async function updatePublicationPackageAction(
       title: formData.has("title") ? String(formData.get("title") ?? "") : undefined,
       ctaText: formData.has("ctaText") ? String(formData.get("ctaText") ?? "") : undefined,
       scheduledAt: parsed.data.scheduledAt || undefined,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);

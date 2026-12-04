@@ -7,16 +7,17 @@ import {
   CAMPAIGN_TYPES,
   AFTER_END_ACTIONS,
   RECURRENCE_MODES,
-  parseCampaignBoundary,
 } from "@/lib/campaign";
-import { z } from "zod";
-import { prisma } from "@/lib/db";
-import { recordAudit } from "@/lib/audit";
+import { DEFAULT_PLANNING_TIMEZONE } from "@/lib/planning-service";
 import {
+  createCampaignService,
+  transitionCampaignService,
   applyCampaignToArticleService,
   excludeSlotFromCampaignService,
   previewCampaignApplicationService,
 } from "@/lib/planning-service";
+import { localExecutionContext } from "@/lib/execution-context";
+import { z } from "zod";
 
 const CAMPAIGN_TIMEZONES = [
   "Europe/Moscow",
@@ -49,8 +50,9 @@ const campaignSchema = z.object({
 });
 
 /**
- * Создание кампании. Даты-только трактуются в таймзоне кампании:
- * startAt — начало дня, endAt — конец дня (включительно), а не зона процесса.
+ * Создание кампании через доменный сервис: границы периода в таймзоне самой
+ * кампании, изоляция каналов/тем по проекту, транзакция + аудит.
+ * Transport (этот action) только разбирает форму и собирает контекст.
  */
 export async function createCampaignAction(
   _prev: ActionState,
@@ -62,39 +64,19 @@ export async function createCampaignAction(
     if (!parsed.success) return parsed.state;
 
     const timezone = parsed.data.timezone ?? "Europe/Moscow";
-    const startAt = parseCampaignBoundary(parsed.data.startAt, timezone, "start");
-    const endAt = parseCampaignBoundary(parsed.data.endAt, timezone, "end");
-    if (!startAt) return actionFail("Некорректная дата начала.", { startAt: ["Некорректная дата."] });
-    if (!endAt) return actionFail("Некорректная дата окончания.", { endAt: ["Некорректная дата."] });
-    if (endAt <= startAt) {
-      return actionFail("Дата окончания должна быть позже даты начала.", {
-        endAt: ["Окончание должно быть позже начала."],
-      });
-    }
-
     const channelIds = formData.getAll("channelIds").map(String).filter(Boolean);
     const rubricIds = formData.getAll("rubricIds").map(String).filter(Boolean);
     const topicIds = formData.getAll("topicIds").map(String).filter(Boolean);
 
-    // Изоляция: каналы и темы должны принадлежать проекту.
-    if (channelIds.length > 0) {
-      const own = await prisma.channel.count({ where: { id: { in: channelIds }, projectId: project.id } });
-      if (own !== channelIds.length) return actionFail("Часть каналов не найдена в этом проекте.");
-    }
-    if (topicIds.length > 0) {
-      const own = await prisma.topic.count({ where: { id: { in: topicIds }, projectId: project.id } });
-      if (own !== topicIds.length) return actionFail("Часть тем не найдена в этом проекте.");
-    }
-
-    const campaign = await prisma.campaign.create({
+    const result = await createCampaignService({
+      projectId: project.id,
+      ctx: localExecutionContext(project.id, timezone),
       data: {
-        projectId: project.id,
         name: parsed.data.name,
         description: parsed.data.description || null,
         campaignType: parsed.data.campaignType,
-        status: "DRAFT",
-        startAt,
-        endAt,
+        startAt: parsed.data.startAt,
+        endAt: parsed.data.endAt,
         timezone,
         priority: parsed.data.priority ?? 3,
         offerText: parsed.data.offerText || null,
@@ -105,38 +87,16 @@ export async function createCampaignAction(
         standalonePerWeek: parsed.data.standalonePerWeek ?? null,
         maxMentions: parsed.data.maxMentions ?? null,
         afterEndAction: parsed.data.afterEndAction,
-        channelIdsJson: JSON.stringify(channelIds),
-        rubricIdsJson: JSON.stringify(rubricIds),
-        topicIdsJson: JSON.stringify(topicIds),
-        forbiddenClaimsJson: JSON.stringify(
-          parsed.data.forbiddenClaims
-            ? parsed.data.forbiddenClaims.split("\n").map((s) => s.trim()).filter(Boolean)
-            : ["гарантия результата", "гарантируем результат"],
-        ),
-        provenanceJson: JSON.stringify({
-          createdBy: "local-user",
-          source: "manual",
-          boundarySemantics: "date-only — локальный день таймзоны кампании; startAt/endAt включительно",
-        }),
+        forbiddenClaims: parsed.data.forbiddenClaims
+          ? parsed.data.forbiddenClaims.split("\n").map((s) => s.trim()).filter(Boolean)
+          : [],
+        channelIds,
+        rubricIds,
+        topicIds,
       },
     });
-
-    await recordAudit(prisma, {
-      projectId: project.id,
-      action: "campaign.create",
-      entityType: "campaign",
-      entityId: campaign.id,
-      summary: `Создана кампания «${campaign.name}» (${parsed.data.campaignType})`,
-      details: {
-        startAt: startAt.toISOString(),
-        endAt: endAt.toISOString(),
-        timezone,
-        priority: campaign.priority,
-        recurrenceMode: parsed.data.recurrenceMode,
-      },
-    });
-
-    return actionOk(`Кампания «${campaign.name}» создана (статус: черновик).`);
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
@@ -154,31 +114,14 @@ export async function transitionCampaignAction(
     const parsed = parseWith(campaignTransitionSchema, Object.fromEntries(formData));
     if (!parsed.success) return parsed.state;
 
-    const campaign = await prisma.campaign.findFirst({
-      where: { id: parsed.data.campaignId, projectId: project.id },
-    });
-    if (!campaign) return actionFail("Кампания не найдена.");
-
-    if (parsed.data.status === "ACTIVE" && campaign.status === "FINISHED") {
-      return actionFail("Завершённая кампания не может быть активирована снова. Создайте новую.");
-    }
-
-    // Версия инкрементируется при каждом изменении статуса (optimistic concurrency).
-    const updated = await prisma.campaign.update({
-      where: { id: campaign.id },
-      data: { status: parsed.data.status, version: { increment: 1 } },
-    });
-
-    await recordAudit(prisma, {
+    const result = await transitionCampaignService({
       projectId: project.id,
-      action: "campaign.transition",
-      entityType: "campaign",
-      entityId: campaign.id,
-      summary: `Статус кампании «${campaign.name}»: ${campaign.status} → ${parsed.data.status}`,
-      details: { from: campaign.status, to: parsed.data.status, version: updated.version },
+      campaignId: parsed.data.campaignId,
+      status: parsed.data.status,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
-
-    return actionOk(`Статус кампании «${updated.name}» обновлён (${updated.version}-я версия).`);
+    if (!result.ok) return actionFail(result.message, result.fieldErrors);
+    return actionOk(result.message);
   });
 }
 
@@ -210,6 +153,7 @@ export async function applyCampaignToArticleAction(
       slotId: parsed.data.slotId || null,
       operationId: parsed.data.operationId,
       manual: true,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -235,6 +179,7 @@ export async function excludeFromCampaignAction(
       projectId: project.id,
       slotId: parsed.data.slotId,
       reason: parsed.data.reason,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message);
     return actionOk(result.message);
@@ -261,6 +206,7 @@ export async function previewCampaignApplicationAction(
     const result = await previewCampaignApplicationService({
       projectId: project.id,
       campaignId: parsed.data.campaignId,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message);
     const preview = result.data;

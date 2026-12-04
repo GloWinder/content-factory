@@ -17,6 +17,7 @@ import {
   updateSlotService,
   createChannelVariantService,
 } from "@/lib/planning-service";
+import { localExecutionContext } from "@/lib/execution-context";
 import { z } from "zod";
 
 const generatePlanSchema = z.object({
@@ -48,6 +49,7 @@ export async function generateContentPlanAction(
       periodStart: parsed.data.periodStart,
       operationKey: parsed.data.operationKey,
       timezone: parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE,
+      ctx: localExecutionContext(project.id, parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) {
       return actionFail(result.message, result.fieldErrors);
@@ -75,6 +77,7 @@ export async function approveContentPlanAction(
       projectId: project.id,
       planId: parsed.data.planId,
       riskReason: parsed.data.riskReason,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -99,6 +102,7 @@ export async function transitionSlotAction(
       projectId: project.id,
       slotId: parsed.data.slotId,
       status: parsed.data.status,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -126,6 +130,7 @@ export async function moveSlotAction(
       slotId: parsed.data.slotId,
       scheduledAt: parsed.data.scheduledAt,
       timezone: parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE,
+      ctx: localExecutionContext(project.id, parsed.data.timezone || DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -148,6 +153,7 @@ export async function deleteSlotAction(
     const result = await deleteSlotService({
       projectId: project.id,
       slotId: parsed.data.slotId,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message);
     return actionOk(result.message);
@@ -177,6 +183,7 @@ export async function updateSlotAction(
       channelId: formData.get("channelId") ? String(formData.get("channelId")) : undefined,
       topicId: formData.get("topicId") ? String(formData.get("topicId")) : undefined,
       rubric: formData.has("rubric") ? String(formData.get("rubric") ?? "") : undefined,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message, result.fieldErrors);
     return actionOk(result.message);
@@ -208,6 +215,7 @@ export async function createChannelVariantAction(
       articleId: parsed.data.articleId,
       channelId: parsed.data.channelId,
       targetLength: parsed.data.targetLength,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
     });
     if (!result.ok) return actionFail(result.message);
     return actionOk(result.message);
@@ -257,6 +265,7 @@ export async function saveStrategyAction(
     const result = await saveContentStrategyService({
       projectId: project.id,
       expectedVersion: parsed.data.expectedVersion,
+      ctx: localExecutionContext(project.id, DEFAULT_PLANNING_TIMEZONE),
       data: {
         goal: parsed.data.goal || null,
         planningHorizon: parsed.data.planningHorizon,
