@@ -184,6 +184,79 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
 | REAL ANALYTICS | NOT_IMPLEMENTED |
 | REAL IMAGE GENERATION | NOT_IMPLEMENTED |
 
+## 3a. Границы перехода local-first → SaaS (применены только в контуре Campaign Calendar)
+
+Дополнительное архитектурное ограничение применено ТОЛЬКО к новым/изменяемым
+участкам Campaign Calendar; старые модули не рефакторились.
+
+### Применено сейчас
+
+1. **Transport/UI без бизнес-логики и транзакций.** Все server actions
+   (`src/actions/{content-plan,campaigns,publication-packages}.ts`) — тонкие
+   обёртки: разбор формы + сборка контекста + вызов сервиса. Транзакции,
+   проверки и вычисления — только в `src/lib/planning-service.ts`.
+   Создание/переходы кампаний перенесены из actions в сервисы
+   (`createCampaignService`, `transitionCampaignService`): транзакция + аудит.
+2. **Доменные операции доступны из Server Action и worker.** Единый
+   сервисный слой; E2E гоняет его в режиме worker (actorType="worker") —
+   тот же код, другой вход.
+3. **ExecutionContext на всех мутациях** (`src/lib/execution-context.ts`):
+   actorId, actorType, projectId, environment, requestId, timezone. Контекст
+   приходит извне (transport его собирает, домен не создаёт); несовпадение
+   ctx.projectId с projectId операции отклоняется (code=cross_project,
+   проверено E2E). Аудит и approvedBy используют ctx.actorId, provenance —
+   executionContextForAudit (actor/environment/requestId).
+4. **Запросы явно ограничены projectId.** Все findFirst/count в сервисах
+   фильтруют по projectId; канал ищется по id+projectId; cross-project
+   операции отклонены (E2E).
+5. **Абсолютных путей нет** — только относительные импорты/алиасы `@/`.
+6. **process.env не читается в доменных сервисах.** planning-service,
+   execution-context, campaign, content-plan — без env; env остаётся на
+   границе транспорта/скриптов.
+7. **Таймзона проекта — явно.** Сервисы берут таймзону из
+   ExecutionContext (ctxTimezone), а не из окружения процесса; действия
+   передают ctx с явной timezone.
+8. **Фоновые операции**: operationId (идемпотентность комплектов, unique в
+   БД), expectedVersion (optimistic concurrency стратегии/комплектов/кампаний),
+   dedupeKeyFor (хелпер для будущих воркеров), audit с requestId.
+9. **DeliveryAdapter** (`planning-service.ts`): контур публикации вызываем
+   через адаптер (`setDeliveryAdapter`, вызов в
+   approvePublicationPackageService); сейчас подключена заглушка
+   noop-delivery — реальная публикация не реализуется, факт шва фиксируется
+   в audit (`delivery: { adapter, delivered: false }`).
+
+### Оставлено следующему этапу
+
+- PostgreSQL, User/Organization/Role, RBAC UI, S3, Redis, pg-boss, SaaS,
+  микросервисы — НЕ добавлены (по ограничению).
+- Реальная реализация DeliveryAdapter (коннекторы MAX/TG/VK) и автопубликация.
+- Аутентификация ExecutionContext: пока actorId="local-user"/"worker",
+  без сессий/токенов.
+- Project.timezone как поле схемы: таймзона приходит в ctx из формы/дефолта
+  (DEFAULT_PLANNING_TIMEZONE), поле в модели не добавлено.
+- Вынос таймзоны и environment в единый config-слой проекта.
+
+### Где остаётся local-only
+
+- `getDefaultProject()` в actions (cookies/локальный один проект) —
+  транспортный слой, при SaaS заменяется на сессионный резолвер.
+- SQLite-файл БД и `prisma` singleton в `src/lib/db.ts` (не в контуре
+  Campaign Calendar — не трогался).
+- Audit actor по умолчанию "local-user" в старых модулях (`src/lib/audit.ts`).
+
+### Что потребуется для перехода к PostgreSQL/SaaS
+
+1. Замена DATABASE_URL на PostgreSQL-провайдер; миграции уже additive
+   и не содержат SQLite-специфики (проверить типы JSON/DateTime).
+2. Резолвер проекта из сессии вместо getDefaultProject; прокидывание
+   user/org в ExecutionContext (actorId уже абстрагирован).
+3. Реализация DeliveryAdapter + очередь фоновых задач (pg-boss/аналог)
+   с operationId/dedupeKey/expectedVersion — контракт уже зафиксирован.
+4. RBAC-проверка в transport-слое на уровне actions (домен уже получает
+   готовый ctx с actorType).
+5. Наблюдаемость: requestId уже пишется в audit — связка с логами/трейсами
+   на инфраструктуре SaaS.
+
 ## 4. Запреты — соблюдены
 
 - push / merge / reset / clean / rebase — не выполнялись.
@@ -197,7 +270,9 @@ prisma только fixture setup/cleanup, dev-сервер для read-only smo
 слой), коррекция семантики повторов/таймзон кампаний, полные действия очереди и
 календаря, версии площадок и публикационные комплекты, идемпотентность и
 изоляция проектов на уровне схемы, E2E через production path, актуализация
-статуса отчёта.
+статуса отчёта. Поверх них — коммит границ local-first → SaaS
+(ExecutionContext, сервисы кампаний, DeliveryAdapter, worker-режим E2E,
+раздел 3a отчёта); все гейты перезапущены и зелёные.
 
 ---
 
