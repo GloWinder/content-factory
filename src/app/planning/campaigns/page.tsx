@@ -17,11 +17,35 @@ import {
   type RecurrenceMode,
   type AfterEndAction,
 } from "@/lib/campaign";
-import { createCampaignAction, transitionCampaignAction } from "@/actions/campaigns";
+import {
+  createCampaignAction,
+  transitionCampaignAction,
+  previewCampaignApplicationAction,
+} from "@/actions/campaigns";
 import { ActionForm, ActionButton } from "@/components/action-form";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Кампании" };
+
+const TIMEZONES = [
+  "Europe/Moscow",
+  "Europe/Kaliningrad",
+  "Europe/Samara",
+  "Asia/Yekaterinburg",
+  "Asia/Novosibirsk",
+  "Asia/Krasnoyarsk",
+  "Asia/Irkutsk",
+  "Asia/Vladivostok",
+] as const;
+
+const RECURRENCE_MODE_HINTS: Record<string, string> = {
+  SELECTED_RUBRICS: "Включение: кампания применяется только к выбранным рубрикам.",
+  SELECTED_TOPICS: "Включение: кампания применяется только к выбранным темам.",
+  MANUAL_PLACEMENT: "Только вручную: автоматическая генерация плана не вставляет кампанию — только явное действие.",
+  STANDALONE_ONLY: "Только отдельные акционные материалы: в обычные материалы ничего не вставляется.",
+  EVERY_N: "Мягкое упоминание: каждый N-й материал (N не меньше 2).",
+  MIXED: "Смешанный режим: и мягкие упоминания, и отдельные акционные материалы.",
+};
 
 export default async function CampaignsPage() {
   const project = await getDefaultProjectOrNull();
@@ -38,7 +62,7 @@ export default async function CampaignsPage() {
     );
   }
 
-  const [campaigns, channels] = await Promise.all([
+  const [campaigns, channels, topics] = await Promise.all([
     prisma.campaign.findMany({
       where: { projectId: project.id },
       orderBy: { createdAt: "desc" },
@@ -48,6 +72,12 @@ export default async function CampaignsPage() {
       where: { projectId: project.id },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
+    }),
+    prisma.topic.findMany({
+      where: { projectId: project.id },
+      select: { id: true, title: true },
+      orderBy: { createdAt: "desc" },
+      take: 30,
     }),
   ]);
 
@@ -70,7 +100,7 @@ export default async function CampaignsPage() {
 
       <Section
         title="Создать кампанию"
-        description="Кампания действует ограниченный период. После окончания новые вставки не создаются."
+        description="Кампания действует ограниченный период. Даты трактуются в таймзоне кампании: начало — с 00:00, окончание — по 23:59:59 включительно."
       >
         <ActionForm action={createCampaignAction} submitLabel="Создать кампанию" resetOnSuccess>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -90,6 +120,14 @@ export default async function CampaignsPage() {
                 ))}
               </select>
             </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-fog">Таймзона</span>
+              <select name="timezone" defaultValue="Europe/Moscow" className="input">
+                {TIMEZONES.map((tz) => (
+                  <option key={tz} value={tz}>{tz}</option>
+                ))}
+              </select>
+            </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="mb-1 block text-xs text-fog">Начало</span>
@@ -100,6 +138,10 @@ export default async function CampaignsPage() {
                 <input name="endAt" type="date" required className="input" />
               </label>
             </div>
+            <label className="block">
+              <span className="mb-1 block text-xs text-fog">Приоритет (1 — наивысший)</span>
+              <input name="priority" type="number" min={1} max={9} defaultValue={3} className="input" />
+            </label>
             <label className="block">
               <span className="mb-1 block text-xs text-fog">Предложение</span>
               <input name="offerText" maxLength={500} className="input" placeholder="Запись на новогодние даты открыта" />
@@ -119,22 +161,25 @@ export default async function CampaignsPage() {
                   <option key={mode} value={mode}>{RECURRENCE_MODE_LABELS[mode]}</option>
                 ))}
               </select>
+              <span className="mt-1 block text-[10px] text-fog/70">
+                {RECURRENCE_MODE_HINTS.MIXED}
+              </span>
             </label>
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
-                <span className="mb-1 block text-xs text-fog">Каждый N-й</span>
+                <span className="mb-1 block text-[10px] text-fog">Каждый N-й</span>
                 <input name="everyNMaterials" type="number" min={2} max={50} defaultValue={3} className="input" />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs text-fog">Акц. в неделю</span>
+                <span className="mb-1 block text-[10px] text-fog">Акц. в неделю</span>
                 <input name="standalonePerWeek" type="number" min={0} max={20} defaultValue={1} className="input" />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs text-fog">Макс. упоминаний</span>
+                <span className="mb-1 block text-[10px] text-fog">Макс. упоминаний</span>
                 <input name="maxMentions" type="number" min={1} max={1000} className="input" placeholder="без лимита" />
               </label>
             </div>
-            <label className="block">
+            <label className="block sm:col-span-2">
               <span className="mb-1 block text-xs text-fog">После окончания</span>
               <select name="afterEndAction" defaultValue="STOP_INSERTIONS" className="input">
                 {AFTER_END_ACTIONS.map((action) => (
@@ -156,6 +201,24 @@ export default async function CampaignsPage() {
                   ))}
                 </div>
               )}
+            </fieldset>
+            <fieldset className="rounded-lg border border-line-soft p-3">
+              <legend className="px-1 text-xs text-fog">Темы (пусто = все)</legend>
+              {topics.length === 0 ? (
+                <p className="text-xs text-fog">Тем пока нет — кампания будет учитывать все темы.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {topics.map((topic) => (
+                    <label key={topic.id} className="flex items-center gap-1.5 rounded border border-line-soft px-2 py-1 text-xs text-paper">
+                      <input type="checkbox" name="topicIds" value={topic.id} />
+                      {topic.title.slice(0, 40)}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <span className="mt-1 block text-[10px] text-fog/70">
+                Для SELECTED_TOPICS это список включения. Для остальных режимов — уточнение применимости.
+              </span>
             </fieldset>
             <label className="block sm:col-span-2">
               <span className="mb-1 block text-xs text-fog">Запрещённые формулировки (каждая с новой строки)</span>
@@ -185,6 +248,7 @@ export default async function CampaignsPage() {
           const domain = toCampaignDomain(campaign);
           const active = isCampaignActive(domain, now);
           const afterEnd = afterEndBehavior(domain, now);
+          const modeHint = RECURRENCE_MODE_HINTS[campaign.recurrenceMode] ?? "";
           return (
             <Section
               key={campaign.id}
@@ -200,10 +264,12 @@ export default async function CampaignsPage() {
                 {CAMPAIGN_TYPE_LABELS[campaign.campaignType as CampaignType] ?? campaign.campaignType}
               </KeyValue>
               <KeyValue label="Период">
-                {domain.startAt.toLocaleDateString("ru-RU")} — {domain.endAt.toLocaleDateString("ru-RU")}
+                {domain.startAt.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} —{" "}
+                {domain.endAt.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} ({campaign.timezone})
               </KeyValue>
               <KeyValue label="Правило">
                 {RECURRENCE_MODE_LABELS[campaign.recurrenceMode as RecurrenceMode] ?? campaign.recurrenceMode}
+                {modeHint ? `. ${modeHint}` : ""}
               </KeyValue>
               {campaign.everyNMaterials ? (
                 <KeyValue label="Каждый N-й">каждый {campaign.everyNMaterials}-й материал</KeyValue>
@@ -211,9 +277,11 @@ export default async function CampaignsPage() {
               {campaign.standalonePerWeek ? (
                 <KeyValue label="Акционных в неделю">{String(campaign.standalonePerWeek)}</KeyValue>
               ) : null}
+              <KeyValue label="Приоритет">{String(campaign.priority)}</KeyValue>
               <KeyValue label="После окончания">
                 {AFTER_END_ACTION_LABELS[campaign.afterEndAction as AfterEndAction] ?? campaign.afterEndAction}
               </KeyValue>
+              <KeyValue label="Мест плана">{String(campaign._count.slots)}</KeyValue>
               <KeyValue label="Вариантов материалов">{String(campaign._count.variants)}</KeyValue>
               <p className={`mt-3 rounded-lg border px-3 py-2 text-[11px] ${
                 active
@@ -225,6 +293,12 @@ export default async function CampaignsPage() {
               </p>
               {campaign.status !== "FINISHED" && campaign.status !== "CANCELED" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <ActionButton
+                    action={previewCampaignApplicationAction}
+                    fields={{ campaignId: campaign.id }}
+                    label="Preview применения"
+                    variant="ghost"
+                  />
                   <ActionButton
                     action={transitionCampaignAction}
                     fields={{ campaignId: campaign.id, status: campaign.status === "ACTIVE" ? "PAUSED" : "ACTIVE" }}
