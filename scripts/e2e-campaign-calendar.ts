@@ -1368,6 +1368,22 @@ async function scenario29NotificationInbox(svc: Svc, prisma: Prisma) {
     JSON.stringify({ priority: riskEvent.priority, dedupeKey: riskEvent.dedupeKey, correlationId: riskEvent.correlationId }),
   );
   check("приватного payload в событии нет (только title/summary, без body)", !("body" in riskEvent) && typeof riskEvent.summary === "string", `keys=${Object.keys(riskEvent).slice(0, 8).join(",")}`);
+  const planRequest =
+    ((riskEvent.provenance as { decisionRequest?: Record<string, unknown> } | undefined) ?? {}).decisionRequest ?? null;
+  check(
+    "план-blocker — полноценный DecisionRequest (contentPlan, без APPROVE, с CANCEL)",
+    Boolean(
+      planRequest &&
+        planRequest.entityType === "contentPlan" &&
+        planRequest.entityId === planData.planId &&
+        planRequest.expectedVersion === 0 &&
+        Array.isArray(planRequest.allowedDecisions) &&
+        !(planRequest.allowedDecisions as string[]).includes("APPROVE") &&
+        (planRequest.allowedDecisions as string[]).includes("APPROVE_WITH_NOTES") &&
+        (planRequest.allowedDecisions as string[]).includes("CANCEL"),
+    ),
+    JSON.stringify({ entityType: planRequest?.entityType, expectedVersion: planRequest?.expectedVersion, allowed: planRequest?.allowedDecisions }),
+  );
 
   // 2. Идемпотентность: повторная генерация с тем же ключом не дублирует событие.
   const rerun = await svc.generateContentPlanService({
@@ -1545,6 +1561,245 @@ async function scenario29NotificationInbox(svc: Svc, prisma: Prisma) {
   });
   check("audit: notification.emit записан", Boolean(emitAudit), "audit row");
   check("audit: notification.decisionResolved записан", Boolean(resolvedAudit), "audit row");
+
+  // 11. D5: расширенные production-path проверки границы (expired, повторное
+  // решение, запрещённая операция, идемпотентность dispatch, семантика решений
+  // по плану, прямое утверждение, CANCEL, stale/cross-project, полный audit).
+
+  // 11a. expired: срок ответа истёк — решение отклоняется ДО применения.
+  const expiredReq = await notif.createDecisionRequestService(prisma, {
+    projectId: project.id,
+    ctx: e2eCtx(project.id),
+    eventType: "decision-required.publication-package",
+    title: "Истёкшее согласование",
+    summary: "test expired",
+    entityType: "publicationPackage",
+    entityId: prepared3Data.packageId,
+    entityVersion: 1,
+    question: "Утвердить?",
+    expectedVersion: 1,
+    allowedDecisions: ["APPROVE", "CANCEL"],
+    expiresAt: new Date(Date.now() - 60_000),
+    dedupeKey: `expired:${project.id}`,
+    operationId: "inbox-expired",
+  });
+  const expiredEventId = unwrap("expired request", expiredReq).eventId;
+  const expiredResolve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: expiredEventId,
+    decision: "APPROVE",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("просроченное решение отклонено", expiredResolve, "expired", "expired");
+
+  // 11b. repeated decision: повторное решение по закрытому запросу отклонено.
+  const repeat = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: decisionJob2!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("повторное решение по закрытому запросу отклонено", repeat, "already resolved", "already_resolved");
+
+  // 11c. forbidden external op: plain APPROVE запрещён для плана (нет в allowedDecisions).
+  const forbidden = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: riskJob!.id,
+    decision: "APPROVE",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("plain APPROVE запрещён для плана (запрещённая внешняя операция)", forbidden, "not in allowedDecisions", "not_allowed");
+
+  // 11d. dispatch idempotency: повторный прогон не доставляет дубль.
+  const dispatch2 = await notif.dispatchDueNotifications(prisma, {
+    ctx: workerExecutionContext(project.id, "Europe/Moscow", "e2e-dispatch-2"),
+    projectId: project.id,
+  });
+  const dispatch2Data = dispatch2.ok ? dispatch2.data : undefined;
+  check(
+    "dispatchDueNotifications идемпотентен: повторный прогон не дублирует доставку",
+    dispatch2.ok && dispatch2Data?.dispatched === 0 && (dispatch2Data?.skippedAlreadyDispatched ?? 0) >= 1,
+    `dispatched=${dispatch2Data?.dispatched}, skippedAlreadyDispatched=${dispatch2Data?.skippedAlreadyDispatched}`,
+  );
+
+  // 11e. APPROVE_WITH_NOTES утверждает план с причиной (production resolver).
+  const approvePlan = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: riskJob!.id,
+    decision: "APPROVE_WITH_NOTES",
+    reason: "Принимаем риск неподтверждённого исследования: тема приоритетна для аудитории",
+    ctx: e2eCtx(project.id),
+  });
+  check("APPROVE_WITH_NOTES утверждает план через resolver", approvePlan.ok, approvePlan.message);
+  const planAfterApprove = await prisma.contentPlan.findUnique({ where: { id: planData.planId } });
+  check("план переведён в ACTIVE после APPROVE_WITH_NOTES", planAfterApprove?.status === "ACTIVE", `status=${planAfterApprove?.status}`);
+
+  // 11f. audit full set (D1): полный набор полей в audit закрытия решения.
+  const resolvedAuditFull = await prisma.auditLog.findFirst({
+    where: { projectId: project.id, action: "notification.decisionResolved", entityId: riskJob!.id },
+  });
+  const detailsFull = resolvedAuditFull?.details ? (JSON.parse(resolvedAuditFull.details) as Record<string, unknown>) : null;
+  check(
+    "audit закрытия решения содержит полный набор D1 (actorId/actorType/expectedVersion/operationId/result/correlationId)",
+    Boolean(
+      detailsFull &&
+        typeof detailsFull.actorId === "string" &&
+        typeof detailsFull.actorType === "string" &&
+        detailsFull.projectId === project.id &&
+        typeof detailsFull.entityType === "string" &&
+        typeof detailsFull.entityId === "string" &&
+        typeof detailsFull.expectedVersion === "number" &&
+        (detailsFull.operationId === null || typeof detailsFull.operationId === "string") &&
+        typeof detailsFull.decision === "string" &&
+        detailsFull.result === "APPLIED" &&
+        typeof detailsFull.correlationId === "string" &&
+        typeof detailsFull.resolvedAt === "string" &&
+        typeof detailsFull.timestamp === "string",
+    ),
+    JSON.stringify({ result: detailsFull?.result, expectedVersion: detailsFull?.expectedVersion, operationId: detailsFull?.operationId, actorType: detailsFull?.actorType }),
+  );
+
+  // 11g. REQUEST_CHANGES не утверждает план (остаётся DRAFT).
+  const planRC = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-08",
+    operationKey: "inbox-rc-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planRCData = unwrap("план для REQUEST_CHANGES", planRC);
+  const rcJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planRCData.planId },
+  });
+  const rcResolve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: rcJob!.id,
+    decision: "REQUEST_CHANGES",
+    reason: "Добавить подтверждённые данные по совместимости",
+    ctx: e2eCtx(project.id),
+  });
+  check("REQUEST_CHANGES применён к плану", rcResolve.ok, rcResolve.message);
+  const planAfterRC = await prisma.contentPlan.findUnique({ where: { id: planRCData.planId } });
+  check("REQUEST_CHANGES НЕ утверждает план (остаётся DRAFT)", planAfterRC?.status === "DRAFT", `status=${planAfterRC?.status}`);
+  const rcJobClosed = await prisma.job.findUnique({ where: { id: rcJob!.id } });
+  const rcEvent = rcJobClosed
+    ? (JSON.parse(rcJobClosed.payload ?? "{}") as { provenance?: { decisionRequest?: { status?: string } } })
+    : null;
+  check(
+    "REQUEST_CHANGES: request RESOLVED, Job completed",
+    rcJobClosed?.status === "completed" && rcEvent?.provenance?.decisionRequest?.status === "RESOLVED",
+    `status=${rcJobClosed?.status}, requestStatus=${rcEvent?.provenance?.decisionRequest?.status}`,
+  );
+
+  // 11h. CANCEL отменяет запрос, НЕ трогает план, result=CANCELED.
+  const planCancel = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-15",
+    operationKey: "inbox-cancel-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planCancelData = unwrap("план для CANCEL", planCancel);
+  const cancelJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planCancelData.planId },
+  });
+  const cancelResolve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: cancelJob!.id,
+    decision: "CANCEL",
+    ctx: e2eCtx(project.id),
+  });
+  check("CANCEL применён к запросу плана", cancelResolve.ok, cancelResolve.message);
+  const planAfterCancel = await prisma.contentPlan.findUnique({ where: { id: planCancelData.planId } });
+  check("CANCEL НЕ трогает план (остаётся DRAFT)", planAfterCancel?.status === "DRAFT", `status=${planAfterCancel?.status}`);
+  const cancelJobClosed = await prisma.job.findUnique({ where: { id: cancelJob!.id } });
+  const cancelEvent = cancelJobClosed
+    ? (JSON.parse(cancelJobClosed.payload ?? "{}") as { provenance?: { decisionRequest?: { status?: string } }; resolution?: string | null })
+    : null;
+  check(
+    "CANCEL: request CANCELLED, resolution=CANCEL",
+    cancelJobClosed?.status === "completed" && cancelEvent?.provenance?.decisionRequest?.status === "CANCELLED" && cancelEvent?.resolution === "CANCEL",
+    `requestStatus=${cancelEvent?.provenance?.decisionRequest?.status}, resolution=${cancelEvent?.resolution}`,
+  );
+
+  // 11i. stale plan: версия изменилась после отправки — старое решение НЕ применяется.
+  const planStale = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-22",
+    operationKey: "inbox-stale-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planStaleData = unwrap("план для stale", planStale);
+  const staleJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planStaleData.planId },
+  });
+  const staleSlot = await prisma.contentPlanSlot.findFirst({ where: { planId: planStaleData.planId } });
+  await svc.updateSlotService({
+    projectId: project.id,
+    slotId: staleSlot!.id,
+    rubric: "изменено после согласования",
+    ctx: e2eCtx(project.id),
+  });
+  const staleResolve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: staleJob!.id,
+    decision: "APPROVE_WITH_NOTES",
+    reason: "Принимаем риск: изменения внесены после отправки",
+    ctx: e2eCtx(project.id),
+  });
+  expectFail("устаревшее решение по плану отклонено", staleResolve, "plan version changed", "stale");
+
+  // 11j. cross-project plan: ctx чужого проекта отклоняется для решения по плану.
+  const planCross = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-03-29",
+    operationKey: "inbox-cross-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planCrossData = unwrap("план для cross-project", planCross);
+  const crossJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planCrossData.planId },
+  });
+  const crossResolve = await svc.resolvePlanningDecisionService({
+    projectId: project.id,
+    eventId: crossJob!.id,
+    decision: "APPROVE_WITH_NOTES",
+    reason: "Принимаем риск по чужому контексту",
+    ctx: e2eCtx(other.id),
+  });
+  expectFail("ctx чужого проекта отклонён для решения по плану", crossResolve, "ctx.projectId mismatch", "cross_project");
+
+  // 11k. direct approval cleanup: approveContentPlanService закрывает связанные DecisionRequest/BLOCKED event.
+  const planDirect = await svc.generateContentPlanService({
+    projectId: project.id,
+    horizon: "week",
+    periodStart: "2027-04-05",
+    operationKey: "inbox-direct-плана",
+    ctx: e2eCtx(project.id),
+  });
+  const planDirectData = unwrap("план для direct approval", planDirect);
+  const directJob = await prisma.job.findFirst({
+    where: { projectId: project.id, type: "notification-event", relatedId: planDirectData.planId },
+  });
+  check("план для прямого утверждения имеет BLOCKED событие", Boolean(directJob && directJob.status === "waiting-user"), `status=${directJob?.status ?? "none"}`);
+  const directApprove = await svc.approveContentPlanService({
+    projectId: project.id,
+    planId: planDirectData.planId,
+    riskReason: "Принимаем риск: решение принято напрямую из приложения",
+    ctx: e2eCtx(project.id),
+  });
+  check("прямое утверждение плана прошло", directApprove.ok, directApprove.message);
+  const directJobClosed = await prisma.job.findUnique({ where: { id: directJob!.id } });
+  const directEvent = directJobClosed
+    ? (JSON.parse(directJobClosed.payload ?? "{}") as { provenance?: { decisionRequest?: { status?: string } } })
+    : null;
+  check(
+    "прямое утверждение закрыло связанный DecisionRequest/BLOCKED event",
+    directJobClosed?.status === "completed" && directEvent?.provenance?.decisionRequest?.status === "RESOLVED",
+    `status=${directJobClosed?.status}, requestStatus=${directEvent?.provenance?.decisionRequest?.status}`,
+  );
 }
 
 async function scenario28Pages() {

@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  CORRELATION_COLLISION_MAX_ATTEMPTS,
   DECISION_ACTIONS,
+  DECISION_RESULTS,
   NEVER_EXTERNAL_OPERATIONS,
   NOTIFICATION_PRIORITIES,
   SAFE_EXTERNAL_DECISIONS,
+  buildDecisionResolvedAuditDetails,
   correlationCode,
+  decisionResult,
   isCriticalAllowedFor,
+  nextUniqueCorrelationCode,
   notificationTypePolicy,
   validateDecisionRequest,
   readDecisionRequest,
   readEvent,
+  type Db,
   type DecisionRequest,
   type NotificationEvent,
 } from "../src/lib/notification-inbox";
@@ -96,17 +102,23 @@ describe("notification-inbox: приоритеты и политика", () => {
     ]);
     expect(DECISION_ACTIONS).toContain("APPROVE_WITH_NOTES");
     expect(DECISION_ACTIONS).toContain("OPEN_IN_APP");
+    expect(DECISION_ACTIONS).toContain("CANCEL");
+    expect(DECISION_RESULTS).toEqual(["APPLIED", "CANCELED", "POSTPONED", "CHANGES_REQUESTED", "REJECTED"]);
   });
 });
 
 describe("notification-inbox: безопасность внешних действий", () => {
   it("безопасные решения не включают деструктивные операции", () => {
     for (const decision of SAFE_EXTERNAL_DECISIONS) {
-      expect(["APPROVE", "APPROVE_WITH_NOTES", "REQUEST_CHANGES", "REJECT", "POSTPONE", "OPEN_IN_APP"]).toContain(decision);
+      expect(["APPROVE", "APPROVE_WITH_NOTES", "REQUEST_CHANGES", "REJECT", "POSTPONE", "OPEN_IN_APP", "CANCEL"]).toContain(decision);
     }
     expect(NEVER_EXTERNAL_OPERATIONS).toContain("credentials.update");
     expect(NEVER_EXTERNAL_OPERATIONS).toContain("kill-switch.disable");
     expect(NEVER_EXTERNAL_OPERATIONS).toContain("publication.mass");
+  });
+
+  it("CANCEL включён в SAFE_EXTERNAL_DECISIONS (D3)", () => {
+    expect(SAFE_EXTERNAL_DECISIONS).toContain("CANCEL");
   });
 });
 
@@ -224,5 +236,145 @@ describe("notification-inbox: сериализация", () => {
     });
     expect(readDecisionRequest(event)?.expectedVersion).toBe(3);
     expect(readDecisionRequest(mkEvent())).toBeNull();
+  });
+});
+
+describe("notification-inbox: decisionResult (явный результат, D1)", () => {
+  it("сопоставляет решение с явным результатом", () => {
+    expect(decisionResult("APPROVE")).toBe("APPLIED");
+    expect(decisionResult("APPROVE_WITH_NOTES")).toBe("APPLIED");
+    expect(decisionResult("REQUEST_CHANGES")).toBe("CHANGES_REQUESTED");
+    expect(decisionResult("REJECT")).toBe("REJECTED");
+    expect(decisionResult("CANCEL")).toBe("CANCELED");
+    expect(decisionResult("POSTPONE")).toBe("POSTPONED");
+    expect(decisionResult("OPEN_IN_APP")).toBe("POSTPONED");
+  });
+});
+
+describe("notification-inbox: buildDecisionResolvedAuditDetails (полный audit D1)", () => {
+  it("содержит весь набор: actorId/actorType из ctx, expectedVersion/operationId из request", () => {
+    const resolvedAt = new Date("2027-03-01T12:00:00.000Z");
+    const details = buildDecisionResolvedAuditDetails({
+      ctx: { projectId: "p1", actorId: "user-1", actorType: "user", environment: "TEST", requestId: "req-x", timezone: "Europe/Moscow" },
+      event: mkEvent({ entityType: "publicationPackage", entityId: "pkg-9", correlationId: "CF-ABCD" }),
+      request: mkRequest({ id: "dr-CF-ABCD", expectedVersion: 7, operationId: "op-99" }),
+      decision: "APPROVE",
+      reason: "ok",
+      result: "APPLIED",
+      resolvedAt,
+    });
+    expect(details).toEqual({
+      actorId: "user-1",
+      actorType: "user",
+      projectId: "p1",
+      requestId: "dr-CF-ABCD",
+      entityType: "publicationPackage",
+      entityId: "pkg-9",
+      expectedVersion: 7,
+      operationId: "op-99",
+      decision: "APPROVE",
+      reason: "ok",
+      result: "APPLIED",
+      correlationId: "CF-ABCD",
+      resolvedAt: "2027-03-01T12:00:00.000Z",
+      timestamp: "2027-03-01T12:00:00.000Z",
+    });
+  });
+
+  it("expectedVersion/operationId берутся из DecisionRequest, а не из клиентского ввода", () => {
+    const details = buildDecisionResolvedAuditDetails({
+      ctx: { projectId: "p1", actorId: "user-1", actorType: "user", environment: "TEST", requestId: "req-IGNORED", timezone: "UTC" },
+      event: mkEvent(),
+      request: mkRequest({ expectedVersion: 3, operationId: "op-7" }),
+      decision: "REJECT",
+      reason: "нет",
+      result: "REJECTED",
+      resolvedAt: new Date("2027-03-01T00:00:00.000Z"),
+    });
+    expect(details.expectedVersion).toBe(3);
+    expect(details.operationId).toBe("op-7");
+    expect(details.actorType).toBe("user");
+  });
+});
+
+describe("notification-inbox: CANCEL (D3)", () => {
+  it("CANCEL допустим только если присутствует в request.allowedDecisions", () => {
+    const allowed = validateDecisionRequest({
+      ctx,
+      event: mkEvent(),
+      request: mkRequest({ allowedDecisions: ["CANCEL"] }),
+      decision: "CANCEL",
+    });
+    expect(allowed.ok).toBe(true);
+
+    const notAllowed = validateDecisionRequest({
+      ctx,
+      event: mkEvent(),
+      request: mkRequest({ allowedDecisions: ["APPROVE"] }),
+      decision: "CANCEL",
+    });
+    expect(notAllowed.ok).toBe(false);
+    expect(notAllowed.code).toBe("not_allowed");
+  });
+
+  it("CANCEL не считается unsafe_action из внешнего канала", () => {
+    const result = validateDecisionRequest({
+      ctx,
+      event: mkEvent(),
+      request: mkRequest({ allowedDecisions: ["CANCEL"] }),
+      decision: "CANCEL",
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("contentPlan: APPROVE_WITH_NOTES требует причину", () => {
+    const noReason = validateDecisionRequest({
+      ctx,
+      event: mkEvent({ entityType: "contentPlan", entityId: "plan-1" }),
+      request: mkRequest({
+        entityType: "contentPlan",
+        entityId: "plan-1",
+        allowedDecisions: ["APPROVE_WITH_NOTES", "REQUEST_CHANGES", "REJECT", "POSTPONE", "OPEN_IN_APP", "CANCEL"],
+        requiresReason: ["APPROVE_WITH_NOTES", "REQUEST_CHANGES"],
+      }),
+      decision: "APPROVE_WITH_NOTES",
+      reason: null,
+    });
+    expect(noReason.ok).toBe(false);
+    expect(noReason.code).toBe("reason_required");
+
+    const withReason = validateDecisionRequest({
+      ctx,
+      event: mkEvent({ entityType: "contentPlan", entityId: "plan-1" }),
+      request: mkRequest({
+        entityType: "contentPlan",
+        entityId: "plan-1",
+        allowedDecisions: ["APPROVE_WITH_NOTES", "REQUEST_CHANGES", "REJECT", "POSTPONE", "OPEN_IN_APP", "CANCEL"],
+        requiresReason: ["APPROVE_WITH_NOTES", "REQUEST_CHANGES"],
+      }),
+      decision: "APPROVE_WITH_NOTES",
+      reason: "Принимаем риск неподтверждённого исследования",
+    });
+    expect(withReason.ok).toBe(true);
+  });
+});
+
+describe("notification-inbox: корреляционный код и коллизии (D6)", () => {
+  it("максимум попыток генерации при коллизии задан", () => {
+    expect(CORRELATION_COLLISION_MAX_ATTEMPTS).toBeGreaterThan(0);
+  });
+
+  it("без коллизии возвращает уникальный код формата CF-XXXX", async () => {
+    const db = { job: { findFirst: async () => null } } as unknown as Db;
+    const res = await nextUniqueCorrelationCode(db, "p1");
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.code).toMatch(/^CF-[A-HJ-NP-Z2-9]{4}$/);
+  });
+
+  it("при постоянной коллизии возвращает типизированную ошибку, не переиспользуя код", async () => {
+    const db = { job: { findFirst: async () => ({ id: "exists" }) } } as unknown as Db;
+    const res = await nextUniqueCorrelationCode(db, "p1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("correlation_collision");
   });
 });
